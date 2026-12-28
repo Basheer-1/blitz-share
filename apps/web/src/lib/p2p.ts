@@ -52,7 +52,7 @@ async function updateHashChain(previous: Uint8Array, chunk: ArrayBuffer | Uint8A
   const input = new Uint8Array(previous.length + bytes.length);
   input.set(previous, 0);
   input.set(bytes, previous.length);
-  return new Uint8Array(await crypto.subtle.digest("SHA-256", input));
+  return new Uint8Array(await crypto.subtle.digest("SHA-256", input.buffer as ArrayBuffer));
 }
 function toHex(bytes: Uint8Array) {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -291,7 +291,7 @@ export class P2PSession {
     if (!channel || channel.readyState !== "open") throw new Error("Wait until the other device is connected.");
     for (const file of files) {
       let hashChain = new Uint8Array(32);
-      channel.send(JSON.stringify({ type: "file-start", name: file.name, size: file.size, mimeType: file.type || "application/octet-stream", sha256 }));
+      channel.send(JSON.stringify({ type: "file-start", name: file.name, size: file.size, mimeType: file.type || "application/octet-stream" }));
       this.options.onProgress({ fileName: file.name, sent: 0, total: file.size, direction: "sending" });
       for (let offset = 0; offset < file.size; offset += CHUNK_SIZE) {
         await this.waitForBuffer();

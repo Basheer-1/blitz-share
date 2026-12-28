@@ -177,6 +177,19 @@ async function updateHashChain(previous: Uint8Array, chunk: ArrayBuffer | Uint8A
 function toHex(bytes: Uint8Array) {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
+
+export async function computeHashChainPrefix(file: Blob, endOffset: number): Promise<Uint8Array> {
+  if (!Number.isSafeInteger(endOffset) || endOffset < 0 || endOffset > file.size ||
+      (endOffset !== file.size && endOffset % CHUNK_SIZE !== 0)) {
+    throw new Error("Resume offset is not a valid source-file chunk boundary.");
+  }
+  let hashChain = new Uint8Array(32);
+  for (let offset = 0; offset < endOffset; offset += CHUNK_SIZE) {
+    const chunk = await file.slice(offset, Math.min(offset + CHUNK_SIZE, endOffset)).arrayBuffer();
+    hashChain = await updateHashChain(hashChain, chunk);
+  }
+  return hashChain;
+}
 async function getOpfsDirectory(): Promise<LocalDirectoryHandle> {
   const storage = navigator.storage as StorageManager & { getDirectory?: () => Promise<unknown> };
   if (!storage.getDirectory) throw new Error("This browser does not support disk-backed receiving. Use a current Chromium-based browser.");
@@ -612,11 +625,7 @@ export class P2PSession {
     if (offer.committedOffset > file.size || (offer.committedOffset !== file.size && offer.committedOffset % CHUNK_SIZE !== 0)) {
       throw new Error("Saved checkpoint offset is not a valid chunk boundary.");
     }
-    let hashChain = new Uint8Array(32);
-    for (let offset = 0; offset < offer.committedOffset; offset += CHUNK_SIZE) {
-      const prefixChunk = await file.slice(offset, Math.min(offset + CHUNK_SIZE, offer.committedOffset)).arrayBuffer();
-      hashChain = await updateHashChain(hashChain, prefixChunk);
-    }
+    let hashChain = await computeHashChainPrefix(file, offer.committedOffset);
     if (toHex(hashChain) !== offer.hashChain) throw new Error("Selected file content does not match the saved checkpoint. Resume was refused.");
     if (this.pendingResume) throw new Error("A resume request is already in progress.");
     this.transferCancelled = false;

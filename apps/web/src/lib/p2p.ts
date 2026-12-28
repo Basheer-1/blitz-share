@@ -156,7 +156,12 @@ export class P2PSession {
     channel.onmessage = (event) => {
       this.dataQueue = this.dataQueue
         .then(() => this.handleData(event.data))
-        .catch(() => this.options.onError("Could not decrypt or verify incoming data. The transfer was discarded."));
+        .catch(() => {
+          this.incoming = null;
+          this.receiveParts = [];
+          this.options.onProgress(null);
+          this.options.onError("Could not decrypt incoming data. The transfer was discarded.");
+        });
     };
   }
 
@@ -186,10 +191,12 @@ export class P2PSession {
           const file = this.incoming;
           const blob = new Blob(this.receiveParts, { type: file.mimeType });
           if (blob.size !== file.size) {
+            this.options.onProgress(null);
             this.options.onError("Received file size did not match the sender's metadata.");
           } else {
             const actualHash = await sha256Hex(await blob.arrayBuffer());
             if (actualHash !== file.sha256) {
+              this.options.onProgress(null);
               this.options.onError(`Integrity check failed for ${file.name}. The file was discarded.`);
             } else {
               this.options.onReceived({ name: file.name, size: file.size, mimeType: file.mimeType, blob });

@@ -4,8 +4,107 @@ type Role = "sender" | "receiver";
 type TransferProgress = { fileName: string; sent: number; total: number; direction: "sending" | "receiving" };
 type LocalWritable = { write(data: BufferSource): Promise<void>; seek(position: number): Promise<void>; close(): Promise<void>; abort(): Promise<void> };
 type LocalFileHandle = { createWritable(options?: { keepExistingData?: boolean }): Promise<LocalWritable>; getFile(): Promise<File> };
-type LocalDirectoryHandle = { getFileHandle(name: string, options: { create: boolean }): Promise<LocalFileHandle>; removeEntry(name: string): Promise<void> };
+type LocalDirectoryHandle = { getFileHandle(name: string, options: { create: boolean }): Promise<LocalFileHandle>; removeEntry(name: string): Promise<void>; entries(): AsyncIterable<[string, LocalFileHandle]> };
 type ReceivedFile = { name: string; size: number; mimeType: string; handle: LocalFileHandle; storageName: string; checkpointName: string };
+
+export type ReceiveCheckpoint = {
+  transferId: string;
+  name: string;
+  size: number;
+  mimeType: string;
+  committedOffset: number;
+  hashChain: string;
+  storageName: string;
+  updatedAt: number;
+};
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const HASH_PATTERN = /^[0-9a-f]{64}$/;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Lists durable receiver checkpoints from OPFS.
+ * Checkpoint JSON and referenced files are untrusted and validated before being returned.
+ * This does not resume a transfer; Stage 2 must verify the sender's source-file prefix first.
+ */
+export async function listReceiveCheckpoints(): Promise<ReceiveCheckpoint[]> {
+  const directory = await getOpfsDirectory();
+  const checkpoints: ReceiveCheckpoint[] = [];
+
+  for await (const [entryName, entryHandle] of directory.entries()) {
+    if (!entryName.startsWith("blitz-share-") || !entryName.endsWith(".json")) continue;
+
+    let metadata: unknown;
+    try {
+      const metadataFile = await entryHandle.getFile();
+      if (metadataFile.size > 16 * 1024) {
+        await directory.removeEntry(entryName).catch(() => undefined);
+        continue;
+      }
+      metadata = JSON.parse(await metadataFile.text()) as unknown;
+    } catch {
+      await directory.removeEntry(entryName).catch(() => undefined);
+      continue;
+    }
+
+    if (!isRecord(metadata)) {
+      await directory.removeEntry(entryName).catch(() => undefined);
+      continue;
+    }
+
+    const {
+      protocolVersion, transferId, name, size, mimeType,
+      committedOffset, hashChain, storageName, updatedAt
+    } = metadata;
+
+    const valid =
+      protocolVersion === 1 &&
+      typeof transferId === "string" && UUID_PATTERN.test(transferId) &&
+      entryName === `blitz-share-${transferId}.json` &&
+      typeof name === "string" && name.length > 0 && name.length <= 255 &&
+      Number.isSafeInteger(size) && (size as number) >= 0 &&
+      typeof mimeType === "string" && mimeType.length <= 255 &&
+      Number.isSafeInteger(committedOffset) && (committedOffset as number) >= 0 &&
+      (committedOffset as number) <= (size as number) &&
+      typeof hashChain === "string" && HASH_PATTERN.test(hashChain) &&
+      typeof storageName === "string" && UUID_PATTERN.test(storageName) &&
+      Number.isSafeInteger(updatedAt) && (updatedAt as number) > 0;
+
+    if (!valid) {
+      await directory.removeEntry(entryName).catch(() => undefined);
+      continue;
+    }
+
+    try {
+      const dataHandle = await directory.getFileHandle(storageName as string, { create: false });
+      const dataFile = await dataHandle.getFile();
+      if (dataFile.size < (committedOffset as number) || dataFile.size > (size as number)) {
+        await directory.removeEntry(entryName).catch(() => undefined);
+        await directory.removeEntry(storageName as string).catch(() => undefined);
+        continue;
+      }
+    } catch {
+      await directory.removeEntry(entryName).catch(() => undefined);
+      continue;
+    }
+
+    checkpoints.push({
+      transferId: transferId as string,
+      name: name as string,
+      size: size as number,
+      mimeType: mimeType as string,
+      committedOffset: committedOffset as number,
+      hashChain: hashChain as string,
+      storageName: storageName as string,
+      updatedAt: updatedAt as number
+    });
+  }
+
+  return checkpoints.sort((a, b) => b.updatedAt - a.updatedAt);
+}
 
 type SessionOptions = {
   roomId: string;

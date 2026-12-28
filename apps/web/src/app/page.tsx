@@ -187,7 +187,7 @@ export default function Home() {
           Send files at the speed of <span className="text-lime-300">thought.</span>
         </h1>
         <p className="mt-5 max-w-xl text-base leading-7 text-slate-400 sm:text-lg">
-          Files travel directly between browsers over an encrypted WebRTC connection. No central file storage.
+          Files travel directly between browsers, protected by AES-256-GCM and WebRTC encryption. No central file storage.
         </p>
 
         <div className="mt-10 grid w-full max-w-md grid-cols-2 rounded-2xl border border-white/10 bg-white/[0.035] p-1.5">
@@ -238,7 +238,7 @@ export default function Home() {
           <div className="mt-5 w-full rounded-3xl border border-white/10 bg-white/[0.025] p-8 sm:p-10">
             <div className="mx-auto grid size-16 place-items-center rounded-2xl border border-white/10 bg-white/5 text-slate-300"><Link2 size={27} /></div>
             <h2 className="mt-5 text-lg font-semibold">Join a transfer</h2>
-            <p className="mt-2 text-sm text-slate-500">Open the sender's share link, or paste its room ID below.</p>
+            <p className="mt-2 text-sm text-slate-500">Open the complete share link from the sender. The encryption key is carried privately in the link fragment.</p>
             <input value={roomId} onChange={(event) => setRoomId(event.target.value)} placeholder="Paste room ID" className="mt-6 w-full rounded-xl border border-white/10 bg-black/30 px-4 py-3 text-center text-sm text-white outline-none placeholder:text-slate-600 focus:border-lime-300/50" />
             <button onClick={joinRoom} className="mt-4 w-full rounded-xl bg-lime-300 px-5 py-3 text-sm font-semibold text-slate-950 transition hover:bg-lime-200">Join room</button>
           </div>
@@ -271,7 +271,7 @@ export default function Home() {
         )}
 
         <div className="mt-8 flex flex-wrap items-center justify-center gap-x-6 gap-y-3 text-xs text-slate-500">
-          <span className="flex items-center gap-2"><LockKeyhole size={14} /> DTLS encrypted transport</span>
+          <span className="flex items-center gap-2"><LockKeyhole size={14} /> AES-256-GCM + DTLS</span>
           <span className="flex items-center gap-2"><MonitorSmartphone size={14} /> Device to device</span>
           <span className="flex items-center gap-2"><Check size={14} /> No cloud file storage</span>
         </div>

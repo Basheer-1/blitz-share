@@ -1,57 +1,66 @@
-# Transfer resume design
+# Transfer resume
 
-This document defines the implementation contract for resumable transfers. It is a design note, not a claim that resume is implemented.
+This document records the resumable-transfer implementation and its remaining operational limits.
 
 ## Goals
 
 - Resume an interrupted transfer without uploading file bytes to a server.
-- Preserve the existing AES-256-GCM encryption and fragment-only key exchange.
+- Preserve AES-256-GCM chunk encryption and fragment-only application-key exchange.
 - Never trust a client-provided offset without matching receiver-side durable state.
-- Never append bytes to a partial file until the sender proves it is resuming the same file.
-- Keep the signaling service limited to room coordination; it must not store file data or encryption keys.
+- Never append bytes to a partial file until the sender proves it has the same source prefix.
+- Keep signaling limited to room coordination; it never stores file data or the application encryption key.
 
-## Staged implementation
+## Stage 1 — Durable receiver checkpoints
 
-### Stage 1 — Durable receiver checkpoints
+Implemented in `apps/web/src/lib/p2p.ts`.
 
-The receiver stores partial file bytes in OPFS and a small metadata record containing:
+The receiver stores partial bytes in OPFS and a versioned metadata record containing:
 
 - protocol version and random transfer ID;
 - original filename, MIME type, and announced byte length;
-- committed byte offset (always a chunk boundary, except the final chunk);
+- committed byte offset;
 - chained SHA-256 state at that offset;
 - OPFS storage entry name and checkpoint update time.
 
-A checkpoint is committed only after the file writer has flushed and closed successfully. The metadata record is then replaced atomically (write a new temporary metadata entry, close it, then replace the previous record). On startup, metadata is treated as untrusted: validate every field, confirm the referenced OPFS file exists, and verify its size is at least the committed offset and no greater than the announced file size. Reject malformed or inconsistent records. A future crash-safe metadata replacement/temporary-entry cleanup pass remains part of Stage 1.
+A checkpoint is committed after the data writer is closed. Metadata is written through a File System Access writable stream and closed before the data file is reopened for append. Checkpoints are written every 32 chunks. On discovery, metadata is treated as untrusted: fields, identifiers, filename, digest, and referenced OPFS file size are validated. Invalid records are rejected and cleaned up. A normal session disconnect closes the active writer but preserves the last committed checkpoint; explicit cancellation and discard remove both partial bytes and metadata. Any uncommitted tail is truncated to the last committed offset before a resume is accepted.
 
-### Stage 2 — Resume handshake and verified source identity
+## Stage 2 — Resume handshake and verified source identity
 
-The sender assigns a cryptographically random transfer ID and includes it in the file-start message. On reconnect, the receiver advertises only its saved transfer ID, offset, and hash-chain checkpoint. The sender must reselect the source file if its original File object is no longer available.
+Implemented in `apps/web/src/lib/p2p.ts` and `apps/web/src/app/page.tsx`.
 
-Before sending any suffix bytes, the sender must:
-1. match transfer ID and exact file size/name metadata;
-2. recompute the chained SHA-256 over the source prefix up to the receiver's committed offset;
-3. compare that digest with the receiver's checkpoint digest;
-4. send a resume-accept message only after the comparison succeeds.
+When the DataChannel opens, the receiver advertises validated checkpoint summaries (transfer ID, file metadata, committed offset, chained hash, and timestamp). It does not send its OPFS storage name.
 
-A mismatch must fail closed. Never append to a checkpoint based only on filename or file size.
+The sender must reselect the original file. Before sending a resume request, it:
+1. matches exact filename, file size, and MIME type;
+2. recomputes the chained SHA-256 over the source prefix up to the committed offset;
+3. compares that digest with the receiver's saved checkpoint;
+4. refuses resume on any mismatch.
 
-### Stage 3 — Reconnection and bounded retry
+The receiver independently reloads and validates the stored checkpoint, compares the transfer ID, metadata, offset, and digest, truncates uncommitted tail bytes, restores the hash-chain state, and only then confirms the resume request. The sender waits for that confirmation before sending the suffix. The final file-end message is bound to the transfer ID and the complete chained digest is checked before the file is offered for saving.
 
-Signaling reconnect must rejoin the same room without allowing a third peer or silently replacing an active peer. Room membership needs a short-lived reconnect reservation bound to an unguessable peer capability; the capability must not be the encryption key and must not be exposed in logs. A disconnected room must remain reserved only for a bounded grace period, then expire.
+## Stage 3 — Signaling reconnect and bounded peer rejoin
 
-After the WebRTC data channel is restored, the peers perform the resume handshake before any file bytes are sent. Retry messages are idempotent and include transfer ID plus offset. A sender may retransmit only from the last receiver-committed offset.
+Implemented with bounded in-memory reservations.
+
+- Sender and receiver have independent random 256-bit reconnect capabilities.
+- The sender capability is stored in the sender browser's local storage and is not included in the share link.
+- The receiver capability is carried in the share URL fragment, alongside (but separate from) the application encryption key.
+- The signaling service hashes each capability with SHA-256 and stores the hash in the room reservation. It enforces one connection per role, a maximum of two peers, a five-minute reconnect grace period, and a fifteen-minute idle room lifetime.
+- Rejoining the same room triggers a fresh WebRTC negotiation. Once the DataChannel is open, the receiver advertises checkpoints and the verified resume handshake runs before suffix bytes are sent.
+
+Reservations are in memory only. A signaling process restart loses room state, and a room cannot be rejoined after the grace period expires. The sender must reopen the original sender tab URL in the same browser profile; the receiver must reopen the original share link in the browser profile holding its OPFS data.
 
 ## Protocol invariants
 
 - DataChannel remains ordered and reliable.
 - Binary frames remain AES-GCM authenticated; every encrypted chunk uses a fresh random 96-bit IV.
-- The receiver advances its advertised offset only after the corresponding OPFS data is durably committed.
-- The hash-chain digest is an incremental integrity checkpoint, not a conventional SHA-256(file) digest.
-- The signaling server never receives file bytes, file contents, or the application encryption key.
+- The receiver advertises only the last committed offset. It may have an uncommitted tail on disk, which is truncated before resume.
+- The chained digest is an incremental checkpoint, not a conventional SHA-256(file) digest.
+- The signaling server never receives file bytes or the application encryption key.
+- Reconnect capabilities are independent of the encryption key. The server stores only their SHA-256 hashes.
 - Cancel and explicit discard remove both partial data and checkpoint metadata.
-- Old or malformed protocol versions are rejected rather than guessed.
+- A source-prefix mismatch or checkpoint mismatch fails closed; no suffix bytes are appended.
 
-## Current status
+## Remaining validation
 
-Stage 1 is partially implemented: the receiver writes versioned OPFS checkpoint metadata every 32 chunks (and at file completion), after closing the staged data writer, then reopens the file for append. The metadata records transfer ID, file details, committed offset, chained hash, storage entry, and timestamp; normal completion and explicit cancellation remove the metadata. The exported `listReceiveCheckpoints()` function scans checkpoint records, validates protocol version, UUIDs, field types/ranges, checkpoint filename, hash format, and referenced OPFS file size, then returns valid records newest-first. Invalid metadata is rejected and removed; inconsistent referenced data is also removed when its storage name is valid. Discovery is connected to an interrupted-transfer list with a discard action. The UI does not offer resume until Stage 2 verifies the sender's source-file prefix. Crash-safe metadata replacement, sender-prefix verification, resume negotiation, signaling reconnection, and real browser/device crash-recovery testing remain outstanding. Do not describe the product as supporting resumable transfers until those stages are complete.
+The code is typechecked and built in GitHub Actions, but end-to-end behavior has not yet been proven on real browsers/devices. Required tests include: interrupt after a committed checkpoint, reload either peer, rejoin within five minutes, select the exact source file, resume and compare the final file byte-for-byte; repeat with a modified source file of the same name/size, stale or corrupt metadata, a signaling restart, expired reservation, low storage quota, and network loss during the resumed suffix. TURN configuration and cross-browser OPFS behavior remain open.

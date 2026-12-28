@@ -16,7 +16,8 @@ This roadmap is directional; features are not complete until implemented and tes
 - [x] Resume handshake with sender source-prefix verification and receiver checkpoint validation.
 - [x] Per-role signaling reconnect capabilities, five-minute rejoin grace period, and bounded room lifetime.
 - [ ] TURN configuration and deployment hardening.
-- [ ] Automated cryptographic/protocol tests and real-device/mobile browser crash-recovery testing.
+- [x] Automated signaling role-authorization/rejoin tests and source-prefix hash-chain boundary tests.
+- [ ] Browser-level cryptographic, resume, and real-device/mobile crash-recovery testing.
 - [ ] Accessibility review, privacy documentation, and independent security review.
 - [ ] Production deployment and operational monitoring.
 

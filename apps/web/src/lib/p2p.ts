@@ -399,7 +399,7 @@ export class P2PSession {
     try {
       const checkpoints = await listReceiveCheckpoints();
       const channel = this.channel;
-      if (!channel || channel.readyState !== "open" || checkpoints.length === 0) return;
+      if (!channel || channel.readyState !== "open") return;
       channel.send(JSON.stringify({
         type: "resume-offers",
         checkpoints: checkpoints.map(({ transferId, name, size, mimeType, committedOffset, hashChain, updatedAt }) =>

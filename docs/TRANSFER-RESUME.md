@@ -44,8 +44,8 @@ Implemented with bounded in-memory reservations.
 
 - Sender and receiver have independent random 256-bit reconnect capabilities.
 - The sender capability is stored in the sender browser's local storage and is not included in the share link.
-- The receiver capability is carried in the share URL fragment, alongside (but separate from) the application encryption key.
-- The signaling service hashes each capability with SHA-256 and stores the hash in the room reservation. It enforces one connection per role, a maximum of two peers, a five-minute reconnect grace period, and a fifteen-minute idle room lifetime.
+- The receiver capability is carried in the share URL fragment, alongside (but separate from) the application encryption key. The sender pre-registers its hash when creating the room, so a third party cannot claim an unreserved receiver role just by knowing the room ID.
+- The signaling service receives capabilities over the secure WebSocket join flow, hashes each with SHA-256, and stores only the hash in the room reservation. It enforces one connection per role, a maximum of two peers, a five-minute reconnect grace period, and a fifteen-minute idle room lifetime.
 - Rejoining the same room triggers a fresh WebRTC negotiation. Once the DataChannel is open, the receiver advertises checkpoints and the verified resume handshake runs before suffix bytes are sent.
 
 Reservations are in memory only. A signaling process restart loses room state, and a room cannot be rejoined after the grace period expires. The sender must reopen the original sender tab URL in the same browser profile; the receiver must reopen the original share link in the browser profile holding its OPFS data.

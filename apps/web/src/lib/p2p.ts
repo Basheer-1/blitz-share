@@ -16,6 +16,7 @@ type SessionOptions = {
 
 const CHUNK_SIZE = 16 * 1024;
 const BUFFER_LIMIT = 1024 * 1024;
+const MAX_FILE_SIZE = 256 * 1024 * 1024;
 
 export class P2PSession {
   private socket: WebSocket;
@@ -127,7 +128,7 @@ export class P2PSession {
       try {
         const message = JSON.parse(data) as { type: string; name?: string; size?: number; mimeType?: string };
         if (message.type === "file-start" && typeof message.name === "string" &&
-            Number.isSafeInteger(message.size) && (message.size ?? -1) >= 0) {
+            Number.isSafeInteger(message.size) && (message.size ?? -1) >= 0 && (message.size ?? Infinity) <= MAX_FILE_SIZE) {
           this.incoming = {
             name: message.name,
             size: message.size as number,

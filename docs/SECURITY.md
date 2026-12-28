@@ -39,7 +39,7 @@ The other peer necessarily receives the file and can observe its name, size, MIM
 ## Remaining security work
 
 - Independent cryptographic and application security review.
-- Automated tests for key parsing, encryption/decryption, malformed frames, checkpoint tampering, resume mismatches, and signaling authorization.
+- Automated tests currently cover signaling role authorization/rejoin and source-prefix hash-chain computation/boundaries. Still needed: key parsing, AES-GCM encryption/decryption, malformed frames, checkpoint tampering, and full resume mismatch integration tests.
 - Real-device and cross-browser end-to-end testing, including browser crash and signaling restart scenarios.
 - Schema validation for SDP and ICE payloads, distributed rate limiting, and abuse protection.
 - TURN credential issuance with short TTL and deployment-specific configuration.

@@ -1,22 +1,135 @@
 "use client";
 
-import { useRef, useState } from "react";
-import { ArrowDownToLine, ArrowUpFromLine, Check, File as FileIcon, FilePlus2, Link2, LockKeyhole, MonitorSmartphone, ShieldCheck, Zap } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import {
+  ArrowDownToLine, ArrowUpFromLine, Check, Copy, File as FileIcon,
+  FilePlus2, Link2, LockKeyhole, MonitorSmartphone, ShieldCheck,
+  Upload, X, Zap
+} from "lucide-react";
+import { createRoomId, P2PSession } from "@/lib/p2p";
+
+type Progress = { fileName: string; sent: number; total: number; direction: "sending" | "receiving" };
+type Download = { name: string; size: number; url: string };
+
+const formatSize = (bytes: number) => {
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+};
 
 export default function Home() {
   const inputRef = useRef<HTMLInputElement>(null);
+  const sessionRef = useRef<P2PSession | null>(null);
   const [files, setFiles] = useState<File[]>([]);
   const [mode, setMode] = useState<"send" | "receive">("send");
+  const [roomId, setRoomId] = useState("");
+  const [shareLink, setShareLink] = useState("");
+  const [status, setStatus] = useState("Not connected");
+  const [error, setError] = useState("");
+  const [progress, setProgress] = useState<Progress | null>(null);
+  const [downloads, setDownloads] = useState<Download[]>([]);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const incomingRoom = params.get("room");
+    if (incomingRoom) {
+      setRoomId(incomingRoom);
+      setMode("receive");
+    }
+    return () => {
+      sessionRef.current?.close();
+      setDownloads((items) => {
+        items.forEach((item) => URL.revokeObjectURL(item.url));
+        return [];
+      });
+    };
+  }, []);
 
   const addFiles = (incoming: FileList | null) => {
-    if (!incoming) return;
-    setFiles((current) => [...current, ...Array.from(incoming)]);
+    if (incoming) setFiles((current) => [...current, ...Array.from(incoming)]);
   };
 
-  const formatSize = (bytes: number) => {
-    if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-    return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+  const getSignalingUrl = () => {
+    const configured = process.env.NEXT_PUBLIC_SIGNALING_URL;
+    if (configured) return configured;
+    if (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1") {
+      return "ws://localhost:4000/signal";
+    }
+    throw new Error("Signaling server is not configured. Set NEXT_PUBLIC_SIGNALING_URL in the web app environment.");
   };
+
+  const startSession = (role: "sender" | "receiver", id: string) => {
+    sessionRef.current?.close();
+    setError("");
+    setProgress(null);
+    setStatus("Starting connection…");
+    try {
+      sessionRef.current = new P2PSession({
+        roomId: id,
+        role,
+        signalingUrl: getSignalingUrl(),
+        onStatus: setStatus,
+        onProgress: setProgress,
+        onError: setError,
+        onReceived: (file) => {
+          const url = URL.createObjectURL(file.blob);
+          setDownloads((current) => [...current, { name: file.name, size: file.size, url }]);
+        }
+      });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not start a session.");
+    }
+  };
+
+  const createShare = async () => {
+    const id = createRoomId();
+    const url = new URL(window.location.href);
+    url.search = "";
+    url.searchParams.set("room", id);
+    setRoomId(id);
+    setShareLink(url.toString());
+    startSession("sender", id);
+    try {
+      await navigator.clipboard.writeText(url.toString());
+      setCopied(true);
+      window.setTimeout(() => setCopied(false), 2500);
+    } catch {
+      setCopied(false);
+    }
+  };
+
+  const joinRoom = () => {
+    const candidate = roomId.trim();
+    if (!/^[a-f0-9]{32}$/i.test(candidate)) {
+      setError("This share room ID is invalid. Open the complete link from the sender.");
+      return;
+    }
+    startSession("receiver", candidate);
+  };
+
+  const sendFiles = async () => {
+    if (!files.length) {
+      setError("Choose at least one file first.");
+      return;
+    }
+    setError("");
+    try {
+      await sessionRef.current?.sendFiles(files);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "File transfer failed.");
+    }
+  };
+
+  const disconnect = () => {
+    sessionRef.current?.close();
+    sessionRef.current = null;
+    setStatus("Disconnected");
+    setProgress(null);
+  };
+
+  const progressPercent = progress && progress.total > 0 ? Math.round((progress.sent / progress.total) * 100) : progress ? 100 : 0;
 
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-6xl flex-col px-5 py-7 sm:px-8">
@@ -26,19 +139,19 @@ export default function Home() {
           <span className="text-lg font-semibold tracking-tight">blitz<span className="text-lime-300">share</span></span>
         </a>
         <div className="flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-slate-400">
-          <span className="size-2 rounded-full bg-lime-300" /> Private by design
+          <span className={`size-2 rounded-full ${status.includes("connected") || status.includes("Connected") ? "bg-lime-300" : "bg-slate-500"}`} /> {status}
         </div>
       </header>
 
-      <section className="mx-auto flex w-full max-w-3xl flex-1 flex-col items-center justify-center py-16 text-center">
+      <section className="mx-auto flex w-full max-w-3xl flex-1 flex-col items-center justify-center py-14 text-center">
         <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-lime-300/20 bg-lime-300/[0.07] px-4 py-2 text-xs font-medium text-lime-200">
-          <ShieldCheck size={14} /> Your files stay between your devices
+          <ShieldCheck size={14} /> Peer-to-peer file sharing
         </div>
         <h1 className="max-w-2xl text-4xl font-semibold leading-tight tracking-tight sm:text-6xl">
           Send files at the speed of <span className="text-lime-300">thought.</span>
         </h1>
         <p className="mt-5 max-w-xl text-base leading-7 text-slate-400 sm:text-lg">
-          Fast, direct file sharing. No cloud uploads, no accounts, no file storage on our servers.
+          Files travel directly between browsers over an encrypted WebRTC connection. No central file storage.
         </p>
 
         <div className="mt-10 grid w-full max-w-md grid-cols-2 rounded-2xl border border-white/10 bg-white/[0.035] p-1.5">
@@ -67,29 +180,70 @@ export default function Home() {
                     <span className="ml-3 shrink-0 text-xs text-slate-500">{formatSize(file.size)}</span>
                   </div>
                 ))}
-                <p className="pt-2 text-xs text-amber-200/80">File selection preview only — peer connection and transfer are not wired up yet.</p>
+                <button onClick={sendFiles} disabled={!status.includes("ready to transfer")} className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-lime-300 px-5 py-3 text-sm font-semibold text-slate-950 transition hover:bg-lime-200 disabled:cursor-not-allowed disabled:opacity-40">
+                  <Upload size={16} /> Send {files.length} file{files.length === 1 ? "" : "s"}
+                </button>
+                <p className="text-center text-xs text-slate-500">The send button activates when the receiver is connected.</p>
               </div>
+            )}
+            {shareLink ? (
+              <div className="mt-6 rounded-2xl border border-lime-300/20 bg-lime-300/[0.06] p-4 text-left">
+                <p className="text-sm font-medium text-lime-100">Share this link with the receiver</p>
+                <p className="mt-2 break-all text-xs leading-5 text-slate-400">{shareLink}</p>
+                <button onClick={() => { void navigator.clipboard.writeText(shareLink); setCopied(true); }} className="mt-3 flex items-center gap-2 rounded-lg border border-lime-300/20 px-3 py-2 text-xs font-medium text-lime-200">
+                  <Copy size={14} /> {copied ? "Copied" : "Copy link"}
+                </button>
+              </div>
+            ) : (
+              <button onClick={createShare} className="mt-6 w-full rounded-xl border border-lime-300/30 bg-lime-300/10 px-5 py-3 text-sm font-semibold text-lime-200 transition hover:bg-lime-300/15">Create share link</button>
             )}
           </div>
         ) : (
           <div className="mt-5 w-full rounded-3xl border border-white/10 bg-white/[0.025] p-8 sm:p-10">
             <div className="mx-auto grid size-16 place-items-center rounded-2xl border border-white/10 bg-white/5 text-slate-300"><Link2 size={27} /></div>
-            <h2 className="mt-5 text-lg font-semibold">Have a share link?</h2>
-            <p className="mt-2 text-sm text-slate-500">Open the link shared by the sender to join their transfer room.</p>
-            <p className="mt-6 rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-sm text-slate-500">Receiver flow is coming in the next milestone.</p>
+            <h2 className="mt-5 text-lg font-semibold">Join a transfer</h2>
+            <p className="mt-2 text-sm text-slate-500">Open the sender's share link, or paste its room ID below.</p>
+            <input value={roomId} onChange={(event) => setRoomId(event.target.value)} placeholder="Paste room ID" className="mt-6 w-full rounded-xl border border-white/10 bg-black/30 px-4 py-3 text-center text-sm text-white outline-none placeholder:text-slate-600 focus:border-lime-300/50" />
+            <button onClick={joinRoom} className="mt-4 w-full rounded-xl bg-lime-300 px-5 py-3 text-sm font-semibold text-slate-950 transition hover:bg-lime-200">Join room</button>
           </div>
         )}
 
+        {progress && (
+          <div className="mt-5 w-full rounded-2xl border border-white/10 bg-white/[0.035] p-5 text-left">
+            <div className="flex items-center justify-between gap-3 text-sm"><span className="truncate font-medium">{progress.fileName}</span><span className="shrink-0 text-xs text-slate-400">{progressPercent}%</span></div>
+            <div className="mt-3 h-2 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full bg-lime-300 transition-all" style={{ width: `${progressPercent}%` }} /></div>
+            <p className="mt-2 text-xs text-slate-500">{progress.direction === "sending" ? "Sending" : "Receiving"} · {formatSize(progress.sent)} of {formatSize(progress.total)}</p>
+          </div>
+        )}
+
+        {downloads.length > 0 && (
+          <div className="mt-5 w-full rounded-2xl border border-lime-300/20 bg-lime-300/[0.05] p-5 text-left">
+            <p className="text-sm font-semibold text-lime-100">Files received</p>
+            {downloads.map((file, index) => (
+              <a key={`${file.name}-${index}`} href={file.url} download={file.name} className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-sm hover:border-lime-300/30">
+                <span className="flex min-w-0 items-center gap-2"><FileIcon size={16} className="shrink-0 text-lime-300" /><span className="truncate">{file.name}</span></span>
+                <span className="shrink-0 text-xs text-slate-500">{formatSize(file.size)} · Download</span>
+              </a>
+            ))}
+          </div>
+        )}
+
+        {error && <div role="alert" className="mt-5 w-full rounded-xl border border-red-400/20 bg-red-400/[0.06] px-4 py-3 text-left text-sm text-red-200">{error}</div>}
+
+        {roomId && (
+          <button onClick={disconnect} className="mt-4 flex items-center gap-2 text-xs text-slate-500 hover:text-white"><X size={13} /> Disconnect session</button>
+        )}
+
         <div className="mt-8 flex flex-wrap items-center justify-center gap-x-6 gap-y-3 text-xs text-slate-500">
-          <span className="flex items-center gap-2"><LockKeyhole size={14} /> Encrypted connection</span>
+          <span className="flex items-center gap-2"><LockKeyhole size={14} /> DTLS encrypted transport</span>
           <span className="flex items-center gap-2"><MonitorSmartphone size={14} /> Device to device</span>
-          <span className="flex items-center gap-2"><Check size={14} /> No cloud storage</span>
+          <span className="flex items-center gap-2"><Check size={14} /> No cloud file storage</span>
         </div>
       </section>
 
       <footer className="flex flex-col items-center justify-between gap-3 border-t border-white/10 py-5 text-xs text-slate-600 sm:flex-row">
         <span>© {new Date().getFullYear()} Blitz Share</span>
-        <span>Built for private, direct transfers.</span>
+        <span>Early development · Direct connection depends on network conditions.</span>
       </footer>
     </main>
   );

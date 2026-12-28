@@ -2,13 +2,20 @@
   "name": "blitz-share",
   "version": "0.1.0",
   "private": true,
-  "workspaces": ["apps/web", "apps/signaling", "packages/protocol"],
+  "workspaces": [
+    "apps/web",
+    "apps/signaling",
+    "packages/protocol"
+  ],
   "scripts": {
     "dev:web": "npm run dev --workspace @blitz-share/web",
     "dev:signaling": "npm run dev --workspace @blitz-share/signaling",
     "build:web": "npm run build --workspace @blitz-share/web",
     "build:signaling": "npm run build --workspace @blitz-share/signaling",
-    "typecheck": "npm run typecheck --workspaces --if-present"
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "test:signaling": "npm test --workspace @blitz-share/signaling"
   },
-  "engines": { "node": ">=20.9.0" }
+  "engines": {
+    "node": ">=20.9.0"
+  }
 }

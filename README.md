@@ -49,7 +49,7 @@ See [ROADMAP.md](./ROADMAP.md), [ARCHITECTURE.md](./docs/ARCHITECTURE.md), [SECU
 
 ## Security notice
 
-Do not use this early-development version to transfer sensitive or irreplaceable data. CI verifies typechecking/builds and signaling authorization tests, but it does not replace browser crash-recovery testing or an independent security review. Never put TURN credentials or unrelated secrets in source control.
+Do not use this early-development version to transfer sensitive or irreplaceable data. CI verifies dependency audit, typechecking, lint, builds, signaling authorization/rejoin, and source-prefix hash-chain tests, but it does not replace browser crash-recovery testing or an independent security review. Never put TURN credentials or unrelated secrets in source control.
 
 ## License
 

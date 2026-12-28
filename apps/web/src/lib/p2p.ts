@@ -207,6 +207,11 @@ export class P2PSession {
         if (message.type === "file-start" && typeof message.name === "string" &&
             Number.isSafeInteger(message.size) && (message.size ?? -1) >= 0) {
           if (this.incoming) await this.discardIncoming();
+          const estimate = await navigator.storage.estimate();
+          if (typeof estimate.quota === "number" && typeof estimate.usage === "number" &&
+              (message.size as number) > Math.max(0, estimate.quota - estimate.usage)) {
+            throw new Error("Not enough browser storage is available for this file.");
+          }
           this.receiveDirectory = this.receiveDirectory ?? await getOpfsDirectory();
           const storageName = crypto.randomUUID();
           const handle = await this.receiveDirectory.getFileHandle(storageName, { create: true });
@@ -235,8 +240,9 @@ export class P2PSession {
         } else {
           this.options.onError("Received an invalid transfer message.");
         }
-      } catch {
-        this.options.onError("Received an invalid transfer message.");
+      } catch (cause) {
+        await this.discardIncoming();
+        this.options.onError(cause instanceof Error ? cause.message : "Received an invalid transfer message.");
       }
       return;
     }

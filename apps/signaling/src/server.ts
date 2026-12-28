@@ -1,5 +1,5 @@
 import { createServer } from "node:http";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { WebSocket, WebSocketServer } from "ws";
 
 const PORT = Number(process.env.PORT ?? 4000);
@@ -9,10 +9,14 @@ const MAX_ROOMS = 500;
 const MAX_PEERS_PER_ROOM = 2;
 const ROOM_TTL_MS = 15 * 60 * 1000;
 const JOIN_TIMEOUT_MS = 15_000;
+const RECONNECT_GRACE_MS = 5 * 60 * 1000;
+const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const allowedOrigins = new Set((process.env.ALLOWED_ORIGINS ?? "").split(",").map((value) => value.trim()).filter(Boolean));
 
-type Peer = { id: string; socket: WebSocket; joinedAt: number };
-type Room = { peers: Map<string, Peer>; createdAt: number; touchedAt: number };
+type Role = "sender" | "receiver";
+type Peer = { id: string; socket: WebSocket; joinedAt: number; role: Role };
+type Reservation = { tokenHash: string; disconnectedAt: number | null };
+type Room = { peers: Map<string, Peer>; reservations: Map<Role, Reservation>; createdAt: number; touchedAt: number };
 const rooms = new Map<string, Room>();
 
 const httpServer = createServer((request, response) => {
@@ -56,12 +60,14 @@ function leave(peer: Peer, roomId?: string) {
   const room = rooms.get(roomId);
   if (!room) return;
   room.peers.delete(peer.id);
+  const reservation = room.reservations.get(peer.role);
+  if (reservation) reservation.disconnectedAt = Date.now();
+  room.touchedAt = Date.now();
   for (const other of room.peers.values()) send(other, { type: "peer-left" });
-  if (room.peers.size === 0) rooms.delete(roomId);
 }
 
 wss.on("connection", (socket) => {
-  const peer: Peer = { id: randomUUID(), socket, joinedAt: Date.now() };
+  const peer: Peer = { id: randomUUID(), socket, joinedAt: Date.now(), role: "sender" };
   let currentRoom: string | undefined;
   const joinTimeout = setTimeout(() => socket.close(1008, "Join timeout"), JOIN_TIMEOUT_MS);
   let messageCount = 0;
@@ -84,19 +90,33 @@ wss.on("connection", (socket) => {
     if (data.type === "join") {
       if (currentRoom) { socket.close(1008, "Already joined a room"); return; }
       const roomId = data.roomId;
-      if (typeof roomId !== "string" || !ROOM_PATTERN.test(roomId)) {
+      const role = data.role;
+      const reconnectToken = data.reconnectToken;
+      if (typeof roomId !== "string" || !ROOM_PATTERN.test(roomId) ||
+          (role !== "sender" && role !== "receiver") || typeof reconnectToken !== "string" || !TOKEN_PATTERN.test(reconnectToken)) {
         socket.close(1008, "Invalid room ID");
         return;
       }
       let room = rooms.get(roomId);
       if (!room) {
         if (rooms.size >= MAX_ROOMS) { socket.close(1013, "Server busy"); return; }
-        room = { peers: new Map(), createdAt: now, touchedAt: now };
+        room = { peers: new Map(), reservations: new Map(), createdAt: now, touchedAt: now };
         rooms.set(roomId, room);
       }
+      const roleKey = role as Role;
+      const tokenHash = createHash("sha256").update(reconnectToken).digest("hex");
+      const reservation = room.reservations.get(roleKey);
+      if (reservation && reservation.tokenHash !== tokenHash) { socket.close(1008, "Room role is reserved"); return; }
+      if (reservation?.disconnectedAt !== null && reservation?.disconnectedAt !== undefined && now - reservation.disconnectedAt > RECONNECT_GRACE_MS) {
+        socket.close(1008, "Reconnect window expired"); return;
+      }
+      if ([...room.peers.values()].some((existing) => existing.role === roleKey)) { socket.close(1008, "This role is already connected"); return; }
       if (room.peers.size >= MAX_PEERS_PER_ROOM) { socket.close(1008, "Room is full"); return; }
+      if (!reservation) room.reservations.set(roleKey, { tokenHash, disconnectedAt: null });
+      else reservation.disconnectedAt = null;
       clearTimeout(joinTimeout);
       currentRoom = roomId;
+      peer.role = roleKey;
       room.peers.set(peer.id, peer);
       room.touchedAt = now;
       send(peer, { type: "joined", peerCount: room.peers.size });
@@ -133,7 +153,10 @@ wss.on("connection", (socket) => {
 const cleanup = setInterval(() => {
   const now = Date.now();
   for (const [roomId, room] of rooms) {
-    if (now - room.touchedAt > ROOM_TTL_MS) {
+    const reconnectExpired = [...room.reservations.values()].some((reservation) =>
+      reservation.disconnectedAt !== null && now - reservation.disconnectedAt > RECONNECT_GRACE_MS
+    );
+    if (now - room.touchedAt > ROOM_TTL_MS || reconnectExpired) {
       for (const peer of room.peers.values()) {
         send(peer, { type: "room-expired" });
         peer.socket.close(1000, "Room expired");

@@ -1,7 +1,7 @@
 "use client";
 
 import { useRef, useState } from "react";
-import { ArrowDownToLine, ArrowUpFromLine, Check, File, FilePlus2, Link2, LockKeyhole, MonitorSmartphone, ShieldCheck, Zap } from "lucide-react";
+import { ArrowDownToLine, ArrowUpFromLine, Check, File as FileIcon, FilePlus2, Link2, LockKeyhole, MonitorSmartphone, ShieldCheck, Zap } from "lucide-react";
 
 export default function Home() {
   const inputRef = useRef<HTMLInputElement>(null);
@@ -63,7 +63,7 @@ export default function Home() {
               <div className="mt-7 space-y-2 text-left">
                 {files.map((file, index) => (
                   <div key={`${file.name}-${index}`} className="flex items-center justify-between rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-sm">
-                    <span className="flex min-w-0 items-center gap-3"><File size={16} className="shrink-0 text-lime-300" /><span className="truncate">{file.name}</span></span>
+                    <span className="flex min-w-0 items-center gap-3"><FileIcon size={16} className="shrink-0 text-lime-300" /><span className="truncate">{file.name}</span></span>
                     <span className="ml-3 shrink-0 text-xs text-slate-500">{formatSize(file.size)}</span>
                   </div>
                 ))}

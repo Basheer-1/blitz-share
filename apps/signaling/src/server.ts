@@ -35,7 +35,7 @@ httpServer.on("upgrade", (request, socket, head) => {
   const origin = request.headers.origin;
   if ((process.env.NODE_ENV === "production" && (!origin || !allowedOrigins.has(origin))) ||
       (allowedOrigins.size > 0 && (!origin || !allowedOrigins.has(origin)))) {
-    socket.write("HTTP/1.1 403 Forbidden\\r\\n\\r\\n");
+    socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
     socket.destroy();
     return;
   }

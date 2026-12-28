@@ -98,6 +98,10 @@ export class P2PSession {
   private closed = false;
   private transferCancelled = false;
   private rejectBufferWait: ((reason: Error) => void) | null = null;
+  private reconnectTimer: number | null = null;
+  private reconnectAttempts = 0;
+  private reconnectInFlight = false;
+  private readonly maxReconnectAttempts = 3;
 
   constructor(options: SessionOptions) {
     this.options = options;
@@ -110,8 +114,16 @@ export class P2PSession {
     };
     this.peer.onconnectionstatechange = () => {
       const state = this.peer.connectionState;
-      this.options.onStatus(state === "connected" ? "Peer connected" : `Connection: ${state}`);
-      if (state === "failed") this.options.onError("Direct connection failed. This network may require a TURN relay.");
+      if (state === "connected") {
+        this.reconnectAttempts = 0;
+        this.reconnectInFlight = false;
+        if (this.reconnectTimer !== null) window.clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
+        this.options.onStatus("Peer connected");
+        return;
+      }
+      this.options.onStatus(`Connection: ${state}`);
+      if (state === "disconnected" || state === "failed") this.scheduleIceRestart();
     };
     this.peer.ondatachannel = (event) => this.attachChannel(event.channel);
 
@@ -127,6 +139,34 @@ export class P2PSession {
     this.socket.onclose = () => {
       if (!this.closed) this.options.onStatus("Signaling connection closed");
     };
+  }
+
+  private scheduleIceRestart() {
+    if (this.closed || this.options.role !== "sender" || this.reconnectTimer !== null ||
+        this.reconnectInFlight || this.reconnectAttempts >= this.maxReconnectAttempts) return;
+    this.reconnectTimer = window.setTimeout(() => {
+      this.reconnectTimer = null;
+      if (this.closed || this.peer.connectionState === "connected") return;
+      void this.restartIce();
+    }, 4_000);
+  }
+
+  private async restartIce() {
+    if (this.closed || this.reconnectInFlight || this.options.role !== "sender" ||
+        this.socket.readyState !== WebSocket.OPEN || this.reconnectAttempts >= this.maxReconnectAttempts) return;
+    this.reconnectInFlight = true;
+    this.reconnectAttempts += 1;
+    this.options.onStatus(`Reconnecting peer connection (${this.reconnectAttempts}/${this.maxReconnectAttempts})…`);
+    try {
+      this.peer.restartIce();
+      const offer = await this.peer.createOffer();
+      await this.peer.setLocalDescription(offer);
+      this.signal("offer", offer);
+    } catch {
+      this.reconnectInFlight = false;
+      this.options.onError("Automatic reconnection could not be negotiated. Try disconnecting and creating a new share link.");
+      this.scheduleIceRestart();
+    }
   }
 
   private signal(type: "offer" | "answer" | "ice", payload: unknown) {
@@ -162,6 +202,8 @@ export class P2PSession {
       if (message.type === "answer" && message.payload && this.options.role === "sender") {
         await this.peer.setRemoteDescription(message.payload as RTCSessionDescriptionInit);
         await this.flushCandidates();
+        this.reconnectInFlight = false;
+        if (this.peer.connectionState !== "connected") this.scheduleIceRestart();
         return;
       }
       if (message.type === "ice" && message.payload) {
@@ -351,6 +393,8 @@ export class P2PSession {
 
   close() {
     this.closed = true;
+    if (this.reconnectTimer !== null) window.clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
     this.transferCancelled = true;
     this.rejectBufferWait?.(new Error("Session disconnected."));
     void this.discardIncoming();

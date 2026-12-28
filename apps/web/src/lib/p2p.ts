@@ -126,6 +126,7 @@ export async function deleteReceiveCheckpoint(checkpoint: ReceiveCheckpoint): Pr
 type SessionOptions = {
   roomId: string;
   role: Role;
+  reconnectToken: string;
   signalingUrl: string;
   encryptionKey: CryptoKey;
   onStatus: (status: string) => void;
@@ -250,7 +251,7 @@ export class P2PSession {
     this.socket = new WebSocket(options.signalingUrl);
     this.socket.onopen = () => {
       this.options.onStatus("Joining secure signaling room…");
-      this.socket.send(JSON.stringify({ type: "join", roomId: options.roomId }));
+      this.socket.send(JSON.stringify({ type: "join", roomId: options.roomId, role: options.role, reconnectToken: options.reconnectToken }));
     };
     this.socket.onmessage = (event) => {
       void this.handleSignal(event.data);
@@ -699,4 +700,8 @@ export class P2PSession {
 export function createRoomId() {
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+export function createReconnectToken() {
+  return toBase64Url(crypto.getRandomValues(new Uint8Array(32)));
 }

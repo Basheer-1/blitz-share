@@ -21,11 +21,22 @@ const formatSize = (bytes: number) => {
 
 const getSignalingUrl = () => {
   const configured = process.env.NEXT_PUBLIC_SIGNALING_URL;
-  if (configured) return configured;
-  if (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1") {
-    return "ws://localhost:4000/signal";
+  const signalingUrl = configured || (
+    window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1"
+      ? "ws://localhost:4000/signal"
+      : ""
+  );
+  if (!signalingUrl) {
+    throw new Error("Signaling server is not configured. Set NEXT_PUBLIC_SIGNALING_URL in the web app environment.");
   }
-  throw new Error("Signaling server is not configured. Set NEXT_PUBLIC_SIGNALING_URL in the web app environment.");
+  const parsed = new URL(signalingUrl);
+  if (parsed.protocol !== "ws:" && parsed.protocol !== "wss:") {
+    throw new Error("The signaling URL must use ws:// or wss://.");
+  }
+  if (window.location.protocol === "https:" && parsed.protocol !== "wss:") {
+    throw new Error("Secure pages require a wss:// signaling URL so reconnect capabilities stay protected in transit.");
+  }
+  return parsed.toString();
 };
 
 export default function Home() {

@@ -3,7 +3,7 @@
 type Role = "sender" | "receiver";
 type TransferProgress = { fileName: string; sent: number; total: number; direction: "sending" | "receiving" };
 type LocalWritable = { write(data: BufferSource): Promise<void>; seek(position: number): Promise<void>; close(): Promise<void>; abort(): Promise<void> };
-type LocalFileHandle = { createWritable(options?: { keepExistingData?: boolean }): Promise<LocalWritable>; getFile(): Promise<File> };
+type LocalFileHandle = { kind: "file"; createWritable(options?: { keepExistingData?: boolean }): Promise<LocalWritable>; getFile(): Promise<File> };
 type LocalDirectoryHandle = { getFileHandle(name: string, options: { create: boolean }): Promise<LocalFileHandle>; removeEntry(name: string): Promise<void>; entries(): AsyncIterable<[string, LocalFileHandle]> };
 type ReceivedFile = { name: string; size: number; mimeType: string; handle: LocalFileHandle; storageName: string; checkpointName: string };
 
@@ -36,6 +36,7 @@ export async function listReceiveCheckpoints(): Promise<ReceiveCheckpoint[]> {
 
   for await (const [entryName, entryHandle] of directory.entries()) {
     if (!entryName.startsWith("blitz-share-") || !entryName.endsWith(".json")) continue;
+    if (entryHandle.kind !== "file") continue;
 
     let metadata: unknown;
     try {
@@ -104,6 +105,19 @@ export async function listReceiveCheckpoints(): Promise<ReceiveCheckpoint[]> {
   }
 
   return checkpoints.sort((a, b) => b.updatedAt - a.updatedAt);
+}
+
+export async function deleteReceiveCheckpoint(checkpoint: ReceiveCheckpoint): Promise<void> {
+  if (!UUID_PATTERN.test(checkpoint.transferId) || !UUID_PATTERN.test(checkpoint.storageName)) {
+    throw new Error("This checkpoint identifier is invalid.");
+  }
+  const expectedName = `blitz-share-${checkpoint.transferId}.json`;
+  if (checkpoint.name.length === 0 || checkpoint.name.length > 255) {
+    throw new Error("This checkpoint metadata is invalid.");
+  }
+  const directory = await getOpfsDirectory();
+  await directory.removeEntry(checkpoint.storageName).catch(() => undefined);
+  await directory.removeEntry(expectedName).catch(() => undefined);
 }
 
 type SessionOptions = {

@@ -237,6 +237,7 @@ export class P2PSession {
   private reconnectInFlight = false;
   private readonly maxReconnectAttempts = 3;
   private pendingResume: { transferId: string; offset: number; hashChain: string; resolve: () => void; reject: (error: Error) => void } | null = null;
+  private heartbeatTimer: number | null = null;
 
   constructor(options: SessionOptions) {
     this.options = options;
@@ -267,12 +268,17 @@ export class P2PSession {
       this.options.onStatus("Joining secure signaling room…");
       this.socket.send(JSON.stringify({ type: "join", roomId: options.roomId, role: options.role, reconnectToken: options.reconnectToken,
         ...(options.role === "sender" ? { receiverReconnectToken: options.receiverReconnectToken } : {}) }));
+      this.heartbeatTimer = window.setInterval(() => {
+        if (this.socket.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify({ type: "heartbeat" }));
+      }, 30_000);
     };
     this.socket.onmessage = (event) => {
       void this.handleSignal(event.data);
     };
     this.socket.onerror = () => this.options.onError("Could not reach the signaling server. Check its URL and availability.");
     this.socket.onclose = () => {
+      if (this.heartbeatTimer !== null) window.clearInterval(this.heartbeatTimer);
+      this.heartbeatTimer = null;
       if (!this.closed) this.options.onStatus("Signaling connection closed");
     };
   }
@@ -718,6 +724,8 @@ export class P2PSession {
     void this.suspendIncoming();
     this.channel?.close();
     this.peer.close();
+    if (this.heartbeatTimer !== null) window.clearInterval(this.heartbeatTimer);
+    this.heartbeatTimer = null;
     this.socket.close();
   }
 }

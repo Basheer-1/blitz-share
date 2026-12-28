@@ -157,10 +157,10 @@ async function updateHashChain(previous: Uint8Array, chunk: ArrayBuffer | Uint8A
 function toHex(bytes: Uint8Array) {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
-function getOpfsDirectory() {
-  const storage = navigator.storage as StorageManager & { getDirectory?: () => Promise<LocalDirectoryHandle> };
+async function getOpfsDirectory(): Promise<LocalDirectoryHandle> {
+  const storage = navigator.storage as StorageManager & { getDirectory?: () => Promise<unknown> };
   if (!storage.getDirectory) throw new Error("This browser does not support disk-backed receiving. Use a current Chromium-based browser.");
-  return storage.getDirectory();
+  return await storage.getDirectory() as LocalDirectoryHandle;
 }
 export async function saveReceivedFile(file: ReceivedFile) {
   const source = await file.handle.getFile();
@@ -366,10 +366,11 @@ export class P2PSession {
               (message.size as number) > Math.max(0, estimate.quota - estimate.usage)) {
             throw new Error("Not enough browser storage is available for this file.");
           }
-          this.receiveDirectory = this.receiveDirectory ?? await getOpfsDirectory();
+          const directory = this.receiveDirectory ?? await getOpfsDirectory();
+          this.receiveDirectory = directory;
           const storageName = crypto.randomUUID();
           const checkpointName = `blitz-share-${message.transferId}.json`;
-          const handle = await this.receiveDirectory.getFileHandle(storageName, { create: true });
+          const handle = await directory.getFileHandle(storageName, { create: true });
           this.receiveWriter = await handle.createWritable();
           this.incoming = {
             transferId: message.transferId,

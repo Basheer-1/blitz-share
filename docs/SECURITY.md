@@ -1,34 +1,39 @@
 # Security
 
-## Current status
+## Current implementation
 
-This repository is an early development scaffold. The UI does not transfer files yet. The signaling service is not production hardened. Do not use it for sensitive data.
+Blitz Share is an early-development browser-to-browser transfer project. Do not use it for sensitive or irreplaceable data until the implementation has received independent review and real-device testing.
 
-## Implemented safeguards in the initial signaling scaffold
+- File bytes travel over a WebRTC DataChannel; the signaling service forwards room and WebRTC negotiation messages only.
+- WebRTC DTLS encrypts the transport.
+- Each file chunk is additionally encrypted with AES-256-GCM in the browser. Each chunk uses a fresh random 96-bit IV; the receiver authenticates and decrypts chunks before assembling the file.
+- The sender computes a SHA-256 digest for each file. The receiver checks the complete decrypted file against that digest before making it available for download.
+- The 256-bit AES key is placed in the URL fragment (#key=...). Browsers do not send URL fragments in HTTP requests, and the application does not include the key in signaling messages.
+- The receiver processes incoming DataChannel messages sequentially so asynchronous decryption does not reorder chunks.
 
-- WebSocket message size cap.
-- Binary messages rejected.
-- Basic per-connection message rate cap.
-- Room ID format validation.
-- Two peers per room.
-- Room capacity and inactivity expiry.
-- Signaling payload size cap.
-- No file-transfer endpoint or file persistence.
+## What the service can and cannot see
 
-## Required before public production use
+The signaling service needs to see the room ID and WebRTC signaling metadata (including SDP and ICE information) to connect peers. Network infrastructure and STUN services may observe connection metadata and IP-related information. A TURN relay, when configured, would relay encrypted WebRTC traffic.
 
-- Strict allowed-origin policy and deployment-specific host validation.
-- Schema validation for SDP and ICE payloads, not just object checks.
-- Distributed rate limiting and abuse protection.
-- Room creation/join authorization and anti-enumeration controls.
-- Connection and handshake timeouts.
-- TURN credential issuance with short TTL.
-- Dependency auditing, automated tests, and security review.
-- Application-level encryption and key handling review.
+The signaling service is not given the application AES key or plaintext file contents by the transfer protocol. This is not a guarantee against a compromised frontend, malicious browser extension, compromised device, or a malicious peer. The share link is a bearer credential: anyone who obtains the complete link can attempt to join the active room and has the key needed to decrypt its transfer.
+
+## Key handling and browser limitations
+
+- Never send an application encryption key to the signaling server.
+- The URL fragment is accessible to page JavaScript and browser extensions. A compromised frontend deployment can read it.
+- Anyone with the complete share link can decrypt the transfer. Share links privately and only with the intended receiver.
+- The current implementation keeps received file chunks in browser memory and caps each file at 256 MiB.
+- The sender currently reads each selected file into memory to calculate SHA-256 before sending.
+- SHA-256 detects unexpected file-content changes; AES-GCM provides per-chunk authenticated encryption. SHA-256 is not a substitute for authentication of the sender's identity.
+
+## Remaining security work
+
+- Independent cryptographic and application security review.
+- Automated tests for key parsing, encryption/decryption, malformed frames, and tampering.
+- Real-device and cross-browser end-to-end testing.
+- Schema validation for SDP and ICE payloads, distributed rate limiting, and abuse protection.
+- TURN credential issuance with short TTL and deployment-specific configuration.
 - Privacy notice and operational logging policy.
-
-## Key handling principles
-
-Never send an application encryption key to the signaling server. If a URL fragment is used to carry a key, remember that fragments are available to page JavaScript and can be exposed by browser extensions or compromised frontend code. Do not claim end-to-end security until the complete key exchange, implementation, and threat model have been reviewed.
+- Large-file streaming, cancellation, and robust disconnect/retry behavior.
 
 Report vulnerabilities privately to the repository owner rather than publishing exploit details.

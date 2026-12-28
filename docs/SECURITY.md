@@ -30,7 +30,7 @@ The other peer necessarily receives the file and can observe its name, size, MIM
 ## Key and browser limitations
 
 - URL fragments are accessible to page JavaScript and browser extensions. A compromised frontend deployment, malicious extension, or compromised device can read the application key and reconnect capability.
-- The sender reconnect capability is stored in local storage and is accessible to same-origin JavaScript. Treat the sender browser profile as trusted.
+- The sender reconnect capability and receiver invitation copy are stored in local storage and are accessible to same-origin JavaScript. Treat the sender browser profile as trusted.
 - Share links and the sender's original tab URL should be kept private.
 - OPFS data is local to the receiver's browser profile and subject to browser storage quota, eviction, and user-clearing behavior. A checkpoint is written every 32 chunks, so a crash may require retransmitting up to 31 chunks.
 - Reconnect reservations are not durable across signaling-server restarts and are not available after their grace period expires.

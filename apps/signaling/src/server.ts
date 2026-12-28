@@ -63,6 +63,7 @@ function leave(peer: Peer, roomId?: string) {
 wss.on("connection", (socket) => {
   const peer: Peer = { id: randomUUID(), socket, joinedAt: Date.now() };
   let currentRoom: string | undefined;
+  const joinTimeout = setTimeout(() => socket.close(1008, "Join timeout"), JOIN_TIMEOUT_MS);
   let messageCount = 0;
   let windowStarted = Date.now();
 
@@ -94,6 +95,7 @@ wss.on("connection", (socket) => {
         rooms.set(roomId, room);
       }
       if (room.peers.size >= MAX_PEERS_PER_ROOM) { socket.close(1008, "Room is full"); return; }
+      clearTimeout(joinTimeout);
       currentRoom = roomId;
       room.peers.set(peer.id, peer);
       room.touchedAt = now;
@@ -124,8 +126,8 @@ wss.on("connection", (socket) => {
     room.touchedAt = now;
   });
 
-  socket.on("close", () => leave(peer, currentRoom));
-  socket.on("error", () => leave(peer, currentRoom));
+  socket.on("close", () => { clearTimeout(joinTimeout); leave(peer, currentRoom); });
+  socket.on("error", () => { clearTimeout(joinTimeout); leave(peer, currentRoom); });
 });
 
 const cleanup = setInterval(() => {

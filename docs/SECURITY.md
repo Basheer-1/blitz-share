@@ -17,7 +17,7 @@ Blitz Share is an early-development browser-to-browser transfer project. It has 
 
 - The receiver checkpoints the staged file every 32 chunks. Only the last committed offset and hash-chain state are advertised. Uncommitted tail bytes are truncated before a resume is accepted.
 - The sender must reselect the original file and recompute the hash-chain over the entire committed prefix. A name/size match alone is insufficient. The receiver independently validates its checkpoint and confirms the exact transfer ID, offset, and digest before suffix bytes are accepted.
-- Sender and receiver use independent random reconnect capabilities. The sender's capability is stored in browser local storage; the receiver's capability is carried in the share URL fragment. The sender registers the expected receiver capability when creating the room.
+- Sender and receiver use independent random reconnect capabilities. The sender browser stores its own capability and a copy of the receiver invitation capability in local storage; the receiver capability is also carried in the share URL fragment. The sender registers the expected receiver capability when creating the room.
 - The signaling server receives capabilities over the secure WebSocket connection to authenticate joins, hashes them with SHA-256, and stores only the hashes in its in-memory room reservations. It does not store the application encryption key or file bytes.
 - Reconnect reservations expire after a five-minute disconnection grace period; idle rooms expire after fifteen minutes. Reservations are in memory, so restarting the signaling process loses them.
 

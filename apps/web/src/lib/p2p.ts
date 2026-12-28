@@ -8,6 +8,7 @@ type SessionOptions = {
   roomId: string;
   role: Role;
   signalingUrl: string;
+  encryptionKey: CryptoKey;
   onStatus: (status: string) => void;
   onProgress: (progress: TransferProgress | null) => void;
   onReceived: (file: ReceivedFile) => void;
@@ -17,6 +18,37 @@ type SessionOptions = {
 const CHUNK_SIZE = 16 * 1024;
 const BUFFER_LIMIT = 1024 * 1024;
 const MAX_FILE_SIZE = 256 * 1024 * 1024;
+const GCM_IV_SIZE = 12;
+
+function toBase64Url(bytes: Uint8Array) {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+}
+
+export async function createTransferKey() {
+  const raw = crypto.getRandomValues(new Uint8Array(32));
+  const encryptionKey = await crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+  return { encryptionKey, fragmentValue: toBase64Url(raw) };
+}
+
+export async function importTransferKey(fragmentValue: string) {
+  if (!/^[A-Za-z0-9_-]{43}$/.test(fragmentValue)) throw new Error("The share link is missing a valid encryption key. Open the complete link from the sender.");
+  try {
+    const base64 = fragmentValue.replace(/-/g, "+").replace(/_/g, "/") + "=";
+    const binary = atob(base64);
+    const raw = Uint8Array.from(binary, (character) => character.charCodeAt(0));
+    if (raw.byteLength !== 32) throw new Error("Invalid key length");
+    return await crypto.subtle.importKey("raw", raw, { name: "AES-GCM" }, false, ["encrypt", "decrypt"]);
+  } catch {
+    throw new Error("The share link contains an invalid encryption key.");
+  }
+}
+
+async function sha256Hex(data: ArrayBuffer) {
+  const digest = await crypto.subtle.digest("SHA-256", data);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
 
 export class P2PSession {
   private socket: WebSocket;
@@ -25,7 +57,8 @@ export class P2PSession {
   private options: SessionOptions;
   private pendingCandidates: RTCIceCandidateInit[] = [];
   private receiveParts: BlobPart[] = [];
-  private incoming: { name: string; size: number; mimeType: string; received: number } | null = null;
+  private incoming: { name: string; size: number; mimeType: string; sha256: string; received: number } | null = null;
+  private dataQueue: Promise<void> = Promise.resolve();
   private closed = false;
 
   constructor(options: SessionOptions) {
@@ -101,8 +134,8 @@ export class P2PSession {
       }
       if (message.type === "peer-left") this.options.onStatus("The other device left the room");
       if (message.type === "room-expired") this.options.onError("This share room expired. Create a new link.");
-    } catch (error) {
-      this.options.onError(error instanceof Error ? error.message : "Signaling negotiation failed");
+    } catch {
+      this.options.onError("Signaling negotiation failed.");
     }
   }
 
@@ -120,15 +153,20 @@ export class P2PSession {
     channel.onopen = () => this.options.onStatus("Connected — ready to transfer");
     channel.onclose = () => this.options.onStatus("Transfer channel closed");
     channel.onerror = () => this.options.onError("The peer-to-peer data channel reported an error.");
-    channel.onmessage = (event) => this.handleData(event.data);
+    channel.onmessage = (event) => {
+      this.dataQueue = this.dataQueue
+        .then(() => this.handleData(event.data))
+        .catch(() => this.options.onError("Could not decrypt or verify incoming data. The transfer was discarded."));
+    };
   }
 
-  private handleData(data: string | ArrayBuffer) {
+  private async handleData(data: string | ArrayBuffer) {
     if (typeof data === "string") {
       try {
-        const message = JSON.parse(data) as { type: string; name?: string; size?: number; mimeType?: string };
+        const message = JSON.parse(data) as { type: string; name?: string; size?: number; mimeType?: string; sha256?: string };
         if (message.type === "file-start" && typeof message.name === "string" &&
-            Number.isSafeInteger(message.size) && (message.size ?? -1) >= 0) {
+            Number.isSafeInteger(message.size) && (message.size ?? -1) >= 0 &&
+            typeof message.sha256 === "string" && /^[a-f0-9]{64}$/.test(message.sha256)) {
           if ((message.size ?? Infinity) > MAX_FILE_SIZE) {
             this.options.onError("This early version supports files up to 256 MiB.");
             this.incoming = null;
@@ -139,6 +177,7 @@ export class P2PSession {
             name: message.name,
             size: message.size as number,
             mimeType: typeof message.mimeType === "string" ? message.mimeType : "application/octet-stream",
+            sha256: message.sha256,
             received: 0
           };
           this.receiveParts = [];
@@ -149,12 +188,19 @@ export class P2PSession {
           if (blob.size !== file.size) {
             this.options.onError("Received file size did not match the sender's metadata.");
           } else {
-            this.options.onReceived({ name: file.name, size: file.size, mimeType: file.mimeType, blob });
-            this.options.onProgress(null);
-            this.options.onStatus(`Received ${file.name}`);
+            const actualHash = await sha256Hex(await blob.arrayBuffer());
+            if (actualHash !== file.sha256) {
+              this.options.onError(`Integrity check failed for ${file.name}. The file was discarded.`);
+            } else {
+              this.options.onReceived({ name: file.name, size: file.size, mimeType: file.mimeType, blob });
+              this.options.onProgress(null);
+              this.options.onStatus(`Received and verified ${file.name}`);
+            }
           }
           this.incoming = null;
           this.receiveParts = [];
+        } else {
+          this.options.onError("Received an invalid transfer message.");
         }
       } catch {
         this.options.onError("Received an invalid transfer message.");
@@ -162,22 +208,25 @@ export class P2PSession {
       return;
     }
 
-    if (this.incoming) {
-      if (this.incoming.received + data.byteLength > this.incoming.size) {
-        this.options.onError("Received more data than the announced file size. Transfer discarded.");
-        this.incoming = null;
-        this.receiveParts = [];
-        return;
-      }
-      this.receiveParts.push(data);
-      this.incoming.received += data.byteLength;
-      this.options.onProgress({
-        fileName: this.incoming.name,
-        sent: Math.min(this.incoming.received, this.incoming.size),
-        total: this.incoming.size,
-        direction: "receiving"
-      });
+    if (!this.incoming) return;
+    if (data.byteLength <= GCM_IV_SIZE + 16) throw new Error("Encrypted chunk is too small.");
+    const iv = data.slice(0, GCM_IV_SIZE);
+    const ciphertext = data.slice(GCM_IV_SIZE);
+    const plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, this.options.encryptionKey, ciphertext);
+    if (this.incoming.received + plaintext.byteLength > this.incoming.size) {
+      this.options.onError("Received more data than the announced file size. Transfer discarded.");
+      this.incoming = null;
+      this.receiveParts = [];
+      return;
     }
+    this.receiveParts.push(plaintext);
+    this.incoming.received += plaintext.byteLength;
+    this.options.onProgress({
+      fileName: this.incoming.name,
+      sent: Math.min(this.incoming.received, this.incoming.size),
+      total: this.incoming.size,
+      direction: "receiving"
+    });
   }
 
   private async waitForBuffer() {
@@ -199,13 +248,20 @@ export class P2PSession {
     if (!channel || channel.readyState !== "open") throw new Error("Wait until the other device is connected.");
     for (const file of files) {
       if (file.size > MAX_FILE_SIZE) throw new Error("This early version supports files up to 256 MiB. Streaming larger files is planned.");
-      channel.send(JSON.stringify({ type: "file-start", name: file.name, size: file.size, mimeType: file.type || "application/octet-stream" }));
+      const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+      const sha256 = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+      channel.send(JSON.stringify({ type: "file-start", name: file.name, size: file.size, mimeType: file.type || "application/octet-stream", sha256 }));
       this.options.onProgress({ fileName: file.name, sent: 0, total: file.size, direction: "sending" });
       for (let offset = 0; offset < file.size; offset += CHUNK_SIZE) {
         await this.waitForBuffer();
         if (channel.readyState !== "open") throw new Error("Connection closed during transfer.");
         const chunk = await file.slice(offset, offset + CHUNK_SIZE).arrayBuffer();
-        channel.send(chunk);
+        const iv = crypto.getRandomValues(new Uint8Array(GCM_IV_SIZE));
+        const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, this.options.encryptionKey, chunk);
+        const frame = new Uint8Array(GCM_IV_SIZE + encrypted.byteLength);
+        frame.set(iv, 0);
+        frame.set(new Uint8Array(encrypted), GCM_IV_SIZE);
+        channel.send(frame.buffer);
         this.options.onProgress({ fileName: file.name, sent: Math.min(offset + chunk.byteLength, file.size), total: file.size, direction: "sending" });
       }
       channel.send(JSON.stringify({ type: "file-end" }));

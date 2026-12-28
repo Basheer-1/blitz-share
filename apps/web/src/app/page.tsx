@@ -6,7 +6,7 @@ import {
   FilePlus2, Link2, LockKeyhole, MonitorSmartphone, ShieldCheck,
   Upload, X, Zap
 } from "lucide-react";
-import { createRoomId, createTransferKey, deleteReceiveCheckpoint, importTransferKey, listReceiveCheckpoints, P2PSession, ReceiveCheckpoint, saveReceivedFile } from "@/lib/p2p";
+import { createRoomId, createTransferKey, deleteReceiveCheckpoint, importTransferKey, listReceiveCheckpoints, P2PSession, ReceiveCheckpoint, ResumeOffer, saveReceivedFile } from "@/lib/p2p";
 
 type Progress = { fileName: string; sent: number; total: number; direction: "sending" | "receiving" };
 type Download = Parameters<typeof saveReceivedFile>[0];
@@ -33,6 +33,8 @@ export default function Home() {
   const [copied, setCopied] = useState(false);
   const [checkpoints, setCheckpoints] = useState<ReceiveCheckpoint[]>([]);
   const [checkpointBusy, setCheckpointBusy] = useState(false);
+  const [resumeOffers, setResumeOffers] = useState<ResumeOffer[]>([]);
+  const [resumeBusy, setResumeBusy] = useState(false);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -108,7 +110,9 @@ export default function Home() {
         onError: setError,
         onReceived: (file) => {
           setDownloads((current) => [...current, file]);
-        }
+          void refreshCheckpoints();
+        },
+        onResumeOffers: setResumeOffers
       });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not start a session.");
@@ -179,6 +183,25 @@ export default function Home() {
     }
   };
 
+  const resumeFile = async (offer: ResumeOffer) => {
+    const source = files.find((file) => file.name === offer.name && file.size === offer.size &&
+      (file.type || "application/octet-stream") === offer.mimeType);
+    if (!source) {
+      setError(`Select the original file “${offer.name}” (${formatSize(offer.size)}) first.`);
+      return;
+    }
+    setResumeBusy(true);
+    setError("");
+    try {
+      await sessionRef.current?.resumeFile(source, offer);
+      setResumeOffers((current) => current.filter((item) => item.transferId !== offer.transferId));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not resume this transfer.");
+    } finally {
+      setResumeBusy(false);
+    }
+  };
+
   const disconnect = () => {
     sessionRef.current?.close();
     sessionRef.current = null;
@@ -243,6 +266,25 @@ export default function Home() {
                 <p className="text-center text-xs text-slate-500">The send button activates when the receiver is connected.</p>
               </div>
             )}
+            {resumeOffers.length > 0 && (
+              <div className="mt-6 rounded-2xl border border-lime-300/20 bg-lime-300/[0.05] p-4 text-left">
+                <p className="text-sm font-semibold text-lime-100">Interrupted transfers available</p>
+                <p className="mt-1 text-xs leading-5 text-slate-500">Select the original source file above. Blitz Share verifies its saved prefix before sending only the remaining bytes.</p>
+                {resumeOffers.map((offer) => {
+                  const matchingFile = files.some((file) => file.name === offer.name && file.size === offer.size &&
+                    (file.type || "application/octet-stream") === offer.mimeType);
+                  return (
+                    <div key={offer.transferId} className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-black/20 px-3 py-3">
+                      <div className="min-w-0">
+                        <p className="truncate text-sm font-medium">{offer.name}</p>
+                        <p className="mt-1 text-xs text-slate-500">{formatSize(offer.committedOffset)} of {formatSize(offer.size)} verified checkpoint</p>
+                      </div>
+                      <button disabled={resumeBusy || !matchingFile || !status.includes("ready to transfer")} onClick={() => { void resumeFile(offer); }} className="shrink-0 rounded-lg bg-lime-300 px-3 py-2 text-xs font-semibold text-slate-950 disabled:opacity-40">Resume</button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
             {shareLink ? (
               <div className="mt-6 rounded-2xl border border-lime-300/20 bg-lime-300/[0.06] p-4 text-left">
                 <p className="text-sm font-medium text-lime-100">Share this link with the receiver</p>
@@ -272,7 +314,7 @@ export default function Home() {
               <p className="text-sm font-semibold text-amber-100">Interrupted transfers</p>
               <span className="text-xs text-slate-500">{checkpoints.length} saved checkpoint{checkpoints.length === 1 ? "" : "s"}</span>
             </div>
-            <p className="mt-1 text-xs leading-5 text-slate-500">Partial files are still stored in this browser. Resume is not available yet; you can safely discard old partial transfers.</p>
+            <p className="mt-1 text-xs leading-5 text-slate-500">Partial files stay in this browser. When the sender reconnects to this room, the saved checkpoint can be offered for verified resume.</p>
             {checkpoints.map((checkpoint) => (
               <div key={checkpoint.transferId} className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-black/20 px-4 py-3">
                 <div className="min-w-0">

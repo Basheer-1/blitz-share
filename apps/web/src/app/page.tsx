@@ -64,7 +64,7 @@ export default function Home() {
         onError: setError,
         onReceived: (file) => {
           setDownloads((current) => [...current, file]);
-          void refreshCheckpoints();
+          void listReceiveCheckpoints().then(setCheckpoints).catch(() => setCheckpoints([]));
         },
         onResumeOffers: setResumeOffers
       });

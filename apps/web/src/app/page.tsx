@@ -6,7 +6,7 @@ import {
   FilePlus2, Link2, LockKeyhole, MonitorSmartphone, ShieldCheck,
   Upload, X, Zap
 } from "lucide-react";
-import { createRoomId, P2PSession } from "@/lib/p2p";
+import { createRoomId, createTransferKey, importTransferKey, P2PSession } from "@/lib/p2p";
 
 type Progress = { fileName: string; sent: number; total: number; direction: "sending" | "receiving" };
 type Download = { name: string; size: number; url: string };
@@ -25,6 +25,7 @@ export default function Home() {
   const [files, setFiles] = useState<File[]>([]);
   const [mode, setMode] = useState<"send" | "receive">("send");
   const [roomId, setRoomId] = useState("");
+  const [encryptionKey, setEncryptionKey] = useState<CryptoKey | null>(null);
   const [shareLink, setShareLink] = useState("");
   const [status, setStatus] = useState("Not connected");
   const [error, setError] = useState("");
@@ -35,9 +36,18 @@ export default function Home() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const incomingRoom = params.get("room");
+    const fragment = new URLSearchParams(window.location.hash.slice(1));
+    const incomingKey = fragment.get("key");
     if (incomingRoom) {
       setRoomId(incomingRoom);
       setMode("receive");
+      if (incomingKey) {
+        void importTransferKey(incomingKey).then(setEncryptionKey).catch((cause: unknown) => {
+          setError(cause instanceof Error ? cause.message : "The share link key is invalid.");
+        });
+      } else {
+        setError("This link has no encryption key. Ask the sender to share the complete link.");
+      }
     }
     return () => {
       sessionRef.current?.close();
@@ -59,7 +69,7 @@ export default function Home() {
     throw new Error("Signaling server is not configured. Set NEXT_PUBLIC_SIGNALING_URL in the web app environment.");
   };
 
-  const startSession = (role: "sender" | "receiver", id: string) => {
+  const startSession = (role: "sender" | "receiver", id: string, key: CryptoKey) => {
     sessionRef.current?.close();
     setError("");
     setProgress(null);
@@ -69,6 +79,7 @@ export default function Home() {
         roomId: id,
         role,
         signalingUrl: getSignalingUrl(),
+        encryptionKey: key,
         onStatus: setStatus,
         onProgress: setProgress,
         onError: setError,

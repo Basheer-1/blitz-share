@@ -16,6 +16,8 @@ jobs:
           node-version: 22
       - name: Install dependencies
         run: npm install
+      - name: Enforce dependency audit
+        run: npm audit --audit-level=moderate
       - name: Dependency audit summary
         run: |
           npm audit --json > /tmp/npm-audit.json || true
@@ -24,6 +26,8 @@ jobs:
         run: npm run typecheck
       - name: Test signaling room reservations
         run: npm run test:signaling
+      - name: Lint web application
+        run: npm run lint --workspace @blitz-share/web
       - name: Build signaling service
         run: npm run build:signaling
       - name: Build web application

@@ -96,6 +96,8 @@ export class P2PSession {
   private incoming: { name: string; size: number; mimeType: string; received: number; hashChain: Uint8Array; storageName: string; handle: LocalFileHandle } | null = null;
   private dataQueue: Promise<void> = Promise.resolve();
   private closed = false;
+  private transferCancelled = false;
+  private rejectBufferWait: ((reason: Error) => void) | null = null;
 
   constructor(options: SessionOptions) {
     this.options = options;
@@ -204,6 +206,12 @@ export class P2PSession {
     if (typeof data === "string") {
       try {
         const message = JSON.parse(data) as { type: string; name?: string; size?: number; mimeType?: string; sha256Chain?: string };
+        if (message.type === "transfer-cancel") {
+          await this.discardIncoming();
+          this.options.onProgress(null);
+          this.options.onStatus("Transfer cancelled by sender");
+          return;
+        }
         if (message.type === "file-start" && typeof message.name === "string" &&
             Number.isSafeInteger(message.size) && (message.size ?? -1) >= 0) {
           if (this.incoming) await this.discardIncoming();
@@ -283,24 +291,32 @@ export class P2PSession {
     if (!channel) throw new Error("Data channel is not ready.");
     if (channel.bufferedAmount <= BUFFER_LIMIT) return;
     await new Promise<void>((resolve, reject) => {
-      const timeout = window.setTimeout(() => reject(new Error("Transfer stalled while waiting for network buffer.")), 30_000);
-      channel.onbufferedamountlow = () => {
+      const finish = (error?: Error) => {
         window.clearTimeout(timeout);
         channel.onbufferedamountlow = null;
-        resolve();
+        this.rejectBufferWait = null;
+        if (error) reject(error);
+        else resolve();
       };
+      const timeout = window.setTimeout(() => finish(new Error("Transfer stalled while waiting for network buffer.")), 30_000);
+      this.rejectBufferWait = (reason) => finish(reason);
+      channel.onbufferedamountlow = () => finish();
     });
   }
 
   async sendFiles(files: File[]) {
     const channel = this.channel;
     if (!channel || channel.readyState !== "open") throw new Error("Wait until the other device is connected.");
+    this.transferCancelled = false;
     for (const file of files) {
+      if (this.transferCancelled) throw new Error("Transfer cancelled.");
       let hashChain = new Uint8Array(32);
       channel.send(JSON.stringify({ type: "file-start", name: file.name, size: file.size, mimeType: file.type || "application/octet-stream" }));
       this.options.onProgress({ fileName: file.name, sent: 0, total: file.size, direction: "sending" });
       for (let offset = 0; offset < file.size; offset += CHUNK_SIZE) {
+        if (this.transferCancelled) throw new Error("Transfer cancelled.");
         await this.waitForBuffer();
+        if (this.transferCancelled) throw new Error("Transfer cancelled.");
         if (channel.readyState !== "open") throw new Error("Connection closed during transfer.");
         const chunk = await file.slice(offset, offset + CHUNK_SIZE).arrayBuffer();
         hashChain = await updateHashChain(hashChain, chunk);
@@ -312,14 +328,29 @@ export class P2PSession {
         channel.send(frame.buffer);
         this.options.onProgress({ fileName: file.name, sent: Math.min(offset + chunk.byteLength, file.size), total: file.size, direction: "sending" });
       }
+      if (this.transferCancelled) throw new Error("Transfer cancelled.");
       channel.send(JSON.stringify({ type: "file-end", sha256Chain: toHex(hashChain) }));
     }
     this.options.onProgress(null);
     this.options.onStatus("All selected files sent");
   }
 
+  cancelTransfer() {
+    if (this.transferCancelled) return;
+    this.transferCancelled = true;
+    this.rejectBufferWait?.(new Error("Transfer cancelled."));
+    if (this.channel?.readyState === "open") {
+      this.channel.send(JSON.stringify({ type: "transfer-cancel" }));
+    }
+    void this.discardIncoming();
+    this.options.onProgress(null);
+    this.options.onStatus("Transfer cancelled");
+  }
+
   close() {
     this.closed = true;
+    this.transferCancelled = true;
+    this.rejectBufferWait?.(new Error("Session disconnected."));
     void this.discardIncoming();
     this.channel?.close();
     this.peer.close();

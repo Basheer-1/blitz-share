@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import {
   ArrowDownToLine, ArrowUpFromLine, Check, Copy, File as FileIcon,
   FilePlus2, Link2, LockKeyhole, MonitorSmartphone, ShieldCheck,
@@ -16,6 +17,15 @@ const formatSize = (bytes: number) => {
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+};
+
+const getSignalingUrl = () => {
+  const configured = process.env.NEXT_PUBLIC_SIGNALING_URL;
+  if (configured) return configured;
+  if (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1") {
+    return "ws://localhost:4000/signal";
+  }
+  throw new Error("Signaling server is not configured. Set NEXT_PUBLIC_SIGNALING_URL in the web app environment.");
 };
 
 export default function Home() {
@@ -35,6 +45,33 @@ export default function Home() {
   const [checkpointBusy, setCheckpointBusy] = useState(false);
   const [resumeOffers, setResumeOffers] = useState<ResumeOffer[]>([]);
   const [resumeBusy, setResumeBusy] = useState(false);
+
+  const startSession = useCallback((role: "sender" | "receiver", id: string, key: CryptoKey, reconnectToken: string, receiverReconnectToken?: string) => {
+    sessionRef.current?.close();
+    setError("");
+    setProgress(null);
+    setStatus("Starting connection…");
+    try {
+      sessionRef.current = new P2PSession({
+        roomId: id,
+        role,
+        reconnectToken,
+        receiverReconnectToken,
+        signalingUrl: getSignalingUrl(),
+        encryptionKey: key,
+        onStatus: setStatus,
+        onProgress: setProgress,
+        onError: setError,
+        onReceived: (file) => {
+          setDownloads((current) => [...current, file]);
+          void refreshCheckpoints();
+        },
+        onResumeOffers: setResumeOffers
+      });
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not start a session.");
+    }
+  }, []);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -77,7 +114,7 @@ export default function Home() {
     return () => {
       sessionRef.current?.close();
     };
-  }, []);
+  }, [startSession]);
 
   const refreshCheckpoints = async () => {
     try {
@@ -105,42 +142,6 @@ export default function Home() {
 
   const addFiles = (incoming: FileList | null) => {
     if (incoming) setFiles((current) => [...current, ...Array.from(incoming)]);
-  };
-
-  const getSignalingUrl = () => {
-    const configured = process.env.NEXT_PUBLIC_SIGNALING_URL;
-    if (configured) return configured;
-    if (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1") {
-      return "ws://localhost:4000/signal";
-    }
-    throw new Error("Signaling server is not configured. Set NEXT_PUBLIC_SIGNALING_URL in the web app environment.");
-  };
-
-  const startSession = (role: "sender" | "receiver", id: string, key: CryptoKey, reconnectToken: string, receiverReconnectToken?: string) => {
-    sessionRef.current?.close();
-    setError("");
-    setProgress(null);
-    setStatus("Starting connection…");
-    try {
-      sessionRef.current = new P2PSession({
-        roomId: id,
-        role,
-        reconnectToken,
-        receiverReconnectToken,
-        signalingUrl: getSignalingUrl(),
-        encryptionKey: key,
-        onStatus: setStatus,
-        onProgress: setProgress,
-        onError: setError,
-        onReceived: (file) => {
-          setDownloads((current) => [...current, file]);
-          void refreshCheckpoints();
-        },
-        onResumeOffers: setResumeOffers
-      });
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not start a session.");
-    }
   };
 
   const createShare = async () => {
@@ -250,10 +251,10 @@ export default function Home() {
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-6xl flex-col px-5 py-7 sm:px-8">
       <header className="flex items-center justify-between border-b border-white/10 pb-6">
-        <a href="/" className="flex items-center gap-3" aria-label="Blitz Share home">
+        <Link href="/" className="flex items-center gap-3" aria-label="Blitz Share home">
           <span className="grid size-10 place-items-center rounded-xl bg-lime-300 text-slate-950"><Zap size={22} fill="currentColor" /></span>
           <span className="text-lg font-semibold tracking-tight">blitz<span className="text-lime-300">share</span></span>
-        </a>
+        </Link>
         <div className="flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-slate-400">
           <span className={`size-2 rounded-full ${status.includes("connected") || status.includes("Connected") ? "bg-lime-300" : "bg-slate-500"}`} /> {status}
         </div>

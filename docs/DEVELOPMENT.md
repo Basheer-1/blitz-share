@@ -22,7 +22,9 @@ Copy `apps/web/.env.example` to `apps/web/.env.local` and set:
 NEXT_PUBLIC_SIGNALING_URL=ws://localhost:4000/signal
 ```
 
-For a deployed web app, use the public secure WebSocket URL of the separately deployed signaling service, for example `wss://your-signaling-host.example/signal`. Do not put TURN secrets in this public variable.\n\nOn the signaling host, set `ALLOWED_ORIGINS` to the exact frontend origin (scheme + hostname, no path), for example `https://your-blitz-share-domain.example`. Production signaling rejects browser origins that are not on this allowlist.
+For a deployed web app, use the public secure WebSocket URL of the separately deployed signaling service, for example `wss://your-signaling-host.example/signal`. Do not put TURN secrets in this public variable.
+
+On the signaling host, set `ALLOWED_ORIGINS` to the exact frontend origin (scheme + hostname, no path), for example `https://your-blitz-share-domain.example`. Production signaling rejects browser origins that are not on this allowlist.
 
 ## Run both services
 

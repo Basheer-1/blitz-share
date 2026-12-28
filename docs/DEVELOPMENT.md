@@ -1,0 +1,50 @@
+# Local development
+
+## Requirements
+
+- Node.js 22 (Node.js 20.9+ is required by the Next.js app).
+- npm.
+- Two browser windows/devices for an end-to-end peer test.
+
+## Install
+
+From the repository root:
+
+```sh
+npm install
+```
+
+## Configure the signaling URL
+
+Copy `apps/web/.env.example` to `apps/web/.env.local` and set:
+
+```dotenv
+NEXT_PUBLIC_SIGNALING_URL=ws://localhost:4000/signal
+```
+
+For a deployed web app, use the public secure WebSocket URL of the separately deployed signaling service, for example `wss://your-signaling-host.example/signal`. Do not put TURN secrets in this public variable.
+
+## Run both services
+
+Terminal 1:
+
+```sh
+npm run dev:signaling
+```
+
+Terminal 2:
+
+```sh
+npm run dev:web
+```
+
+Open the web app at the local Next.js address. Select files, create a share link, and open that link in another browser/device. The receiver must join the room; the sender's transfer button becomes available after the DataChannel opens.
+
+## Current limitations
+
+- Files are currently accumulated in browser memory on the receiver before download. Very large files need a streaming-to-disk implementation.
+- Transfer uses ordered WebRTC DataChannel chunks and basic backpressure, but has no resume/retry protocol yet.
+- SHA-256 end-to-end file verification is not implemented yet.
+- WebRTC DTLS encrypts the DataChannel transport. Additional application-layer encryption is not implemented yet.
+- Only a public STUN server is configured. Some networks require TURN; those connections will fail until TURN is configured.
+- Room IDs are random capability links. Anyone possessing a link can attempt to join the room while it is active. Share links privately.

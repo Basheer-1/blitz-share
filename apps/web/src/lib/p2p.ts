@@ -69,7 +69,7 @@ export async function saveReceivedFile(file: ReceivedFile) {
     const destination = await pickerWindow.showSaveFilePicker({ suggestedName: file.name });
     const writable = await destination.createWritable();
     await source.stream().pipeTo(new WritableStream<Uint8Array>({
-      write: (chunk) => writable.write(chunk),
+      write: (chunk) => writable.write(chunk as unknown as BufferSource),
       close: () => writable.close(),
       abort: () => writable.abort()
     }));

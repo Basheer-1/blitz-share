@@ -43,11 +43,13 @@ export default function Home() {
     const incomingKey = fragment.get("key");
     if (incomingRoom) {
       setRoomId(incomingRoom);
-      const senderToken = localStorage.getItem(`blitz-share-sender:${incomingRoom}`);
+      const senderToken = params.get("owner") === "1" ? localStorage.getItem(`blitz-share-sender:${incomingRoom}`) : null;
       const receiverToken = fragment.get("peer");
       if (senderToken) {
         setMode("send");
-        setShareLink(window.location.href);
+        const restoredShareUrl = new URL(window.location.href);
+        restoredShareUrl.searchParams.delete("owner");
+        setShareLink(restoredShareUrl.toString());
         if (incomingKey) {
           void importTransferKey(incomingKey).then((key) => {
             setEncryptionKey(key);
@@ -152,6 +154,9 @@ export default function Home() {
       setRoomId(id);
       setEncryptionKey(key);
       setShareLink(url.toString());
+      const ownerUrl = new URL(url);
+      ownerUrl.searchParams.set("owner", "1");
+      window.history.replaceState({}, "", ownerUrl.toString());
       startSession("sender", id, key, senderToken);
       try {
         await navigator.clipboard.writeText(url.toString());

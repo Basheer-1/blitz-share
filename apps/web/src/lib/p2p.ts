@@ -207,6 +207,8 @@ export class P2PSession {
       try {
         const message = JSON.parse(data) as { type: string; name?: string; size?: number; mimeType?: string; sha256Chain?: string };
         if (message.type === "transfer-cancel") {
+          this.transferCancelled = true;
+          this.rejectBufferWait?.(new Error("Transfer cancelled by the other device."));
           await this.discardIncoming();
           this.options.onProgress(null);
           this.options.onStatus("Transfer cancelled by sender");

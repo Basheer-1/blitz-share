@@ -551,6 +551,13 @@ export class P2PSession {
     file.chunksSinceCheckpoint = 0;
   }
 
+  private async suspendIncoming() {
+    await this.dataQueue.catch(() => undefined);
+    try { await this.receiveWriter?.close(); } catch { /* preserve the last committed checkpoint */ }
+    this.receiveWriter = null;
+    this.incoming = null;
+  }
+
   private async discardIncoming() {
     const file = this.incoming;
     try { await this.receiveWriter?.abort(); } catch { /* best-effort cleanup */ }
@@ -682,7 +689,7 @@ export class P2PSession {
     this.rejectBufferWait?.(new Error("Session disconnected."));
     this.pendingResume?.reject(new Error("Session disconnected."));
     this.pendingResume = null;
-    void this.discardIncoming();
+    void this.suspendIncoming();
     this.channel?.close();
     this.peer.close();
     this.socket.close();

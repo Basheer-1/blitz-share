@@ -19,6 +19,7 @@ This roadmap is directional; features are not complete until implemented and tes
 - [x] Automated signaling role-authorization/rejoin tests and source-prefix hash-chain boundary tests.
 - [ ] Browser-level cryptographic, resume, and real-device/mobile crash-recovery testing.
 - [ ] Accessibility review, privacy documentation, and independent security review.
+- [ ] Create the Render signaling service and Vercel frontend project, configure origins/URL, and verify a live transfer.
 - [ ] Production deployment and operational monitoring.
 
 ## Milestones

@@ -44,7 +44,7 @@ Open the web app at the local Next.js address. Select files, create a share link
 
 ## Current limitations
 
-- Files are currently accumulated in browser memory on the receiver before download. Very large files need a streaming-to-disk implementation.
+- Files are currently accumulated in browser memory on the receiver before download. The current implementation caps each file at 256 MiB; larger files need a streaming-to-disk implementation.
 - Transfer uses ordered WebRTC DataChannel chunks and basic backpressure, but has no resume/retry protocol yet.
 - SHA-256 end-to-end file verification is not implemented yet.
 - WebRTC DTLS encrypts the DataChannel transport. Additional application-layer encryption is not implemented yet.

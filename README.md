@@ -4,24 +4,23 @@
 
 Blitz Share is a browser-based file transfer project built around WebRTC DataChannels. The signaling service coordinates peers; file contents are intended to travel directly between browsers whenever network conditions allow.
 
-> Status: early development. The initial repository scaffold is not a production-ready transfer service.
+> Status: early development. The transfer flow is implemented, but this project is not yet production-ready and has not completed independent security review or real-device testing.
 
 ## Project principles
 
 - **Peer-to-peer by design:** the signaling server must never receive file contents or encryption keys.
 - **Privacy first:** no central file storage, no analytics by default, and minimal signaling metadata.
-- **Secure transport:** WebRTC DTLS protects DataChannel traffic. An additional application-layer encryption layer is planned.
+- **Secure transport:** WebRTC DTLS protects DataChannel traffic. Each chunk is additionally encrypted with AES-256-GCM; the key is carried only in the share URL fragment, not in signaling messages.
 - **Integrity:** transfers will include cryptographic integrity verification.
 - **Honest networking:** direct connectivity depends on NAT/firewall conditions; TURN relaying may be required and can relay encrypted traffic.
 
 ## Planned capabilities
 
-1. Direct-link transfers using a short-lived room.
-2. Same-network-friendly connection establishment where browser networking permits it.
-3. Chunked transfer with progress, cancellation, and large-file support.
-4. Multi-file transfers and integrity checks.
-5. Reconnection/resume and hardened signaling.
-6. Responsive dark interface for desktop and mobile.
+1. Direct-link transfers using a temporary signaling room.
+2. WebRTC DataChannel transfers with chunking, backpressure, and progress.
+3. Multi-file transfer with AES-256-GCM chunk encryption and SHA-256 file verification.
+4. Responsive dark interface for desktop and mobile.
+5. Remaining work: large-file streaming, cancellation, resume/retry, TURN configuration, automated security tests, and independent review.
 
 ## Repository layout
 

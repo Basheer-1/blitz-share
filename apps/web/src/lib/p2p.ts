@@ -30,7 +30,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 /**
  * Lists durable receiver checkpoints from OPFS.
  * Checkpoint JSON and referenced files are untrusted and validated before being returned.
- * This does not resume a transfer; Stage 2 must verify the sender's source-file prefix first.
+ * The sender must still verify the selected source-file prefix before the receiver accepts resume.
  */
 export async function listReceiveCheckpoints(): Promise<ReceiveCheckpoint[]> {
   const directory = await getOpfsDirectory();
@@ -127,6 +127,7 @@ type SessionOptions = {
   roomId: string;
   role: Role;
   reconnectToken: string;
+  receiverReconnectToken?: string;
   signalingUrl: string;
   encryptionKey: CryptoKey;
   onStatus: (status: string) => void;
@@ -251,7 +252,8 @@ export class P2PSession {
     this.socket = new WebSocket(options.signalingUrl);
     this.socket.onopen = () => {
       this.options.onStatus("Joining secure signaling room…");
-      this.socket.send(JSON.stringify({ type: "join", roomId: options.roomId, role: options.role, reconnectToken: options.reconnectToken }));
+      this.socket.send(JSON.stringify({ type: "join", roomId: options.roomId, role: options.role, reconnectToken: options.reconnectToken,
+        ...(options.role === "sender" ? { receiverReconnectToken: options.receiverReconnectToken } : {}) }));
     };
     this.socket.onmessage = (event) => {
       void this.handleSignal(event.data);

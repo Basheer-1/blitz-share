@@ -21,6 +21,7 @@ const formatSize = (bytes: number) => {
 export default function Home() {
   const inputRef = useRef<HTMLInputElement>(null);
   const sessionRef = useRef<P2PSession | null>(null);
+  const downloadUrlsRef = useRef<string[]>([]);
   const [files, setFiles] = useState<File[]>([]);
   const [mode, setMode] = useState<"send" | "receive">("send");
   const [roomId, setRoomId] = useState("");
@@ -40,10 +41,8 @@ export default function Home() {
     }
     return () => {
       sessionRef.current?.close();
-      setDownloads((items) => {
-        items.forEach((item) => URL.revokeObjectURL(item.url));
-        return [];
-      });
+      downloadUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
+      downloadUrlsRef.current = [];
     };
   }, []);
 
@@ -75,6 +74,7 @@ export default function Home() {
         onError: setError,
         onReceived: (file) => {
           const url = URL.createObjectURL(file.blob);
+          downloadUrlsRef.current.push(url);
           setDownloads((current) => [...current, { name: file.name, size: file.size, url }]);
         }
       });

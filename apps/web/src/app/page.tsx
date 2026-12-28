@@ -6,10 +6,10 @@ import {
   FilePlus2, Link2, LockKeyhole, MonitorSmartphone, ShieldCheck,
   Upload, X, Zap
 } from "lucide-react";
-import { createRoomId, createTransferKey, importTransferKey, P2PSession } from "@/lib/p2p";
+import { createRoomId, createTransferKey, importTransferKey, P2PSession, saveReceivedFile } from "@/lib/p2p";
 
 type Progress = { fileName: string; sent: number; total: number; direction: "sending" | "receiving" };
-type Download = { name: string; size: number; url: string };
+type Download = Parameters<typeof saveReceivedFile>[0];
 
 const formatSize = (bytes: number) => {
   if (bytes < 1024) return `${bytes} B`;
@@ -21,7 +21,6 @@ const formatSize = (bytes: number) => {
 export default function Home() {
   const inputRef = useRef<HTMLInputElement>(null);
   const sessionRef = useRef<P2PSession | null>(null);
-  const downloadUrlsRef = useRef<string[]>([]);
   const [files, setFiles] = useState<File[]>([]);
   const [mode, setMode] = useState<"send" | "receive">("send");
   const [roomId, setRoomId] = useState("");
@@ -51,8 +50,6 @@ export default function Home() {
     }
     return () => {
       sessionRef.current?.close();
-      downloadUrlsRef.current.forEach((url) => URL.revokeObjectURL(url));
-      downloadUrlsRef.current = [];
     };
   }, []);
 
@@ -84,9 +81,7 @@ export default function Home() {
         onProgress: setProgress,
         onError: setError,
         onReceived: (file) => {
-          const url = URL.createObjectURL(file.blob);
-          downloadUrlsRef.current.push(url);
-          setDownloads((current) => [...current, { name: file.name, size: file.size, url }]);
+          setDownloads((current) => [...current, file]);
         }
       });
     } catch (cause) {
@@ -254,12 +249,13 @@ export default function Home() {
 
         {downloads.length > 0 && (
           <div className="mt-5 w-full rounded-2xl border border-lime-300/20 bg-lime-300/[0.05] p-5 text-left">
-            <p className="text-sm font-semibold text-lime-100">Files received</p>
+            <p className="text-sm font-semibold text-lime-100">Files received and verified</p>
+            <p className="mt-1 text-xs text-slate-500">Files are staged on browser-managed disk storage. Save each file to your device.</p>
             {downloads.map((file, index) => (
-              <a key={`${file.name}-${index}`} href={file.url} download={file.name} className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-sm hover:border-lime-300/30">
+              <button key={`${file.name}-${index}`} onClick={() => { void saveReceivedFile(file).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "Could not save the received file.")); }} className="mt-3 flex w-full items-center justify-between gap-3 rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-left text-sm hover:border-lime-300/30">
                 <span className="flex min-w-0 items-center gap-2"><FileIcon size={16} className="shrink-0 text-lime-300" /><span className="truncate">{file.name}</span></span>
-                <span className="shrink-0 text-xs text-slate-500">{formatSize(file.size)} · Download</span>
-              </a>
+                <span className="shrink-0 text-xs text-slate-500">{formatSize(file.size)} · Save to device</span>
+              </button>
             ))}
           </div>
         )}

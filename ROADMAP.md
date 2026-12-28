@@ -4,7 +4,7 @@ This roadmap is directional; features are not complete until implemented and tes
 
 - [x] Repository initialized.
 - [x] Next.js dark interface.
-- [x] WebSocket room signaling.
+- [x] WebSocket room signaling with origin allowlist and room limits.
 - [x] WebRTC peer connection lifecycle and direct-link room joining.
 - [x] DataChannel file transfer with chunking, backpressure, progress, and multi-file support.
 - [x] AES-256-GCM application-layer chunk encryption; key remains in the share URL fragment.
@@ -12,11 +12,11 @@ This roadmap is directional; features are not complete until implemented and tes
 - [x] Save-to-device flow using the File System Access API where supported.
 - [x] In-flight transfer cancellation from either peer, including partial receiver-file cleanup.
 - [x] Bounded automatic ICE restart attempts for transient peer-connection failures.
-- [ ] Stage 1: finish durable OPFS receiver checkpoints, including crash-safe metadata replacement and recovery cleanup. Checkpoint writes plus startup discovery/field validation are implemented; recovery/resume is not.
-- [ ] Stage 2: source-identity verification and resume handshake from the last committed chunk.
-- [ ] Stage 3: signaling reconnect reservations and bounded peer rejoin.
+- [x] Versioned OPFS checkpoints, startup validation, interrupted-transfer discovery, and safe discard.
+- [x] Resume handshake with sender source-prefix verification and receiver checkpoint validation.
+- [x] Per-role signaling reconnect capabilities, five-minute rejoin grace period, and bounded room lifetime.
 - [ ] TURN configuration and deployment hardening.
-- [ ] Automated cryptographic/protocol tests, real-device and mobile browser testing.
+- [ ] Automated cryptographic/protocol tests and real-device/mobile browser crash-recovery testing.
 - [ ] Accessibility review, privacy documentation, and independent security review.
 - [ ] Production deployment and operational monitoring.
 
@@ -26,13 +26,13 @@ This roadmap is directional; features are not complete until implemented and tes
 Project structure, initial UI, signaling service, and architecture/security documentation.
 
 ### v0.2 — Connected peers
-WebRTC negotiation, connection state, room lifecycle, and direct-link receiver flow. Implemented; still needs broad real-device validation.
+WebRTC negotiation, connection state, room lifecycle, direct-link joining, and bounded signaling rejoin. Implemented; still needs broad real-device validation.
 
 ### v0.3 — Transfer engine
-Chunked DataChannel transport, progress, backpressure, multi-file transfer, disk-backed receiving, save-to-device flow, and explicit cancellation. Implemented; signaling reconnect and transfer resume are still open.
+Chunked DataChannel transport, progress, backpressure, multi-file transfer, disk-backed receiving, save-to-device flow, and explicit cancellation. Implemented.
 
 ### v0.4 — Privacy and resilience
-AES-256-GCM chunk encryption, fragment-only key exchange, and incremental chained SHA-256 integrity check are implemented. Independent review, automated tamper tests, TURN, signaling reconnect, and transfer resume remain open.
+AES-256-GCM chunk encryption, fragment-only key exchange, incremental chained SHA-256 integrity checks, durable receiver checkpoints, and source-verified suffix resume are implemented. Independent security review, automated tamper tests, TURN, and real-world recovery testing remain open.
 
 ### v1.0 — Production readiness
-TURN deployment, abuse controls, cross-browser/mobile testing, accessibility, privacy documentation, and independent security review.
+TURN deployment, abuse controls, cross-browser/mobile testing, accessibility, privacy documentation, independent security review, and operational monitoring.

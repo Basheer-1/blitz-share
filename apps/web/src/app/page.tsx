@@ -44,6 +44,7 @@ export default function Home() {
     if (incomingRoom) {
       setRoomId(incomingRoom);
       const senderToken = params.get("owner") === "1" ? localStorage.getItem(`blitz-share-sender:${incomingRoom}`) : null;
+      const receiverInviteToken = params.get("owner") === "1" ? localStorage.getItem(`blitz-share-invite:${incomingRoom}`) : null;
       const receiverToken = fragment.get("peer");
       if (senderToken) {
         setMode("send");
@@ -53,7 +54,8 @@ export default function Home() {
         if (incomingKey) {
           void importTransferKey(incomingKey).then((key) => {
             setEncryptionKey(key);
-            startSession("sender", incomingRoom, key, senderToken);
+            if (!receiverInviteToken) throw new Error("The original receiver invitation is missing from this browser.");
+            startSession("sender", incomingRoom, key, senderToken, receiverInviteToken);
           }).catch((cause: unknown) => {
             setError(cause instanceof Error ? cause.message : "The share link key is invalid.");
           });
@@ -114,7 +116,7 @@ export default function Home() {
     throw new Error("Signaling server is not configured. Set NEXT_PUBLIC_SIGNALING_URL in the web app environment.");
   };
 
-  const startSession = (role: "sender" | "receiver", id: string, key: CryptoKey, reconnectToken: string) => {
+  const startSession = (role: "sender" | "receiver", id: string, key: CryptoKey, reconnectToken: string, receiverReconnectToken?: string) => {
     sessionRef.current?.close();
     setError("");
     setProgress(null);
@@ -124,6 +126,7 @@ export default function Home() {
         roomId: id,
         role,
         reconnectToken,
+        receiverReconnectToken,
         signalingUrl: getSignalingUrl(),
         encryptionKey: key,
         onStatus: setStatus,
@@ -147,6 +150,7 @@ export default function Home() {
       const senderToken = createReconnectToken();
       const receiverToken = createReconnectToken();
       localStorage.setItem(`blitz-share-sender:${id}`, senderToken);
+      localStorage.setItem(`blitz-share-invite:${id}`, receiverToken);
       const url = new URL(window.location.href);
       url.search = "";
       url.searchParams.set("room", id);
@@ -157,7 +161,7 @@ export default function Home() {
       const ownerUrl = new URL(url);
       ownerUrl.searchParams.set("owner", "1");
       window.history.replaceState({}, "", ownerUrl.toString());
-      startSession("sender", id, key, senderToken);
+      startSession("sender", id, key, senderToken, receiverToken);
       try {
         await navigator.clipboard.writeText(url.toString());
         setCopied(true);

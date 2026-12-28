@@ -128,7 +128,13 @@ export class P2PSession {
       try {
         const message = JSON.parse(data) as { type: string; name?: string; size?: number; mimeType?: string };
         if (message.type === "file-start" && typeof message.name === "string" &&
-            Number.isSafeInteger(message.size) && (message.size ?? -1) >= 0 && (message.size ?? Infinity) <= MAX_FILE_SIZE) {
+            Number.isSafeInteger(message.size) && (message.size ?? -1) >= 0) {
+          if ((message.size ?? Infinity) > MAX_FILE_SIZE) {
+            this.options.onError("This early version supports files up to 256 MiB.");
+            this.incoming = null;
+            this.receiveParts = [];
+            return;
+          }
           this.incoming = {
             name: message.name,
             size: message.size as number,
@@ -157,6 +163,12 @@ export class P2PSession {
     }
 
     if (this.incoming) {
+      if (this.incoming.received + data.byteLength > this.incoming.size) {
+        this.options.onError("Received more data than the announced file size. Transfer discarded.");
+        this.incoming = null;
+        this.receiveParts = [];
+        return;
+      }
       this.receiveParts.push(data);
       this.incoming.received += data.byteLength;
       this.options.onProgress({
@@ -186,6 +198,7 @@ export class P2PSession {
     const channel = this.channel;
     if (!channel || channel.readyState !== "open") throw new Error("Wait until the other device is connected.");
     for (const file of files) {
+      if (file.size > MAX_FILE_SIZE) throw new Error("This early version supports files up to 256 MiB. Streaming larger files is planned.");
       channel.send(JSON.stringify({ type: "file-start", name: file.name, size: file.size, mimeType: file.type || "application/octet-stream" }));
       this.options.onProgress({ fileName: file.name, sent: 0, total: file.size, direction: "sending" });
       for (let offset = 0; offset < file.size; offset += CHUNK_SIZE) {

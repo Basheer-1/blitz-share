@@ -5,7 +5,7 @@ import { spawn, ChildProcess } from "node:child_process";
 import { after, before, test } from "node:test";
 import { WebSocket } from "ws";
 
-let serverProcess: ChildProcess;
+let serverProcess: ChildProcess | undefined;
 let signalUrl: string;
 let port: number;
 
@@ -79,7 +79,7 @@ before(async () => {
 });
 
 after(async () => {
-  if (serverProcess && !serverProcess.killed) {
+  if (serverProcess && !serverProcess.killed && serverProcess.exitCode === null) {
     serverProcess.kill("SIGTERM");
     await once(serverProcess, "exit");
   }

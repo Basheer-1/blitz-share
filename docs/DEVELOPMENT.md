@@ -44,9 +44,9 @@ Open the web app at the local Next.js address. Select files, create a share link
 
 ## Current limitations
 
-- Files are currently accumulated in browser memory on the receiver before download. The current implementation caps each file at 256 MiB; larger files need a streaming-to-disk implementation.
-- Transfer uses ordered WebRTC DataChannel chunks and basic backpressure, but has no resume/retry protocol yet.
+- Receiver chunks are written sequentially to the browser's Origin Private File System (OPFS), rather than accumulated as a large in-memory Blob. The old 256 MiB application cap has been removed; practical limits now depend on browser storage quota and device space. The receiver must have OPFS available.
+- The receiver can export a verified staged file using the browser save picker where supported; browsers without it use a file-backed download fallback. Transfer uses ordered WebRTC DataChannel chunks and basic backpressure, but has no resume/retry protocol yet.
 - Each chunk is encrypted with AES-256-GCM in the browser. The key is carried in the share URL fragment and is not sent through signaling.
-- The receiver verifies the complete decrypted file with SHA-256 before exposing the download. The sender currently reads the full file into memory to calculate the digest.
+- AES-GCM authenticates each encrypted chunk. A chained SHA-256 digest is calculated incrementally while sending/receiving and checked before the staged file is offered. This is a chunk-chain digest, not the conventional SHA-256(file) digest.
 - Only a public STUN server is configured. Some networks require TURN; those connections will fail until TURN is configured.
 - Room IDs are random capability links. Anyone possessing a link can attempt to join the room while it is active. Share links privately.

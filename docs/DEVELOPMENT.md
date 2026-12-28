@@ -46,7 +46,7 @@ Open the web app at the local Next.js address. Select files, create a share link
 
 - Files are currently accumulated in browser memory on the receiver before download. The current implementation caps each file at 256 MiB; larger files need a streaming-to-disk implementation.
 - Transfer uses ordered WebRTC DataChannel chunks and basic backpressure, but has no resume/retry protocol yet.
-- SHA-256 end-to-end file verification is not implemented yet.
-- WebRTC DTLS encrypts the DataChannel transport. Additional application-layer encryption is not implemented yet.
+- Each chunk is encrypted with AES-256-GCM in the browser. The key is carried in the share URL fragment and is not sent through signaling.
+- The receiver verifies the complete decrypted file with SHA-256 before exposing the download. The sender currently reads the full file into memory to calculate the digest.
 - Only a public STUN server is configured. Some networks require TURN; those connections will fail until TURN is configured.
 - Room IDs are random capability links. Anyone possessing a link can attempt to join the room while it is active. Share links privately.

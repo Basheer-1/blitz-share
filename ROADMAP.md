@@ -3,34 +3,32 @@
 This roadmap is directional; features are not complete until implemented and tested.
 
 - [x] Repository initialized.
-- [x] Next.js dark interface scaffold.
-- [x] Basic WebSocket room signaling scaffold.
-- [x] Initial architecture and security notes.
-- [ ] WebRTC peer connection lifecycle.
-- [ ] Direct-link room creation and joining.
-- [ ] DataChannel file transfer with backpressure.
-- [ ] Chunking, progress, cancellation, and multi-file queue.
-- [ ] SHA-256 integrity verification.
-- [ ] Application-layer AES-GCM design and reviewed key exchange.
-- [ ] Large-file streaming and browser download strategy.
-- [ ] Reconnect and resumable transfer protocol.
+- [x] Next.js dark interface.
+- [x] WebSocket room signaling.
+- [x] WebRTC peer connection lifecycle and direct-link room joining.
+- [x] DataChannel file transfer with chunking, backpressure, progress, and multi-file support.
+- [x] AES-256-GCM application-layer chunk encryption; key remains in the share URL fragment.
+- [x] Incremental chained SHA-256 verification and OPFS disk-backed receiving.
+- [x] Save-to-device flow using the File System Access API where supported.
+- [ ] Transfer cancellation and resumable/retry protocol.
 - [ ] TURN configuration and deployment hardening.
-- [ ] Automated tests, mobile browser testing, and accessibility review.
-- [ ] Production deployment and documentation.
+- [ ] Automated cryptographic/protocol tests, real-device and mobile browser testing.
+- [ ] Accessibility review, privacy documentation, and independent security review.
+- [ ] Production deployment and operational monitoring.
 
 ## Milestones
 
 ### v0.1 — Foundation
-Project structure, initial UI, signaling skeleton, architecture and security documentation.
+Project structure, initial UI, signaling service, and architecture/security documentation.
 
 ### v0.2 — Connected peers
-Reliable room lifecycle, WebRTC negotiation, connection state, and direct-link receiver flow.
+WebRTC negotiation, connection state, room lifecycle, and direct-link receiver flow. Implemented; still needs broad real-device validation.
 
 ### v0.3 — Transfer engine
-Chunked DataChannel transport, progress, cancellation, integrity verification, and memory/backpressure controls.
+Chunked DataChannel transport, progress, backpressure, multi-file transfer, disk-backed receiving, and save-to-device flow. Implemented; cancellation and resume are still open.
 
 ### v0.4 — Privacy and resilience
-Application encryption design, key handling, reconnect behavior, and threat-model review.
+AES-256-GCM chunk encryption, fragment-only key exchange, and incremental chained SHA-256 integrity check are implemented. Independent review, automated tamper tests, TURN, and reconnect behavior remain open.
 
 ### v1.0 — Production readiness
-TURN deployment, abuse controls, cross-browser testing, accessibility, privacy documentation, and security review.
+TURN deployment, abuse controls, cross-browser/mobile testing, accessibility, privacy documentation, and independent security review.

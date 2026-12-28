@@ -45,7 +45,7 @@ Open the web app at the local Next.js address. Select files, create a share link
 ## Current limitations
 
 - Receiver chunks are written sequentially to the browser's Origin Private File System (OPFS), rather than accumulated as a large in-memory Blob. The old 256 MiB application cap has been removed; practical limits now depend on browser storage quota and device space. The receiver must have OPFS available.
-- The receiver can export a verified staged file using the browser save picker where supported; browsers without it use a file-backed download fallback. Transfer uses ordered WebRTC DataChannel chunks and basic backpressure, but has no resume/retry protocol yet.
+- The receiver can export a verified staged file using the browser save picker where supported; browsers without it use a file-backed download fallback. Transfer uses ordered WebRTC DataChannel chunks and basic backpressure, and supports an explicit in-flight cancellation message from either peer. Cancelling aborts any pending sender backpressure wait, tells the other peer to discard its partial staged file, and clears local progress. Reconnect and resumable transfer checkpoints are not implemented yet.
 - Each chunk is encrypted with AES-256-GCM in the browser. The key is carried in the share URL fragment and is not sent through signaling.
 - AES-GCM authenticates each encrypted chunk. A chained SHA-256 digest is calculated incrementally while sending/receiving and checked before the staged file is offered. This is a chunk-chain digest, not the conventional SHA-256(file) digest.
 - Only a public STUN server is configured. Some networks require TURN; those connections will fail until TURN is configured.

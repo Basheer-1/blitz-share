@@ -631,6 +631,7 @@ export class P2PSession {
     if (offer.committedOffset > file.size || (offer.committedOffset !== file.size && offer.committedOffset % CHUNK_SIZE !== 0)) {
       throw new Error("Saved checkpoint offset is not a valid chunk boundary.");
     }
+    this.options.onStatus("Verifying the original file against the saved checkpoint…");
     let hashChain = await computeHashChainPrefix(file, offer.committedOffset);
     if (toHex(hashChain) !== offer.hashChain) throw new Error("Selected file content does not match the saved checkpoint. Resume was refused.");
     if (this.pendingResume) throw new Error("A resume request is already in progress.");

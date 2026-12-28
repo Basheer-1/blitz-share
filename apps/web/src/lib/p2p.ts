@@ -2,10 +2,10 @@
 
 type Role = "sender" | "receiver";
 type TransferProgress = { fileName: string; sent: number; total: number; direction: "sending" | "receiving" };
-type LocalWritable = { write(data: BufferSource): Promise<void>; close(): Promise<void>; abort(): Promise<void> };
-type LocalFileHandle = { createWritable(): Promise<LocalWritable>; getFile(): Promise<File> };
+type LocalWritable = { write(data: BufferSource): Promise<void>; seek(position: number): Promise<void>; close(): Promise<void>; abort(): Promise<void> };
+type LocalFileHandle = { createWritable(options?: { keepExistingData?: boolean }): Promise<LocalWritable>; getFile(): Promise<File> };
 type LocalDirectoryHandle = { getFileHandle(name: string, options: { create: boolean }): Promise<LocalFileHandle>; removeEntry(name: string): Promise<void> };
-type ReceivedFile = { name: string; size: number; mimeType: string; handle: LocalFileHandle; storageName: string };
+type ReceivedFile = { name: string; size: number; mimeType: string; handle: LocalFileHandle; storageName: string; checkpointName: string };
 
 type SessionOptions = {
   roomId: string;
@@ -21,6 +21,7 @@ type SessionOptions = {
 const CHUNK_SIZE = 16 * 1024;
 const BUFFER_LIMIT = 1024 * 1024;
 const GCM_IV_SIZE = 12;
+const CHECKPOINT_INTERVAL_CHUNKS = 32;
 
 function toBase64Url(bytes: Uint8Array) {
   let binary = "";
@@ -83,6 +84,7 @@ export async function saveReceivedFile(file: ReceivedFile) {
   }
   const directory = await getOpfsDirectory();
   await directory.removeEntry(file.storageName).catch(() => undefined);
+  await directory.removeEntry(file.checkpointName).catch(() => undefined);
 }
 
 export class P2PSession {
@@ -93,7 +95,7 @@ export class P2PSession {
   private pendingCandidates: RTCIceCandidateInit[] = [];
   private receiveWriter: LocalWritable | null = null;
   private receiveDirectory: LocalDirectoryHandle | null = null;
-  private incoming: { name: string; size: number; mimeType: string; received: number; hashChain: Uint8Array; storageName: string; handle: LocalFileHandle } | null = null;
+  private incoming: { transferId: string; name: string; size: number; mimeType: string; received: number; hashChain: Uint8Array; storageName: string; checkpointName: string; chunksSinceCheckpoint: number; handle: LocalFileHandle } | null = null;
   private dataQueue: Promise<void> = Promise.resolve();
   private closed = false;
   private transferCancelled = false;
@@ -247,7 +249,7 @@ export class P2PSession {
   private async handleData(data: string | ArrayBuffer) {
     if (typeof data === "string") {
       try {
-        const message = JSON.parse(data) as { type: string; name?: string; size?: number; mimeType?: string; sha256Chain?: string };
+        const message = JSON.parse(data) as { type: string; transferId?: string; name?: string; size?: number; mimeType?: string; sha256Chain?: string };
         if (message.type === "transfer-cancel") {
           this.transferCancelled = true;
           this.rejectBufferWait?.(new Error("Transfer cancelled by the other device."));
@@ -257,6 +259,7 @@ export class P2PSession {
           return;
         }
         if (message.type === "file-start" && typeof message.name === "string" &&
+            typeof message.transferId === "string" && /^[0-9a-f-]{36}$/i.test(message.transferId) &&
             Number.isSafeInteger(message.size) && (message.size ?? -1) >= 0) {
           if (this.incoming) await this.discardIncoming();
           const estimate = await navigator.storage.estimate();
@@ -266,14 +269,17 @@ export class P2PSession {
           }
           this.receiveDirectory = this.receiveDirectory ?? await getOpfsDirectory();
           const storageName = crypto.randomUUID();
+          const checkpointName = `blitz-share-${message.transferId}.json`;
           const handle = await this.receiveDirectory.getFileHandle(storageName, { create: true });
           this.receiveWriter = await handle.createWritable();
           this.incoming = {
+            transferId: message.transferId,
             name: message.name,
             size: message.size as number,
             mimeType: typeof message.mimeType === "string" ? message.mimeType : "application/octet-stream",
-            received: 0, hashChain: new Uint8Array(32), storageName, handle
+            received: 0, hashChain: new Uint8Array(32), storageName, checkpointName, chunksSinceCheckpoint: 0, handle
           };
+          await this.commitReceiveCheckpoint(this.incoming);
           this.options.onProgress({ fileName: this.incoming.name, sent: 0, total: this.incoming.size, direction: "receiving" });
         } else if (message.type === "file-end" && this.incoming) {
           const file = this.incoming;
@@ -284,7 +290,8 @@ export class P2PSession {
           } else {
             await this.receiveWriter?.close();
             this.receiveWriter = null;
-            this.options.onReceived({ name: file.name, size: file.size, mimeType: file.mimeType, handle: file.handle, storageName: file.storageName });
+            await this.receiveDirectory?.removeEntry(file.checkpointName).catch(() => undefined);
+            this.options.onReceived({ name: file.name, size: file.size, mimeType: file.mimeType, handle: file.handle, storageName: file.storageName, checkpointName: file.checkpointName });
             this.incoming = null;
             this.options.onProgress(null);
             this.options.onStatus("Received and verified " + file.name);
@@ -313,12 +320,40 @@ export class P2PSession {
     this.incoming.hashChain = await updateHashChain(this.incoming.hashChain, plaintext);
     await this.receiveWriter.write(plaintext);
     this.incoming.received += plaintext.byteLength;
+    this.incoming.chunksSinceCheckpoint += 1;
+    if (this.incoming.chunksSinceCheckpoint >= CHECKPOINT_INTERVAL_CHUNKS || this.incoming.received === this.incoming.size) {
+      await this.commitReceiveCheckpoint(this.incoming);
+    }
     this.options.onProgress({
       fileName: this.incoming.name,
       sent: Math.min(this.incoming.received, this.incoming.size),
       total: this.incoming.size,
       direction: "receiving"
     });
+  }
+
+  private async commitReceiveCheckpoint(file: NonNullable<P2PSession["incoming"]>) {
+    if (!this.receiveDirectory || !this.receiveWriter) throw new Error("Receiver storage is not ready.");
+    await this.receiveWriter.close();
+    this.receiveWriter = null;
+    const checkpoint = {
+      protocolVersion: 1,
+      transferId: file.transferId,
+      name: file.name,
+      size: file.size,
+      mimeType: file.mimeType,
+      committedOffset: file.received,
+      hashChain: toHex(file.hashChain),
+      storageName: file.storageName,
+      updatedAt: Date.now()
+    };
+    const metadataHandle = await this.receiveDirectory.getFileHandle(file.checkpointName, { create: true });
+    const metadataWriter = await metadataHandle.createWritable();
+    await metadataWriter.write(new TextEncoder().encode(JSON.stringify(checkpoint)));
+    await metadataWriter.close();
+    this.receiveWriter = await file.handle.createWritable({ keepExistingData: true });
+    await this.receiveWriter.seek(file.received);
+    file.chunksSinceCheckpoint = 0;
   }
 
   private async discardIncoming() {
@@ -328,6 +363,7 @@ export class P2PSession {
     this.incoming = null;
     if (file && this.receiveDirectory) {
       try { await this.receiveDirectory.removeEntry(file.storageName); } catch { /* best-effort cleanup */ }
+      try { await this.receiveDirectory.removeEntry(file.checkpointName); } catch { /* best-effort cleanup */ }
     }
   }
   private async waitForBuffer() {
@@ -355,7 +391,8 @@ export class P2PSession {
     for (const file of files) {
       if (this.transferCancelled) throw new Error("Transfer cancelled.");
       let hashChain = new Uint8Array(32);
-      channel.send(JSON.stringify({ type: "file-start", name: file.name, size: file.size, mimeType: file.type || "application/octet-stream" }));
+      const transferId = crypto.randomUUID();
+      channel.send(JSON.stringify({ type: "file-start", transferId, name: file.name, size: file.size, mimeType: file.type || "application/octet-stream" }));
       this.options.onProgress({ fileName: file.name, sent: 0, total: file.size, direction: "sending" });
       for (let offset = 0; offset < file.size; offset += CHUNK_SIZE) {
         if (this.transferCancelled) throw new Error("Transfer cancelled.");

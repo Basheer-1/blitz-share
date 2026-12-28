@@ -706,6 +706,8 @@ export class P2PSession {
     if (this.transferCancelled) return;
     this.transferCancelled = true;
     this.rejectBufferWait?.(new Error("Transfer cancelled."));
+    this.pendingResume?.reject(new Error("Transfer cancelled."));
+    this.pendingResume = null;
     if (this.channel?.readyState === "open") {
       this.channel.send(JSON.stringify({ type: "transfer-cancel" }));
     }

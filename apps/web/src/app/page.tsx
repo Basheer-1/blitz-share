@@ -95,29 +95,54 @@ export default function Home() {
   };
 
   const createShare = async () => {
-    const id = createRoomId();
-    const url = new URL(window.location.href);
-    url.search = "";
-    url.searchParams.set("room", id);
-    setRoomId(id);
-    setShareLink(url.toString());
-    startSession("sender", id);
     try {
-      await navigator.clipboard.writeText(url.toString());
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 2500);
-    } catch {
-      setCopied(false);
+      const id = createRoomId();
+      const { encryptionKey: key, fragmentValue } = await createTransferKey();
+      const url = new URL(window.location.href);
+      url.search = "";
+      url.searchParams.set("room", id);
+      url.hash = new URLSearchParams({ key: fragmentValue }).toString();
+      setRoomId(id);
+      setEncryptionKey(key);
+      setShareLink(url.toString());
+      startSession("sender", id, key);
+      try {
+        await navigator.clipboard.writeText(url.toString());
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 2500);
+      } catch {
+        setCopied(false);
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not create a secure share link.");
     }
   };
 
-  const joinRoom = () => {
+  const joinRoom = async () => {
     const candidate = roomId.trim();
     if (!/^[a-f0-9]{32}$/i.test(candidate)) {
       setError("This share room ID is invalid. Open the complete link from the sender.");
       return;
     }
-    startSession("receiver", candidate);
+    let key = encryptionKey;
+    if (!key) {
+      const fragment = new URLSearchParams(window.location.hash.slice(1));
+      const keyValue = fragment.get("key");
+      if (keyValue) {
+        try {
+          key = await importTransferKey(keyValue);
+          setEncryptionKey(key);
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : "The share link key is invalid.");
+          return;
+        }
+      }
+    }
+    if (!key) {
+      setError("A room ID alone is not enough. Open the complete share link so the encryption key stays private.");
+      return;
+    }
+    startSession("receiver", candidate, key);
   };
 
   const sendFiles = async () => {

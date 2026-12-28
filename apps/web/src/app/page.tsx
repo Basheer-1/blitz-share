@@ -6,7 +6,7 @@ import {
   FilePlus2, Link2, LockKeyhole, MonitorSmartphone, ShieldCheck,
   Upload, X, Zap
 } from "lucide-react";
-import { createRoomId, createTransferKey, deleteReceiveCheckpoint, importTransferKey, listReceiveCheckpoints, P2PSession, ReceiveCheckpoint, ResumeOffer, saveReceivedFile } from "@/lib/p2p";
+import { createRoomId, createReconnectToken, createTransferKey, deleteReceiveCheckpoint, importTransferKey, listReceiveCheckpoints, P2PSession, ReceiveCheckpoint, ResumeOffer, saveReceivedFile } from "@/lib/p2p";
 
 type Progress = { fileName: string; sent: number; total: number; direction: "sending" | "receiving" };
 type Download = Parameters<typeof saveReceivedFile>[0];
@@ -43,13 +43,31 @@ export default function Home() {
     const incomingKey = fragment.get("key");
     if (incomingRoom) {
       setRoomId(incomingRoom);
-      setMode("receive");
-      if (incomingKey) {
-        void importTransferKey(incomingKey).then(setEncryptionKey).catch((cause: unknown) => {
-          setError(cause instanceof Error ? cause.message : "The share link key is invalid.");
-        });
+      const senderToken = localStorage.getItem(`blitz-share-sender:${incomingRoom}`);
+      const receiverToken = fragment.get("peer");
+      if (senderToken) {
+        setMode("send");
+        setShareLink(window.location.href);
+        if (incomingKey) {
+          void importTransferKey(incomingKey).then((key) => {
+            setEncryptionKey(key);
+            startSession("sender", incomingRoom, key, senderToken);
+          }).catch((cause: unknown) => {
+            setError(cause instanceof Error ? cause.message : "The share link key is invalid.");
+          });
+        } else setError("This link has no encryption key. Reopen the original share link.");
       } else {
-        setError("This link has no encryption key. Ask the sender to share the complete link.");
+        setMode("receive");
+        if (incomingKey && receiverToken && /^[A-Za-z0-9_-]{43}$/.test(receiverToken)) {
+          void importTransferKey(incomingKey).then((key) => {
+            setEncryptionKey(key);
+            startSession("receiver", incomingRoom, key, receiverToken);
+          }).catch((cause: unknown) => {
+            setError(cause instanceof Error ? cause.message : "The share link key is invalid.");
+          });
+        } else {
+          setError("This link is missing its encryption key or reconnect capability. Ask the sender for the complete link.");
+        }
       }
     }
     return () => {
@@ -94,7 +112,7 @@ export default function Home() {
     throw new Error("Signaling server is not configured. Set NEXT_PUBLIC_SIGNALING_URL in the web app environment.");
   };
 
-  const startSession = (role: "sender" | "receiver", id: string, key: CryptoKey) => {
+  const startSession = (role: "sender" | "receiver", id: string, key: CryptoKey, reconnectToken: string) => {
     sessionRef.current?.close();
     setError("");
     setProgress(null);
@@ -103,6 +121,7 @@ export default function Home() {
       sessionRef.current = new P2PSession({
         roomId: id,
         role,
+        reconnectToken,
         signalingUrl: getSignalingUrl(),
         encryptionKey: key,
         onStatus: setStatus,
@@ -123,14 +142,17 @@ export default function Home() {
     try {
       const id = createRoomId();
       const { encryptionKey: key, fragmentValue } = await createTransferKey();
+      const senderToken = createReconnectToken();
+      const receiverToken = createReconnectToken();
+      localStorage.setItem(`blitz-share-sender:${id}`, senderToken);
       const url = new URL(window.location.href);
       url.search = "";
       url.searchParams.set("room", id);
-      url.hash = new URLSearchParams({ key: fragmentValue }).toString();
+      url.hash = new URLSearchParams({ key: fragmentValue, peer: receiverToken }).toString();
       setRoomId(id);
       setEncryptionKey(key);
       setShareLink(url.toString());
-      startSession("sender", id, key);
+      startSession("sender", id, key, senderToken);
       try {
         await navigator.clipboard.writeText(url.toString());
         setCopied(true);
@@ -147,6 +169,11 @@ export default function Home() {
     const candidate = roomId.trim();
     if (!/^[a-f0-9]{32}$/i.test(candidate)) {
       setError("This share room ID is invalid. Open the complete link from the sender.");
+      return;
+    }
+    const reconnectToken = new URLSearchParams(window.location.hash.slice(1)).get("peer");
+    if (!reconnectToken || !/^[A-Za-z0-9_-]{43}$/.test(reconnectToken)) {
+      setError("The complete share link is required, including its reconnect capability.");
       return;
     }
     let key = encryptionKey;
@@ -167,7 +194,7 @@ export default function Home() {
       setError("A room ID alone is not enough. Open the complete share link so the encryption key stays private.");
       return;
     }
-    startSession("receiver", candidate, key);
+    startSession("receiver", candidate, key, reconnectToken);
   };
 
   const sendFiles = async () => {

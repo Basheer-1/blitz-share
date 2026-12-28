@@ -357,7 +357,13 @@ export class P2PSession {
       this.options.onStatus("Connected — ready to transfer");
       if (this.options.role === "receiver") void this.advertiseResumeCheckpoints();
     };
-    channel.onclose = () => this.options.onStatus("Transfer channel closed");
+    channel.onclose = () => {
+      if (this.channel !== channel) return;
+      this.options.onStatus("Transfer channel closed — saved checkpoint preserved");
+      this.pendingResume?.reject(new Error("Connection closed before resume confirmation."));
+      this.pendingResume = null;
+      void this.suspendIncoming();
+    };
     channel.onerror = () => this.options.onError("The peer-to-peer data channel reported an error.");
     channel.onmessage = (event) => {
       this.dataQueue = this.dataQueue
@@ -387,8 +393,10 @@ export class P2PSession {
 
   private async handleData(data: string | ArrayBuffer) {
     if (typeof data === "string") {
+      let messageType: string | null = null;
       try {
         const message = JSON.parse(data) as { type: string; transferId?: string; name?: string; size?: number; mimeType?: string; sha256Chain?: string; offset?: number; hashChain?: string; checkpoints?: unknown };
+        messageType = message.type;
         if (message.type === "resume-offers" && this.options.role === "sender" && Array.isArray(message.checkpoints)) {
           const offers = message.checkpoints.filter((item): item is ResumeOffer => {
             if (!isRecord(item)) return false;
@@ -498,7 +506,13 @@ export class P2PSession {
           this.options.onError("Received an invalid transfer message.");
         }
       } catch (cause) {
-        await this.discardIncoming();
+        if (messageType === "resume-start") {
+          try { await this.receiveWriter?.close(); } catch { /* preserve the committed checkpoint */ }
+          this.receiveWriter = null;
+          this.incoming = null;
+        } else {
+          await this.discardIncoming();
+        }
         this.options.onError(cause instanceof Error ? cause.message : "Received an invalid transfer message.");
       }
       return;

@@ -160,7 +160,7 @@ function toHex(bytes: Uint8Array) {
 async function getOpfsDirectory(): Promise<LocalDirectoryHandle> {
   const storage = navigator.storage as StorageManager & { getDirectory?: () => Promise<unknown> };
   if (!storage.getDirectory) throw new Error("This browser does not support disk-backed receiving. Use a current Chromium-based browser.");
-  return await storage.getDirectory() as LocalDirectoryHandle;
+  return await storage.getDirectory() as unknown as LocalDirectoryHandle;
 }
 export async function saveReceivedFile(file: ReceivedFile) {
   const source = await file.handle.getFile();

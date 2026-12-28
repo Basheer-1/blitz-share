@@ -7,7 +7,7 @@ Blitz Share is an early-development browser-to-browser transfer project. Do not 
 - File bytes travel over a WebRTC DataChannel; the signaling service forwards room and WebRTC negotiation messages only.
 - WebRTC DTLS encrypts the transport.
 - Each file chunk is additionally encrypted with AES-256-GCM in the browser. Each chunk uses a fresh random 96-bit IV; the receiver authenticates and decrypts chunks before assembling the file.
-- The sender computes a SHA-256 digest for each file. The receiver checks the complete decrypted file against that digest before making it available for download.
+- A chained SHA-256 digest is updated incrementally for each plaintext chunk and compared at the end of the transfer. This avoids buffering the entire file for a conventional one-shot SHA-256 calculation; it is not the standard SHA-256(file) digest. AES-GCM remains the per-chunk authenticity check.
 - The 256-bit AES key is placed in the URL fragment (#key=...). Browsers do not send URL fragments in HTTP requests, and the application does not include the key in signaling messages.
 - The receiver processes incoming DataChannel messages sequentially so asynchronous decryption does not reorder chunks.
 
@@ -34,6 +34,6 @@ The signaling service is not given the application AES key or plaintext file con
 - Schema validation for SDP and ICE payloads, distributed rate limiting, and abuse protection.
 - TURN credential issuance with short TTL and deployment-specific configuration.
 - Privacy notice and operational logging policy.
-- Large-file streaming, cancellation, and robust disconnect/retry behavior.
+- Transfer cancellation, OPFS quota preflight/cleanup, and robust disconnect/retry behavior.
 
 Report vulnerabilities privately to the repository owner rather than publishing exploit details.

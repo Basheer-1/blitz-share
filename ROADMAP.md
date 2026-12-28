@@ -12,7 +12,7 @@ This roadmap is directional; features are not complete until implemented and tes
 - [x] Save-to-device flow using the File System Access API where supported.
 - [x] In-flight transfer cancellation from either peer, including partial receiver-file cleanup.
 - [x] Bounded automatic ICE restart attempts for transient peer-connection failures.
-- [ ] Stage 1: durable OPFS receiver checkpoints with validated metadata and cleanup.
+- [ ] Stage 1: finish durable OPFS receiver checkpoints, including crash-safe metadata replacement and recovery cleanup. Checkpoint writes plus startup discovery/field validation are implemented; recovery/resume is not.
 - [ ] Stage 2: source-identity verification and resume handshake from the last committed chunk.
 - [ ] Stage 3: signaling reconnect reservations and bounded peer rejoin.
 - [ ] TURN configuration and deployment hardening.

@@ -2,25 +2,35 @@
 
 **Fast, private, peer-to-peer file sharing — without uploading files to a central server.**
 
-Blitz Share is a browser-based file transfer project built around WebRTC DataChannels. The signaling service coordinates peers; file contents are intended to travel directly between browsers whenever network conditions allow.
+Blitz Share is a browser-based file transfer project built around WebRTC DataChannels. The signaling service coordinates peers; file contents travel directly between browsers whenever network conditions allow.
 
-> Status: early development. The transfer flow is implemented, but this project is not yet production-ready and has not completed independent security review or real-device testing.
+> Status: early development. The core transfer and verified-resume flows are implemented, but this project is not production-ready and has not completed independent security review or broad real-device testing.
 
 ## Project principles
 
-- **Peer-to-peer by design:** the signaling server must never receive file contents or encryption keys.
+- **Peer-to-peer by design:** the signaling server never receives file contents or the application encryption key.
 - **Privacy first:** no central file storage, no analytics by default, and minimal signaling metadata.
-- **Secure transport:** WebRTC DTLS protects DataChannel traffic. Each chunk is additionally encrypted with AES-256-GCM; the key is carried only in the share URL fragment, not in signaling messages.
-- **Integrity:** AES-GCM authenticates each chunk; a chained SHA-256 digest is checked across the completed transfer.
-- **Honest networking:** direct connectivity depends on NAT/firewall conditions; TURN relaying may be required and can relay encrypted traffic.
+- **Secure transport:** WebRTC DTLS protects DataChannel traffic. Each chunk is additionally encrypted with AES-256-GCM; the application key is carried in the share URL fragment, not in signaling messages.
+- **Integrity:** AES-GCM authenticates each chunk; a chained SHA-256 digest is checked across the completed transfer and used to verify a resumed source-file prefix.
+- **Honest networking:** direct connectivity depends on NAT/firewall conditions. TURN relaying may be required and can relay encrypted traffic.
 
-## Planned capabilities
+## Current capabilities
 
-1. Direct-link transfers using a temporary signaling room.
-2. WebRTC DataChannel transfers with chunking, backpressure, and progress.
-3. Multi-file transfer with AES-256-GCM chunk encryption, incremental chained SHA-256 verification, and OPFS disk staging for received files.
-4. Responsive dark interface for desktop and mobile.
-5. Remaining work: cancellation, resume/retry, TURN configuration, automated security tests, OPFS quota handling, and independent review.
+- Direct-link rooms with separate sender and receiver reconnect capabilities.
+- WebRTC DataChannel transfer with chunking, backpressure, progress, multi-file support, and cancellation.
+- AES-256-GCM encryption per chunk with a fresh random IV.
+- OPFS disk-backed receive staging and save-to-device flow.
+- Durable receiver checkpoints and source-verified resume from the last committed offset.
+- Bounded signaling-room rejoin within a five-minute grace period, provided the signaling process retains its in-memory room state.
+- Automatic bounded ICE restart attempts for transient peer-connection failures.
+
+## Remaining before v1
+
+- TURN configuration and deployment hardening.
+- Automated cryptographic and browser-level resume tests.
+- Real-device, mobile-browser, network interruption, and crash-recovery testing.
+- Accessibility review, privacy notice, and independent security review.
+- Production deployment and operational monitoring.
 
 ## Repository layout
 
@@ -30,16 +40,16 @@ apps/
   signaling/    WebSocket signaling service
 packages/
   protocol/     Shared protocol types and validation
-docs/           Architecture, security, threat model, deployment
+docs/           Architecture, security, resume, and development notes
 ```
 
 ## Development status
 
-See [ROADMAP.md](./ROADMAP.md), [ARCHITECTURE.md](./docs/ARCHITECTURE.md), and [SECURITY.md](./docs/SECURITY.md).
+See [ROADMAP.md](./ROADMAP.md), [ARCHITECTURE.md](./docs/ARCHITECTURE.md), [SECURITY.md](./docs/SECURITY.md), and [TRANSFER-RESUME.md](./docs/TRANSFER-RESUME.md).
 
 ## Security notice
 
-Do not use this early-development version to transfer sensitive or irreplaceable data. Security claims will only be made for features that have been implemented, reviewed, and tested. Never put private keys, TURN credentials, or other secrets in source control.
+Do not use this early-development version to transfer sensitive or irreplaceable data. CI verifies typechecking/builds and signaling authorization tests, but it does not replace browser crash-recovery testing or an independent security review. Never put TURN credentials or unrelated secrets in source control.
 
 ## License
 

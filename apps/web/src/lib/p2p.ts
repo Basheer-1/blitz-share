@@ -2,10 +2,12 @@
 
 type Role = "sender" | "receiver";
 type TransferProgress = { fileName: string; sent: number; total: number; direction: "sending" | "receiving" };
-type LocalWritable = { write(data: BufferSource): Promise<void>; seek(position: number): Promise<void>; close(): Promise<void>; abort(): Promise<void> };
+type LocalWritable = { write(data: BufferSource): Promise<void>; seek(position: number): Promise<void>; truncate(size: number): Promise<void>; close(): Promise<void>; abort(): Promise<void> };
 type LocalFileHandle = { kind: "file"; createWritable(options?: { keepExistingData?: boolean }): Promise<LocalWritable>; getFile(): Promise<File> };
 type LocalDirectoryHandle = { getFileHandle(name: string, options: { create: boolean }): Promise<LocalFileHandle>; removeEntry(name: string): Promise<void>; entries(): AsyncIterable<[string, LocalFileHandle]> };
 type ReceivedFile = { name: string; size: number; mimeType: string; handle: LocalFileHandle; storageName: string; checkpointName: string };
+
+export type ResumeOffer = { transferId: string; name: string; size: number; mimeType: string; committedOffset: number; hashChain: string; updatedAt: number };
 
 export type ReceiveCheckpoint = {
   transferId: string;
@@ -129,6 +131,7 @@ type SessionOptions = {
   onStatus: (status: string) => void;
   onProgress: (progress: TransferProgress | null) => void;
   onReceived: (file: ReceivedFile) => void;
+  onResumeOffers: (offers: ResumeOffer[]) => void;
   onError: (message: string) => void;
 };
 
@@ -218,6 +221,7 @@ export class P2PSession {
   private reconnectAttempts = 0;
   private reconnectInFlight = false;
   private readonly maxReconnectAttempts = 3;
+  private pendingResume: { transferId: string; offset: number; hashChain: string; resolve: () => void; reject: (error: Error) => void } | null = null;
 
   constructor(options: SessionOptions) {
     this.options = options;
@@ -346,7 +350,10 @@ export class P2PSession {
     this.channel = channel;
     channel.binaryType = "arraybuffer";
     channel.bufferedAmountLowThreshold = BUFFER_LIMIT / 2;
-    channel.onopen = () => this.options.onStatus("Connected — ready to transfer");
+    channel.onopen = () => {
+      this.options.onStatus("Connected — ready to transfer");
+      if (this.options.role === "receiver") void this.advertiseResumeCheckpoints();
+    };
     channel.onclose = () => this.options.onStatus("Transfer channel closed");
     channel.onerror = () => this.options.onError("The peer-to-peer data channel reported an error.");
     channel.onmessage = (event) => {
@@ -360,10 +367,82 @@ export class P2PSession {
     };
   }
 
+  private async advertiseResumeCheckpoints() {
+    try {
+      const checkpoints = await listReceiveCheckpoints();
+      const channel = this.channel;
+      if (!channel || channel.readyState !== "open" || checkpoints.length === 0) return;
+      channel.send(JSON.stringify({
+        type: "resume-offers",
+        checkpoints: checkpoints.map(({ transferId, name, size, mimeType, committedOffset, hashChain, updatedAt }) =>
+          ({ transferId, name, size, mimeType, committedOffset, hashChain, updatedAt }))
+      }));
+    } catch {
+      this.options.onError("Could not inspect saved transfer checkpoints.");
+    }
+  }
+
   private async handleData(data: string | ArrayBuffer) {
     if (typeof data === "string") {
       try {
-        const message = JSON.parse(data) as { type: string; transferId?: string; name?: string; size?: number; mimeType?: string; sha256Chain?: string };
+        const message = JSON.parse(data) as { type: string; transferId?: string; name?: string; size?: number; mimeType?: string; sha256Chain?: string; offset?: number; hashChain?: string; checkpoints?: unknown };
+        if (message.type === "resume-offers" && this.options.role === "sender" && Array.isArray(message.checkpoints)) {
+          const offers = message.checkpoints.filter((item): item is ResumeOffer => {
+            if (!isRecord(item)) return false;
+            return typeof item.transferId === "string" && UUID_PATTERN.test(item.transferId) &&
+              typeof item.name === "string" && item.name.length > 0 && item.name.length <= 255 &&
+              Number.isSafeInteger(item.size) && (item.size as number) >= 0 &&
+              typeof item.mimeType === "string" && item.mimeType.length <= 255 &&
+              Number.isSafeInteger(item.committedOffset) && (item.committedOffset as number) >= 0 &&
+              (item.committedOffset as number) <= (item.size as number) &&
+              typeof item.hashChain === "string" && HASH_PATTERN.test(item.hashChain) &&
+              Number.isSafeInteger(item.updatedAt) && (item.updatedAt as number) > 0;
+          });
+          this.options.onResumeOffers(offers);
+          return;
+        }
+        if (message.type === "resume-ready" && this.options.role === "sender" && this.pendingResume &&
+            message.transferId === this.pendingResume.transferId && message.offset === this.pendingResume.offset &&
+            message.hashChain === this.pendingResume.hashChain) {
+          this.pendingResume.resolve();
+          this.pendingResume = null;
+          return;
+        }
+        if (message.type === "resume-start" && this.options.role === "receiver") {
+          if (this.incoming || typeof message.transferId !== "string" || !UUID_PATTERN.test(message.transferId) ||
+              typeof message.name !== "string" || typeof message.mimeType !== "string" ||
+              !Number.isSafeInteger(message.size) || !Number.isSafeInteger(message.offset) ||
+              typeof message.hashChain !== "string" || !HASH_PATTERN.test(message.hashChain)) {
+            this.options.onError("Resume request is invalid or another transfer is active.");
+            return;
+          }
+          const checkpoint = (await listReceiveCheckpoints()).find((item) => item.transferId === message.transferId);
+          if (!checkpoint || checkpoint.name !== message.name || checkpoint.size !== message.size ||
+              checkpoint.mimeType !== message.mimeType || checkpoint.committedOffset !== message.offset ||
+              checkpoint.hashChain !== message.hashChain) {
+            this.options.onError("Saved checkpoint does not match this resume request. No data was changed.");
+            return;
+          }
+          const directory = await getOpfsDirectory();
+          const handle = await directory.getFileHandle(checkpoint.storageName, { create: false });
+          const writer = await handle.createWritable({ keepExistingData: true });
+          await writer.truncate(checkpoint.committedOffset);
+          await writer.seek(checkpoint.committedOffset);
+          this.receiveDirectory = directory;
+          this.receiveWriter = writer;
+          this.incoming = {
+            transferId: checkpoint.transferId, name: checkpoint.name, size: checkpoint.size,
+            mimeType: checkpoint.mimeType, received: checkpoint.committedOffset,
+            hashChain: Uint8Array.from(checkpoint.hashChain.match(/../g) ?? [], (byte) => parseInt(byte, 16)),
+            storageName: checkpoint.storageName, checkpointName: `blitz-share-${checkpoint.transferId}.json`,
+            chunksSinceCheckpoint: 0, handle
+          };
+          this.channel?.send(JSON.stringify({ type: "resume-ready", transferId: checkpoint.transferId,
+            offset: checkpoint.committedOffset, hashChain: checkpoint.hashChain }));
+          this.options.onProgress({ fileName: checkpoint.name, sent: checkpoint.committedOffset, total: checkpoint.size, direction: "receiving" });
+          this.options.onStatus("Verified checkpoint restored — resuming transfer");
+          return;
+        }
         if (message.type === "transfer-cancel") {
           this.transferCancelled = true;
           this.rejectBufferWait?.(new Error("Transfer cancelled by the other device."));
@@ -500,6 +579,57 @@ export class P2PSession {
     });
   }
 
+  async resumeFile(file: File, offer: ResumeOffer) {
+    const channel = this.channel;
+    if (!channel || channel.readyState !== "open") throw new Error("Wait until the other device is connected.");
+    if (file.name !== offer.name || file.size !== offer.size || (file.type || "application/octet-stream") !== offer.mimeType) {
+      throw new Error("Selected file metadata does not match the interrupted transfer.");
+    }
+    if (offer.committedOffset > file.size || (offer.committedOffset !== file.size && offer.committedOffset % CHUNK_SIZE !== 0)) {
+      throw new Error("Saved checkpoint offset is not a valid chunk boundary.");
+    }
+    let hashChain = new Uint8Array(32);
+    for (let offset = 0; offset < offer.committedOffset; offset += CHUNK_SIZE) {
+      const prefixChunk = await file.slice(offset, Math.min(offset + CHUNK_SIZE, offer.committedOffset)).arrayBuffer();
+      hashChain = await updateHashChain(hashChain, prefixChunk);
+    }
+    if (toHex(hashChain) !== offer.hashChain) throw new Error("Selected file content does not match the saved checkpoint. Resume was refused.");
+    if (this.pendingResume) throw new Error("A resume request is already in progress.");
+    this.transferCancelled = false;
+    this.options.onStatus("Source verified — requesting receiver checkpoint…");
+    const ready = new Promise<void>((resolve, reject) => {
+      const timeout = window.setTimeout(() => {
+        if (this.pendingResume?.transferId === offer.transferId) this.pendingResume = null;
+        reject(new Error("Receiver did not confirm the saved checkpoint."));
+      }, 15_000);
+      this.pendingResume = { transferId: offer.transferId, offset: offer.committedOffset, hashChain: offer.hashChain,
+        resolve: () => { window.clearTimeout(timeout); resolve(); },
+        reject: (error) => { window.clearTimeout(timeout); reject(error); } };
+    });
+    channel.send(JSON.stringify({ type: "resume-start", transferId: offer.transferId, name: offer.name,
+      size: offer.size, mimeType: offer.mimeType, offset: offer.committedOffset, hashChain: offer.hashChain }));
+    await ready;
+    this.options.onStatus("Resuming verified transfer…");
+    this.options.onProgress({ fileName: file.name, sent: offer.committedOffset, total: file.size, direction: "sending" });
+    for (let offset = offer.committedOffset; offset < file.size; offset += CHUNK_SIZE) {
+      if (this.transferCancelled) throw new Error("Transfer cancelled.");
+      await this.waitForBuffer();
+      if (channel.readyState !== "open") throw new Error("Connection closed during resumed transfer.");
+      const chunk = await file.slice(offset, offset + CHUNK_SIZE).arrayBuffer();
+      hashChain = await updateHashChain(hashChain, chunk);
+      const iv = crypto.getRandomValues(new Uint8Array(GCM_IV_SIZE));
+      const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, this.options.encryptionKey, chunk);
+      const frame = new Uint8Array(GCM_IV_SIZE + encrypted.byteLength);
+      frame.set(iv, 0); frame.set(new Uint8Array(encrypted), GCM_IV_SIZE);
+      channel.send(frame.buffer);
+      this.options.onProgress({ fileName: file.name, sent: Math.min(offset + chunk.byteLength, file.size), total: file.size, direction: "sending" });
+    }
+    if (this.transferCancelled) throw new Error("Transfer cancelled.");
+    channel.send(JSON.stringify({ type: "file-end", transferId: offer.transferId, sha256Chain: toHex(hashChain) }));
+    this.options.onProgress(null);
+    this.options.onStatus("Resumed file sent — awaiting receiver verification");
+  }
+
   async sendFiles(files: File[]) {
     const channel = this.channel;
     if (!channel || channel.readyState !== "open") throw new Error("Wait until the other device is connected.");
@@ -550,6 +680,8 @@ export class P2PSession {
     this.reconnectTimer = null;
     this.transferCancelled = true;
     this.rejectBufferWait?.(new Error("Session disconnected."));
+    this.pendingResume?.reject(new Error("Session disconnected."));
+    this.pendingResume = null;
     void this.discardIncoming();
     this.channel?.close();
     this.peer.close();

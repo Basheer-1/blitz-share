@@ -23,7 +23,7 @@ Blitz Share is an early-development browser-to-browser transfer project. It has 
 
 ## What the service and peers can see
 
-The signaling service sees room IDs, peer roles, reconnect capability values during join authentication, capability hashes retained in memory, and WebRTC signaling metadata (including SDP and ICE information). It does not receive file bytes or the application AES key. STUN and network infrastructure may observe connection metadata and IP-related information. A TURN relay, when configured, would relay encrypted WebRTC traffic.
+The signaling service sees room IDs, peer roles, reconnect capability values during join authentication, capability hashes retained in memory, and WebRTC signaling metadata (including SDP and ICE information). The browser requires WSS when the frontend is served over HTTPS and sends a small signaling heartbeat every 30 seconds while connected. It does not receive file bytes or the application AES key. STUN and network infrastructure may observe connection metadata and IP-related information. A TURN relay, when configured, would relay encrypted WebRTC traffic.
 
 The other peer necessarily receives the file and can observe its name, size, MIME type, and transfer progress. The share link is a bearer credential: anyone who obtains the complete link can join as the intended receiver and has the key needed to decrypt the transfer.
 

@@ -74,6 +74,7 @@ export default function Home() {
   }, []);
 
   useEffect(() => {
+    let active = true;
     const params = new URLSearchParams(window.location.search);
     const incomingRoom = params.get("room");
     const fragment = new URLSearchParams(window.location.hash.slice(1));
@@ -90,6 +91,7 @@ export default function Home() {
         setShareLink(restoredShareUrl.toString());
         if (incomingKey) {
           void importTransferKey(incomingKey).then((key) => {
+            if (!active) return;
             setEncryptionKey(key);
             if (!receiverInviteToken) throw new Error("The original receiver invitation is missing from this browser.");
             startSession("sender", incomingRoom, key, senderToken, receiverInviteToken);
@@ -101,6 +103,7 @@ export default function Home() {
         setMode("receive");
         if (incomingKey && receiverToken && /^[A-Za-z0-9_-]{43}$/.test(receiverToken)) {
           void importTransferKey(incomingKey).then((key) => {
+            if (!active) return;
             setEncryptionKey(key);
             startSession("receiver", incomingRoom, key, receiverToken);
           }).catch((cause: unknown) => {
@@ -112,6 +115,7 @@ export default function Home() {
       }
     }
     return () => {
+      active = false;
       sessionRef.current?.close();
     };
   }, [startSession]);

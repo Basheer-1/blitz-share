@@ -7,7 +7,7 @@ const MAX_PAYLOAD = 64 * 1024;
 const ROOM_PATTERN = /^[a-zA-Z0-9_-]{8,64}$/;
 const MAX_ROOMS = 500;
 const MAX_PEERS_PER_ROOM = 2;
-const ROOM_TTL_MS = 15 * 60 * 1000;
+const ROOM_TTL_MS = 15 * 60 * 1000;\nconst JOIN_TIMEOUT_MS = 15_000;\nconst allowedOrigins = new Set((process.env.ALLOWED_ORIGINS ?? "").split(",").map((value) => value.trim()).filter(Boolean));
 
 type Peer = { id: string; socket: WebSocket; joinedAt: number };
 type Room = { peers: Map<string, Peer>; createdAt: number; touchedAt: number };

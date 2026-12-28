@@ -6,7 +6,7 @@ import {
   FilePlus2, Link2, LockKeyhole, MonitorSmartphone, ShieldCheck,
   Upload, X, Zap
 } from "lucide-react";
-import { createRoomId, createTransferKey, importTransferKey, P2PSession, saveReceivedFile } from "@/lib/p2p";
+import { createRoomId, createTransferKey, deleteReceiveCheckpoint, importTransferKey, listReceiveCheckpoints, P2PSession, ReceiveCheckpoint, saveReceivedFile } from "@/lib/p2p";
 
 type Progress = { fileName: string; sent: number; total: number; direction: "sending" | "receiving" };
 type Download = Parameters<typeof saveReceivedFile>[0];
@@ -31,6 +31,8 @@ export default function Home() {
   const [progress, setProgress] = useState<Progress | null>(null);
   const [downloads, setDownloads] = useState<Download[]>([]);
   const [copied, setCopied] = useState(false);
+  const [checkpoints, setCheckpoints] = useState<ReceiveCheckpoint[]>([]);
+  const [checkpointBusy, setCheckpointBusy] = useState(false);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
@@ -52,6 +54,30 @@ export default function Home() {
       sessionRef.current?.close();
     };
   }, []);
+
+  const refreshCheckpoints = async () => {
+    try {
+      setCheckpoints(await listReceiveCheckpoints());
+    } catch {
+      setCheckpoints([]);
+    }
+  };
+
+  useEffect(() => {
+    void refreshCheckpoints();
+  }, []);
+
+  const discardCheckpoint = async (checkpoint: ReceiveCheckpoint) => {
+    setCheckpointBusy(true);
+    try {
+      await deleteReceiveCheckpoint(checkpoint);
+      await refreshCheckpoints();
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not discard this saved checkpoint.");
+    } finally {
+      setCheckpointBusy(false);
+    }
+  };
 
   const addFiles = (incoming: FileList | null) => {
     if (incoming) setFiles((current) => [...current, ...Array.from(incoming)]);
@@ -236,6 +262,26 @@ export default function Home() {
             <p className="mt-2 text-sm text-slate-500">Open the complete share link from the sender. The encryption key is carried privately in the link fragment.</p>
             <input value={roomId} onChange={(event) => setRoomId(event.target.value)} placeholder="Paste room ID" className="mt-6 w-full rounded-xl border border-white/10 bg-black/30 px-4 py-3 text-center text-sm text-white outline-none placeholder:text-slate-600 focus:border-lime-300/50" />
             <button onClick={joinRoom} className="mt-4 w-full rounded-xl bg-lime-300 px-5 py-3 text-sm font-semibold text-slate-950 transition hover:bg-lime-200">Join room</button>
+          </div>
+        )}
+
+
+        {checkpoints.length > 0 && (
+          <div className="mt-5 w-full rounded-2xl border border-amber-300/20 bg-amber-300/[0.04] p-5 text-left">
+            <div className="flex items-center justify-between gap-3">
+              <p className="text-sm font-semibold text-amber-100">Interrupted transfers</p>
+              <span className="text-xs text-slate-500">{checkpoints.length} saved checkpoint{checkpoints.length === 1 ? "" : "s"}</span>
+            </div>
+            <p className="mt-1 text-xs leading-5 text-slate-500">Partial files are still stored in this browser. Resume is not available yet; you can safely discard old partial transfers.</p>
+            {checkpoints.map((checkpoint) => (
+              <div key={checkpoint.transferId} className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-black/20 px-4 py-3">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium">{checkpoint.name}</p>
+                  <p className="mt-1 text-xs text-slate-500">{formatSize(checkpoint.committedOffset)} of {formatSize(checkpoint.size)} saved</p>
+                </div>
+                <button disabled={checkpointBusy} onClick={() => { void discardCheckpoint(checkpoint); }} className="shrink-0 rounded-lg border border-red-400/25 px-3 py-2 text-xs font-medium text-red-200 disabled:opacity-40">Discard</button>
+              </div>
+            ))}
           </div>
         )}
 

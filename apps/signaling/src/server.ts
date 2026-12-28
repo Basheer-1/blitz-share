@@ -143,6 +143,11 @@ wss.on("connection", (socket) => {
     if (!currentRoom) { socket.close(1008, "Join a room first"); return; }
     const room = rooms.get(currentRoom);
     if (!room) { socket.close(1011, "Room expired"); return; }
+    if (data.type === "heartbeat") {
+      room.touchedAt = now;
+      return;
+    }
+
     const allowed = data.type === "offer" || data.type === "answer" || data.type === "ice";
     if (!allowed) { socket.close(1008, "Unsupported message type"); return; }
 

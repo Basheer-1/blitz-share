@@ -244,6 +244,7 @@ export default function Home() {
             <div className="flex items-center justify-between gap-3 text-sm"><span className="truncate font-medium">{progress.fileName}</span><span className="shrink-0 text-xs text-slate-400">{progressPercent}%</span></div>
             <div className="mt-3 h-2 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full bg-lime-300 transition-all" style={{ width: `${progressPercent}%` }} /></div>
             <p className="mt-2 text-xs text-slate-500">{progress.direction === "sending" ? "Sending" : "Receiving"} · {formatSize(progress.sent)} of {formatSize(progress.total)}</p>
+            <button onClick={() => sessionRef.current?.cancelTransfer()} className="mt-4 rounded-lg border border-red-400/25 px-3 py-2 text-xs font-medium text-red-200 transition hover:bg-red-400/10">Cancel transfer</button>
           </div>
         )}
 

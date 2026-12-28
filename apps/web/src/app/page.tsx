@@ -252,7 +252,7 @@ export default function Home() {
             <p className="text-sm font-semibold text-lime-100">Files received and verified</p>
             <p className="mt-1 text-xs text-slate-500">Files are staged on browser-managed disk storage. Save each file to your device.</p>
             {downloads.map((file, index) => (
-              <button key={`${file.name}-${index}`} onClick={() => { void saveReceivedFile(file).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "Could not save the received file.")); }} className="mt-3 flex w-full items-center justify-between gap-3 rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-left text-sm hover:border-lime-300/30">
+              <button key={`${file.name}-${index}`} onClick={() => { void saveReceivedFile(file).then(() => setDownloads((current) => current.filter((item) => item.storageName !== file.storageName))).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : "Could not save the received file.")); }} className="mt-3 flex w-full items-center justify-between gap-3 rounded-xl border border-white/10 bg-black/20 px-4 py-3 text-left text-sm hover:border-lime-300/30">
                 <span className="flex min-w-0 items-center gap-2"><FileIcon size={16} className="shrink-0 text-lime-300" /><span className="truncate">{file.name}</span></span>
                 <span className="shrink-0 text-xs text-slate-500">{formatSize(file.size)} · Save to device</span>
               </button>

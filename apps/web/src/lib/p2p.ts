@@ -111,13 +111,14 @@ export async function deleteReceiveCheckpoint(checkpoint: ReceiveCheckpoint): Pr
   if (!UUID_PATTERN.test(checkpoint.transferId) || !UUID_PATTERN.test(checkpoint.storageName)) {
     throw new Error("This checkpoint identifier is invalid.");
   }
-  const expectedName = `blitz-share-${checkpoint.transferId}.json`;
-  if (checkpoint.name.length === 0 || checkpoint.name.length > 255) {
-    throw new Error("This checkpoint metadata is invalid.");
-  }
+  const stored = (await listReceiveCheckpoints()).find((item) =>
+    item.transferId === checkpoint.transferId && item.storageName === checkpoint.storageName
+  );
+  if (!stored) throw new Error("This saved checkpoint no longer exists or is invalid.");
+
   const directory = await getOpfsDirectory();
-  await directory.removeEntry(checkpoint.storageName).catch(() => undefined);
-  await directory.removeEntry(expectedName).catch(() => undefined);
+  await directory.removeEntry(stored.storageName).catch(() => undefined);
+  await directory.removeEntry(`blitz-share-${stored.transferId}.json`).catch(() => undefined);
 }
 
 type SessionOptions = {

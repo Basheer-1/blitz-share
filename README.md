@@ -45,7 +45,7 @@ docs/           Architecture, security, resume, and development notes
 
 ## Development status
 
-See [ROADMAP.md](./ROADMAP.md), [ARCHITECTURE.md](./docs/ARCHITECTURE.md), [SECURITY.md](./docs/SECURITY.md), and [TRANSFER-RESUME.md](./docs/TRANSFER-RESUME.md).
+See [ROADMAP.md](./ROADMAP.md), [ARCHITECTURE.md](./docs/ARCHITECTURE.md), [SECURITY.md](./docs/SECURITY.md), [TRANSFER-RESUME.md](./docs/TRANSFER-RESUME.md), and [DEPLOYMENT.md](./docs/DEPLOYMENT.md).
 
 ## Security notice
 

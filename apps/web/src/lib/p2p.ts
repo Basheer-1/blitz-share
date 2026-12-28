@@ -372,9 +372,10 @@ export class P2PSession {
           this.options.onStatus("Transfer cancelled by sender");
           return;
         }
-        if (message.type === "file-start" && typeof message.name === "string" &&
-            typeof message.transferId === "string" && /^[0-9a-f-]{36}$/i.test(message.transferId) &&
-            Number.isSafeInteger(message.size) && (message.size ?? -1) >= 0) {
+        if (message.type === "file-start" && typeof message.name === "string" && message.name.length > 0 && message.name.length <= 255 &&
+            typeof message.transferId === "string" && UUID_PATTERN.test(message.transferId) &&
+            Number.isSafeInteger(message.size) && (message.size ?? -1) >= 0 &&
+            (message.mimeType === undefined || (typeof message.mimeType === "string" && message.mimeType.length <= 255))) {
           if (this.incoming) await this.discardIncoming();
           const estimate = await navigator.storage.estimate();
           if (typeof estimate.quota === "number" && typeof estimate.usage === "number" &&
@@ -398,7 +399,7 @@ export class P2PSession {
           this.options.onProgress({ fileName: this.incoming.name, sent: 0, total: this.incoming.size, direction: "receiving" });
         } else if (message.type === "file-end" && this.incoming) {
           const file = this.incoming;
-          if (file.received !== file.size || typeof message.sha256Chain !== "string" || toHex(file.hashChain) !== message.sha256Chain) {
+          if (message.transferId !== file.transferId || file.received !== file.size || typeof message.sha256Chain !== "string" || toHex(file.hashChain) !== message.sha256Chain) {
             await this.discardIncoming();
             this.options.onProgress(null);
             this.options.onError("File integrity verification failed. The incomplete file was discarded.");
@@ -525,7 +526,7 @@ export class P2PSession {
         this.options.onProgress({ fileName: file.name, sent: Math.min(offset + chunk.byteLength, file.size), total: file.size, direction: "sending" });
       }
       if (this.transferCancelled) throw new Error("Transfer cancelled.");
-      channel.send(JSON.stringify({ type: "file-end", sha256Chain: toHex(hashChain) }));
+      channel.send(JSON.stringify({ type: "file-end", transferId, sha256Chain: toHex(hashChain) }));
     }
     this.options.onProgress(null);
     this.options.onStatus("All selected files sent");

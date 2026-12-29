@@ -4,6 +4,7 @@ import {
   createTransferKey,
   P2PSession,
   type ReceivedFile,
+  type IncomingFileOffer,
   type TransferProgress
 } from "@/lib/p2p";
 import type { LocalLobbyClient } from "@/lib/local-lobby";
@@ -35,7 +36,8 @@ export class LocalTransferManager {
     private readonly lobby: LocalLobbyClient,
     private readonly onChange: (sessions: LocalTransferSessionView[]) => void,
     private readonly onReceived: (file: ReceivedFile, session: LocalTransferSessionView) => void,
-    private readonly onError: (message: string) => void
+    private readonly onError: (message: string) => void,
+    private readonly onIncomingOffer: (offer: IncomingFileOffer, session: LocalTransferSessionView) => Promise<boolean>
   ) {}
 
   private publish() {
@@ -74,6 +76,7 @@ export class LocalTransferManager {
         this.publish();
       },
       onReceived: (file) => this.onReceived(file, { ...view }),
+      onIncomingOffer: (offer) => this.onIncomingOffer(offer, { ...view }),
       onResumeOffers: () => undefined,
       onError: (message) => this.onError(message)
     });

@@ -66,7 +66,7 @@ const server = createServer((req, res) => {
     return;
   }
   const origin = req.headers.origin;
-  if (origin && !ALLOWED_ORIGINS.has(origin)) {
+  if (!origin || !ALLOWED_ORIGINS.has(origin)) {
     res.writeHead(403, { "cache-control": "no-store" });
     res.end("Origin not allowed");
     return;

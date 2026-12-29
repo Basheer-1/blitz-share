@@ -10,7 +10,7 @@ On the computer that will host the share, open a terminal and run this single co
 curl -fsSL https://raw.githubusercontent.com/Basheer-1/blitz-share/feat/local-wifi-sharing/apps/local-host/install-linux.sh | bash
 ```
 
-The installer downloads a private Node.js 22 LTS runtime into your user data directory, downloads the helper source, installs its dependencies, builds it, and starts the helper. It does not require a system-wide Node.js installation or a Git clone. Keep the terminal open while sharing.
+The installer downloads a private Node.js 22 LTS runtime into your user data directory, verifies the runtime archive checksum, downloads a clean copy of the helper source, installs its dependencies, builds it, and starts the helper. It does not require a system-wide Node.js installation or a Git clone. Your helper configuration is kept separately at `~/.local/share/blitz-share/local-host.env`, so reinstalling the source does not erase it. Keep the terminal open while sharing.
 
 Then open [Blitz Share Local Wi-Fi](https://blitz-share.vercel.app/local/) on the same computer, select **Find local host**, allow the browser's Local Network / Loopback permission, and start the host session. The website will show the LAN invitation link to share with participants.
 

@@ -250,6 +250,18 @@ export function attachBoardSignaling(server: WebSocketServer) {
         return;
       }
 
+      if (data.type === "connect-request") {
+        if (!hasOnlyKeys(data, ["type", "targetPeerId"]) ||
+            typeof data.targetPeerId !== "string" || !PEER_ID_PATTERN.test(data.targetPeerId)) {
+          fail(socket, "Invalid peer connection request");
+          return;
+        }
+        const target = board.peers.get(data.targetPeerId);
+        if (!target) { send(socket, { type: "signal-failed", targetPeerId: data.targetPeerId, reason: "peer-offline" }); return; }
+        send(target.socket, { type: "connect-request", fromPeerId: peer.id });
+        return;
+      }
+
       if (data.type === "offer" || data.type === "answer" || data.type === "ice") {
         const targetPeerId = data.targetPeerId;
         const payload = data.payload;

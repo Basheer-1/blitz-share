@@ -65,7 +65,7 @@ export default function DistributedBoardPage() {
   const handleReceived = async (sourcePeerId: string, received: ReceivedFile) => {
     try {
       const boardId = boardIdRef.current;
-      if (!boardId) throw new Error("The shared board is no longer active.");
+      if (!boardId) throw new Error("The local drop is no longer active.");
       const fileId = received.boardFileId;
       if (!fileId) throw new Error("Received file is not associated with a board entry.");
       const expected = filesRef.current.find((file) => file.id === fileId);
@@ -265,7 +265,7 @@ export default function DistributedBoardPage() {
       onEvent: handleBoardEvent,
       onStatus: (value) => {
         setStatus(value);
-        if (value.startsWith("Board connection closed")) setConnected(false);
+        if (value.startsWith("Local drop connection closed")) setConnected(false);
       },
       onError: setError
     });
@@ -298,7 +298,7 @@ export default function DistributedBoardPage() {
       client.close();
       managerRef.current = null;
       clientRef.current = null;
-      setError(cause instanceof Error ? cause.message : "Could not join this board.");
+      setError(cause instanceof Error ? cause.message : "Could not connect to the local drop.");
     }
   };
 
@@ -308,7 +308,7 @@ export default function DistributedBoardPage() {
     const boardId = boardIdRef.current;
     const client = clientRef.current;
     if (!boardId || !client) {
-      setError("Connect to a shared board before uploading files.");
+      setError("Reconnect to the local drop before uploading files.");
       return;
     }
     setUploading(true);

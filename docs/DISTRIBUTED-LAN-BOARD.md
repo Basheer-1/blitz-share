@@ -1,4 +1,4 @@
-# Distributed LAN Board — Architecture Proposal
+# Distributed LAN Board — Implementation and Architecture
 
 ## Product goal
 
@@ -10,7 +10,7 @@ Replace the one-host Local Wi-Fi flow with a shared board in which every partici
 - The website is the only user-facing application. No desktop helper, terminal command, permanent host computer, or file-upload service.
 - Each browser may keep durable copies in its own origin storage (OPFS/IndexedDB), subject to browser quota and the user keeping that browser profile/device data.
 
-This is a design proposal, not an implemented or tested feature.
+The first implementation is wired into the `/local` route. The sections below describe the intended design and its current implementation boundary; this is not yet production-ready or validated on real devices.
 
 ## Important browser-platform constraints
 
@@ -27,7 +27,7 @@ Therefore, "website-only, no helper" is feasible, but "zero coordinator, automat
 
 ### 1. Website and lightweight coordination
 
-All users open the same Blitz Share website and join the same board using a shareable board URL (not a sender/receiver room). The existing signaling service is extended with a board namespace.
+All users open the same Blitz Share website and join the same board using a shareable board URL (not a sender/receiver room). The signaling service now exposes a separate `/board-signal` namespace.
 
 The coordinator carries only:
 - Ephemeral peer presence and heartbeat/lease data.
@@ -51,7 +51,7 @@ Browser WebRTC candidate privacy and multicast/mDNS behavior vary by browser and
 
 ### 3. Browser-local storage and replication
 
-Each browser gets a random persistent peer ID and stores received file blocks in OPFS (with IndexedDB metadata). The catalogue distinguishes:
+Each browser gets a random persistent peer ID and stores received file bytes plus JSON manifests in board-specific OPFS directories. The peer ID is held in browser local storage. The catalogue distinguishes:
 - available: this peer has verified all blocks for the file.
 - partial: this peer has verified only specific blocks.
 - online: this peer currently has an active lease/heartbeat.

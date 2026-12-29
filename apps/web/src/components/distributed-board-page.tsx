@@ -32,6 +32,7 @@ export default function DistributedBoardPage() {
   const boardIdRef = useRef("");
   const peersRef = useRef<BoardPeer[]>([]);
   const expectedRequestsRef = useRef(new Set<string>());
+  const lastActivitySignalRef = useRef(0);
   const [peerId, setPeerId] = useState("");
   const [peers, setPeers] = useState<BoardPeer[]>([]);
   const [files, setFiles] = useState<BoardFileRecord[]>([]);
@@ -276,7 +277,13 @@ export default function DistributedBoardPage() {
       boardToken: ANONYMOUS_DROP_TOKEN,
       client,
       onStatus: () => undefined,
-      onProgress: () => undefined,
+      onProgress: () => {
+        const now = Date.now();
+        if (now - lastActivitySignalRef.current >= 30_000) {
+          lastActivitySignalRef.current = now;
+          client.activity();
+        }
+      },
       onReceived: (id, file) => { void handleReceived(id, file); },
       onIncomingOffer: askToAccept,
       onError: setError
@@ -308,6 +315,9 @@ export default function DistributedBoardPage() {
     setUploading(true);
     setError("");
     client.activity();
+    const activityTimer = window.setInterval(() => {
+      try { client.activity(); } catch { /* The socket may close while the file is being stored. */ }
+    }, 60_000);
     const batch = Array.from(selected);
     try {
       const storedFiles = [];
@@ -322,6 +332,7 @@ export default function DistributedBoardPage() {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not upload these files to the board.");
     } finally {
+      window.clearInterval(activityTimer);
       setUploading(false);
     }
   };

@@ -333,7 +333,7 @@ function isValidCatalogueEntry(value: unknown): value is StoredBoardCatalogueEnt
     typeof item.sha256 === "string" && HASH_PATTERN.test(item.sha256) &&
     Number.isSafeInteger(item.createdAt) && (item.createdAt ?? 0) > 0 &&
     typeof item.createdBy === "string" && UUID_PATTERN.test(item.createdBy) &&
-    Number.isSafeInteger(item.version) && (item.version ?? 0) > 0 &&
+    Number.isSafeInteger(item.version) && (item.version ?? 0) > 0 && (item.version ?? MAX_BOARD_VERSION + 1) <= MAX_BOARD_VERSION &&
     Array.isArray(item.replicaPeerIds) &&
     item.replicaPeerIds.every((peerId) => typeof peerId === "string" && UUID_PATTERN.test(peerId));
 }

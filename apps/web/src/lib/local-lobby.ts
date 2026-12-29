@@ -8,7 +8,7 @@ export type LocalHostInfo = { port: number; addresses: Array<{ interface: string
 const DEFAULT_PORT = 4443;
 export function isValidLocalHostAddress(address: string) {
   const octets = address.split(".");
-  if (octets.length !== 4 || octets.some((part) => !/^\\d{1,3}$/.test(part) || Number(part) > 255)) return false;
+  if (octets.length !== 4 || octets.some((part) => !/^[0-9]{1,3}$/.test(part) || Number(part) > 255)) return false;
   const [a, b] = octets.map(Number);
   if (address === "127.0.0.1") return true;
   return a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);

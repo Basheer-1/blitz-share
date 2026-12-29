@@ -180,7 +180,6 @@ export default function DistributedBoardPage() {
         const peer = event.peer as BoardPeer | undefined;
         if (peer?.id) {
           setPeers((current) => current.some((item) => item.id === peer.id) ? current : [...current, peer]);
-          setStatus("A device connected");
         }
         break;
       }

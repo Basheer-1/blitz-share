@@ -167,7 +167,16 @@ export async function listStoredBoardFiles(boardId: string): Promise<StoredBoard
       const record = await readMetadata(directory, fileId);
       const dataHandle = await directory.getFileHandle(`${fileId}.data`, { create: false });
       const data = await dataHandle.getFile();
-      if (data.size === record.size) records.push(record);
+      if (data.size !== record.size) continue;
+      const manifest = JSON.stringify({ size: record.size, chunkSize: record.chunkSize, chunkHashes: record.chunkHashes });
+      if (await sha256(new TextEncoder().encode(manifest)) !== record.sha256) continue;
+      let verified = true;
+      for (let index = 0; index < record.chunkHashes.length; index += 1) {
+        const start = index * record.chunkSize;
+        const bytes = await data.slice(start, Math.min(start + record.chunkSize, record.size)).arrayBuffer();
+        if (await sha256(bytes) !== record.chunkHashes[index]) { verified = false; break; }
+      }
+      if (verified) records.push(record);
     } catch {
       // Ignore malformed metadata and orphaned entries; never advertise unverified local files.
     }

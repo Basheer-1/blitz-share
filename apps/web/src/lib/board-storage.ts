@@ -132,11 +132,18 @@ export async function deleteStoredBoardFile(boardId: string, fileId: string) {
 
 export async function listStoredBoardFiles(boardId: string): Promise<StoredBoardFile[]> {
   const directory = await getBoardDirectory(boardId);
-  const root = await navigator.storage.getDirectory() as DirectoryHandle;
-  const boardDir = await root.getDirectoryHandle(`blitz-share-board-${boardId}`, { create: false });
   const records: StoredBoardFile[] = [];
-  // OPFS directory iteration is intentionally not used here; callers track known catalogue IDs.
-  void directory;
-  void boardDir;
-  return records;
+  for await (const [name, handle] of directory.entries()) {
+    if (!name.endsWith(".json") || handle.kind !== "file") continue;
+    const fileId = name.slice(0, -5);
+    try {
+      const record = await readMetadata(directory, fileId);
+      const dataHandle = await directory.getFileHandle(`${fileId}.data`, { create: false });
+      const data = await dataHandle.getFile();
+      if (data.size === record.size) records.push(record);
+    } catch {
+      // Ignore malformed metadata and orphaned entries; never advertise unverified local files.
+    }
+  }
+  return records.sort((a, b) => b.storedAt - a.storedAt);
 }

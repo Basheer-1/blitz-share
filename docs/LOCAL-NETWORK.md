@@ -47,9 +47,9 @@ The link is a board discovery/bootstrap mechanism, not a host invitation. A brow
 
 ## Catalogue and deletion
 
-- The server keeps versioned file records and deletion tombstones for the lifetime of its in-memory board state.
+- The signaling server keeps the live catalogue and tombstones in memory. Each browser separately persists deletion tombstones in IndexedDB and sends them back when joining, so a signaling restart can recover deletion history from a returning participant.
 - Reconnecting peers reconcile their local manifests and re-advertise verified files.
-- A delete request propagates to the board. Online clients delete local copies; offline peers may retain stale local bytes until they reconnect and process the tombstone.
+- A delete request propagates to the board. Online clients persist the tombstone before deleting local bytes. Offline peers may retain stale local bytes until they reconnect and process the restored tombstone. If every browser that has the deletion history is permanently cleared/offline, there is no central durable copy.
 - Replica counts represent currently advertised copies, not a durability guarantee. Server-side peer leases expire after 75 seconds without a heartbeat.
 
 ## Security and release gates

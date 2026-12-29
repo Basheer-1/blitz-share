@@ -1,5 +1,5 @@
-import LocalWifiPage from "@/components/local-wifi-page";
+import DistributedBoardPage from "@/components/distributed-board-page";
 
 export default function Page() {
-  return <LocalWifiPage />;
+  return <DistributedBoardPage />;
 }

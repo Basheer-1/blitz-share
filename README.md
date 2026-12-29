@@ -12,7 +12,7 @@ Blitz Share is a browser-based file transfer project built around WebRTC DataCha
 - **Privacy first:** no central file storage, no analytics by default, and minimal signaling metadata.
 - **Secure transport:** WebRTC DTLS protects DataChannel traffic; each chunk is additionally encrypted with AES-256-GCM.
 - **Integrity:** AES-GCM authenticates each chunk; a chained SHA-256 digest is checked across completed transfers and used to verify resumed source-file prefixes.
-- **Honest networking:** direct connectivity depends on LAN, NAT, firewall, and browser behavior. Internet Sharing may use TURN to relay encrypted packets; Local Wi-Fi never silently falls back to cloud relays.
+- **Honest networking:** direct connectivity depends on LAN, NAT, firewall, and browser behavior. Internet Sharing may use TURN to relay encrypted packets; local board mode must never silently fall back to cloud file relay.
 
 ## Current capabilities
 
@@ -23,19 +23,26 @@ Blitz Share is a browser-based file transfer project built around WebRTC DataCha
 - OPFS disk-backed receive staging and save-to-device flow.
 - Durable receiver checkpoints and source-verified resume.
 - Bounded signaling-room rejoin and automatic bounded ICE restart attempts.
+- Distributed LAN Board foundation: equal-peer board membership, live catalogue metadata, presence leases, replica announcements, IndexedDB-persisted catalogue and deletion history, and targeted signaling.
+- Browser-local OPFS file storage with per-chunk SHA-256 manifest verification.
+- Selective, local-only WebRTC peer sessions with board-derived AES-GCM keys and bidirectional file requests.
+- Receiver-approved replication with verified-copy acknowledgements; per-browser catalogue metadata and deletion history survive signaling restarts.
 
 ## Transfer modes
 
 - **Internet Sharing:** room-code signaling with WebRTC and optional TURN fallback for devices on different networks.
-- **Local Wi-Fi Sharing:** a separate roomless LAN mode. The web app is loaded from the normal HTTPS Blitz Share website; one computer runs the Local Host companion helper for local participant approval and signaling. File bytes travel directly between browsers over WebRTC DataChannels. No cloud file storage, public signaling service, STUN, or TURN is used in this mode. See [Local Wi-Fi mode](./docs/LOCAL-NETWORK.md).
+- **Distributed LAN Board (active implementation):** equal participants share one live file catalogue; anyone can upload, download, or request deletion. Browsers store verified replicas locally and exchange file bytes directly over WebRTC. The website uses lightweight coordination for board discovery, presence, catalogue metadata, and WebRTC signaling only; no file payloads are uploaded to that service. No dedicated host computer or desktop helper is required. See [Distributed LAN Board architecture](./docs/DISTRIBUTED-LAN-BOARD.md).
+- **Legacy Local Wi-Fi prototype:** the feature branch also contains an earlier host/helper implementation. It is a prototype, not the target product architecture, and must not be presented as the final user experience.
 
 ## Remaining before v1
 
-- TURN configuration and deployment hardening.
-- Browser-level cryptographic, resume, and crash-recovery tests.
-- Real-device, mobile-browser, network interruption, and multi-participant testing.
+- Implement and validate the distributed LAN board protocol, peer discovery/bootstrap, presence, and catalogue reconciliation.
+- Complete replica placement/repair, durable catalogue recovery across all peers, and browser-level quota/crash-recovery tests.
+- Prove direct same-Wi-Fi WebRTC connectivity on supported browsers and networks without cloud file relay.
+- Browser-level cryptographic, resume, quota, crash-recovery, and multi-peer tests.
+- Real-device, mobile-browser, network interruption, and 2/10/25/50 participant load testing.
+- TURN configuration and deployment hardening for Internet Sharing.
 - Accessibility review, privacy notice, and independent security review.
-- Production deployment and operational monitoring.
 
 ## TURN relay configuration
 
@@ -46,15 +53,15 @@ For Metered Open Relay, create a TURN credential in the Metered dashboard and co
 - `NEXT_PUBLIC_METERED_APP_DOMAIN` — for example `yourappname.metered.live` (without `https://`)
 - `NEXT_PUBLIC_METERED_API_KEY` — the API key shown for that individual TURN credential
 
-The browser fetches the ICE server list before negotiation. If TURN is unavailable or not configured, Blitz Share falls back to STUN/direct connectivity; restrictive networks may still fail. Check the provider dashboard for current quota and usage.
+The browser fetches the ICE server list before negotiation. If TURN is unavailable or not configured, Blitz Share falls back to STUN/direct connectivity; restrictive networks may still fail. Check the provider dashboard for current quota and usage. TURN is for Internet Sharing only; the distributed LAN board must not relay file payloads through TURN.
 
 ## Repository layout
 
 ```
 apps/
   web/          Next.js application
-  signaling/    Internet room signaling service
-  local-host/   LAN companion helper for local presence and peer signaling
+  signaling/    Internet room + distributed board signaling service
+  local-host/   Legacy LAN companion prototype; not the target architecture
 packages/
   protocol/     Shared protocol types and validation
 docs/           Architecture, security, resume, and development notes
@@ -62,7 +69,7 @@ docs/           Architecture, security, resume, and development notes
 
 ## Development status
 
-See [ROADMAP.md](./ROADMAP.md), [ARCHITECTURE.md](./docs/ARCHITECTURE.md), [SECURITY.md](./docs/SECURITY.md), [TRANSFER-RESUME.md](./docs/TRANSFER-RESUME.md), [DEPLOYMENT.md](./docs/DEPLOYMENT.md), and [LOCAL-NETWORK.md](./docs/LOCAL-NETWORK.md).
+See [ROADMAP.md](./ROADMAP.md), [ARCHITECTURE.md](./docs/ARCHITECTURE.md), [DISTRIBUTED-LAN-BOARD.md](./docs/DISTRIBUTED-LAN-BOARD.md), [SECURITY.md](./docs/SECURITY.md), [TRANSFER-RESUME.md](./docs/TRANSFER-RESUME.md), and [DEPLOYMENT.md](./docs/DEPLOYMENT.md).
 
 ## Security notice
 

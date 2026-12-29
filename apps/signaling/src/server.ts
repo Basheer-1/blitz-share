@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import { createHash, randomUUID } from "node:crypto";
 import { WebSocket, WebSocketServer } from "ws";
+import { attachBoardSignaling } from "./board-server.js";
 
 const PORT = Number(process.env.PORT ?? 4000);
 const MAX_PAYLOAD = 64 * 1024;
@@ -12,7 +13,6 @@ const JOIN_TIMEOUT_MS = 30_000;
 const RECONNECT_GRACE_MS = 5 * 60 * 1000;
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const allowedOrigins = new Set((process.env.ALLOWED_ORIGINS ?? "").split(",").map((value) => value.trim()).filter(Boolean));
-
 type Role = "sender" | "receiver";
 type Peer = { id: string; socket: WebSocket; joinedAt: number; role: Role };
 type Reservation = { tokenHash: string; disconnectedAt: number | null };
@@ -22,18 +22,16 @@ const rooms = new Map<string, Room>();
 const httpServer = createServer((request, response) => {
   if (request.url === "/health") {
     response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-    response.end(JSON.stringify({ status: "ok", service: "blitz-share-signaling" }));
+    response.end(JSON.stringify({ status: "ok", service: "blitz-share-signaling", boardProtocol: 1 }));
     return;
   }
   response.writeHead(404);
   response.end("Not found");
 });
 
-const wss = new WebSocketServer({
-  noServer: true,
-  maxPayload: MAX_PAYLOAD,
-  perMessageDeflate: false
-});
+const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD, perMessageDeflate: false });
+const boardWss = new WebSocketServer({ noServer: true, maxPayload: MAX_PAYLOAD, perMessageDeflate: false });
+attachBoardSignaling(boardWss);
 
 httpServer.on("upgrade", (request, socket, head) => {
   const origin = request.headers.origin;
@@ -43,18 +41,21 @@ httpServer.on("upgrade", (request, socket, head) => {
     socket.destroy();
     return;
   }
-  if (request.url !== "/signal") {
-    socket.write("HTTP/1.1 404 Not Found\r\n\r\n");
-    socket.destroy();
+  if (request.url === "/signal") {
+    wss.handleUpgrade(request, socket, head, (websocket) => wss.emit("connection", websocket, request));
     return;
   }
-  wss.handleUpgrade(request, socket, head, (websocket) => wss.emit("connection", websocket, request));
+  if (request.url === "/board-signal") {
+    boardWss.handleUpgrade(request, socket, head, (websocket) => boardWss.emit("connection", websocket, request));
+    return;
+  }
+  socket.write("HTTP/1.1 404 Not Found\r\n\r\n");
+  socket.destroy();
 });
 
 function send(peer: Peer, payload: Record<string, unknown>) {
   if (peer.socket.readyState === WebSocket.OPEN) peer.socket.send(JSON.stringify(payload));
 }
-
 function leave(peer: Peer, roomId?: string) {
   if (!roomId) return;
   const room = rooms.get(roomId);
@@ -78,14 +79,9 @@ wss.on("connection", (socket) => {
     if (now - windowStarted > 10_000) { windowStarted = now; messageCount = 0; }
     messageCount += 1;
     if (messageCount > 80 || isBinary) { socket.close(1008, "Rate or message policy exceeded"); return; }
-
     let data: Record<string, unknown>;
-    try {
-      data = JSON.parse(raw.toString()) as Record<string, unknown>;
-    } catch {
-      socket.close(1007, "Invalid JSON");
-      return;
-    }
+    try { data = JSON.parse(raw.toString()) as Record<string, unknown>; }
+    catch { socket.close(1007, "Invalid JSON"); return; }
 
     if (data.type === "join") {
       if (currentRoom) { socket.close(1008, "Already joined a room"); return; }
@@ -94,8 +90,7 @@ wss.on("connection", (socket) => {
       const reconnectToken = data.reconnectToken;
       if (typeof roomId !== "string" || !ROOM_PATTERN.test(roomId) ||
           (role !== "sender" && role !== "receiver") || typeof reconnectToken !== "string" || !TOKEN_PATTERN.test(reconnectToken)) {
-        socket.close(1008, "Invalid room ID");
-        return;
+        socket.close(1008, "Invalid room ID"); return;
       }
       let room = rooms.get(roomId);
       if (!room) {
@@ -134,34 +129,23 @@ wss.on("connection", (socket) => {
       room.peers.set(peer.id, peer);
       room.touchedAt = now;
       send(peer, { type: "joined", peerCount: room.peers.size });
-      if (room.peers.size === 2) {
-        for (const other of room.peers.values()) send(other, { type: "peer-joined" });
-      }
+      if (room.peers.size === 2) for (const other of room.peers.values()) send(other, { type: "peer-joined" });
       return;
     }
 
     if (!currentRoom) { socket.close(1008, "Join a room first"); return; }
     const room = rooms.get(currentRoom);
     if (!room) { socket.close(1011, "Room expired"); return; }
-    if (data.type === "heartbeat") {
-      room.touchedAt = now;
-      return;
+    if (data.type === "heartbeat") { room.touchedAt = now; return; }
+    if (data.type !== "offer" && data.type !== "answer" && data.type !== "ice") {
+      socket.close(1008, "Unsupported message type"); return;
     }
-
-    const allowed = data.type === "offer" || data.type === "answer" || data.type === "ice";
-    if (!allowed) { socket.close(1008, "Unsupported message type"); return; }
-
     const payload = data.payload;
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
-      socket.close(1007, "Invalid signaling payload");
-      return;
+      socket.close(1007, "Invalid signaling payload"); return;
     }
-    const serialized = JSON.stringify(payload);
-    if (serialized.length > 48 * 1024) { socket.close(1009, "Signaling payload too large"); return; }
-
-    for (const other of room.peers.values()) {
-      if (other.id !== peer.id) send(other, { type: data.type, payload });
-    }
+    if (JSON.stringify(payload).length > 48 * 1024) { socket.close(1009, "Signaling payload too large"); return; }
+    for (const other of room.peers.values()) if (other.id !== peer.id) send(other, { type: data.type, payload });
     room.touchedAt = now;
   });
 
@@ -186,13 +170,13 @@ const cleanup = setInterval(() => {
 }, 60_000);
 cleanup.unref();
 
-httpServer.listen(PORT, () => {
-  console.log(`Blitz Share signaling listening on :${PORT}`);
-});
+httpServer.listen(PORT, () => console.log(`Blitz Share signaling listening on :${PORT}`));
 
 function shutdown() {
   clearInterval(cleanup);
   for (const peer of wss.clients) peer.close(1001, "Server shutting down");
+  for (const peer of boardWss.clients) peer.close(1001, "Server shutting down");
+  boardWss.close();
   httpServer.close(() => process.exit(0));
 }
 process.on("SIGTERM", shutdown);

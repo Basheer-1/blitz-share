@@ -1,63 +1,68 @@
-# Local Wi-Fi mode
+# Local Wi-Fi — Distributed Board
 
-## Goal
+## Product goal
 
-Provide a separate roomless file-sharing mode for devices already connected to the same reachable LAN. It must not use public room-code signaling, STUN, TURN, or cloud file storage.
+Blitz Share's Local Wi-Fi mode is a shared file board for participants who join the same board link:
+
+- All participants are equal; there is no permanent host or sender/receiver role.
+- Anyone can upload, download, and request removal.
+- Everyone who joins the same board sees the same live file catalogue.
+- Browsers keep verified local replicas and exchange file bytes directly over WebRTC.
+- No desktop helper, terminal command, or cloud file-storage service is required.
+
+The first implementation is wired into `/local`. It includes board signaling, shared metadata, local OPFS storage, and selective WebRTC peer transfer. It is still an early implementation; real-device LAN validation and robust replication repair remain release gates.
 
 ## User experience
 
-1. Every device opens the Blitz Share HTTPS website.
-2. The host starts the Local Host helper on one computer and selects **Find local host** in the website.
-3. The website contacts the helper on loopback, discovers its private IPv4 addresses, and lets the host select the correct Wi-Fi/LAN interface if multiple addresses exist.
-4. The host starts a temporary session and shares an invitation URL. The URL opens the normal Blitz Share website and carries the host's private LAN address plus a temporary join capability.
-5. Participants open the link, enter a display name, and request to join. Their browser asks for Local Network permission before opening a WebSocket to the host.
-6. The host approves or rejects each join request.
-7. A user selects an approved peer and starts a selective direct WebRTC connection. There is no room code and no automatic nearby-device discovery.
-8. The sender chooses files. The receiver accepts or declines each file before bytes are sent. Accepted files travel over the encrypted DataChannel; the receiver sees progress and saves completed files.
-9. The host can stop sharing; temporary lobby state is cleared.
+1. A participant opens Blitz Share and creates a shared board.
+2. The website provides one board link to share with the other participants.
+3. Every participant opens that link; no user becomes the permanent host.
+4. Anyone can upload. Their browser stores the initial copy and publishes file metadata to the shared catalogue.
+5. The app attempts to replicate the file to a second online peer with sufficient storage; that peer must approve storing the copy.
+6. Anyone can download from a reachable peer holding the file or request its removal from the board.
+7. When a peer disconnects, its advertised copies become unavailable. The board remains usable while other peers are present.
+
+The link is a board discovery/bootstrap mechanism, not a host invitation. A browser-only website cannot silently discover all devices on a Wi-Fi network without a link/code or a local helper.
 
 ## Network architecture
 
-- The web application is served from the normal public HTTPS Blitz Share website. Only the host operator runs `apps/local-host`; participants do not install software.
-- The helper binds to the host's LAN interfaces and exposes:
-  - `GET http://127.0.0.1:<port>/health` for host-side discovery of private IPv4 addresses.
-  - `ws://127.0.0.1:<port>/local-signal` for the host browser.
-  - `ws://<private-LAN-IP>:<port>/local-signal` for participant browsers.
-- The helper allowlists exact HTTPS website origins. WebSocket upgrades from other origins are rejected.
-- Current Chromium Local Network Access guidance explicitly describes local WebSocket connections from an HTTPS page to private IP literals and loopback addresses, gated by `local-network` and `loopback-network` permission prompts. The first connection must be initiated from a clear user gesture. The helper does not need to serve the website or provide a browser-trusted certificate.
-- File bytes travel directly between browsers over WebRTC DataChannels. The helper handles only presence, join approval, and peer-addressed signaling.
-- Local Wi-Fi uses local-only ICE configuration; no STUN/TURN fetch is made. If a direct connection cannot be established, report that clearly. Never silently upload files to Vercel, Render, TURN, or another cloud service.
-- Use bounded transfer scheduling, DataChannel backpressure, chunked streaming, cancellation, integrity verification, and resumable checkpoints. Do not add arbitrary user-count, file-count, or file-size caps in application policy.
+- The normal HTTPS Blitz Share website is the only user-facing application.
+- The signaling service exposes a separate `/board-signal` namespace for board membership, presence leases, metadata/catalogue updates, deletion tombstones, and targeted WebRTC signaling.
+- The signaling service must never accept or store file bytes. Binary WebSocket frames and unexpected file-payload fields are rejected.
+- WebRTC DataChannels carry file payloads directly between browsers. Local-board mode uses local-only ICE and must not silently fall back to TURN or cloud file relay.
+- Peer connections are selective and scheduled; do not create a full mesh.
+- The signaling process keeps a live in-memory catalogue, while each browser persists catalogue metadata and deletion tombstones in IndexedDB. After a restart, a returning browser restores tombstones first and then catalogue metadata with zero trusted replica claims; verified OPFS copies are re-advertised separately.
+- LAN-direct behavior depends on browser WebRTC candidate privacy/mDNS and router/AP behavior. Validate on actual target browsers and networks.
 
-## Browser and LAN constraints
+## Browser storage and availability
 
-- Local Network Access permission support and WebSocket mixed-content exceptions vary by browser and version. Chrome 147+ documents LNA permission prompts for WebSocket connections; Chromium-based browsers are the initial target, but Brave/Edge rollout must be verified on actual builds. Firefox and Safari behavior must be tested independently before claiming support.
-- The website must be loaded from HTTPS. Insecure top-level pages cannot request Local Network Access permission.
-- The host browser needs loopback permission to contact `127.0.0.1`; participant browsers need local-network permission to contact the host's private LAN IP.
-- If a permission is denied or unsupported, show an actionable error. Do not bypass browser warnings, disable security, or fall back to cloud signaling.
-- Wi-Fi client isolation, guest networks, VLANs, firewall rules, router/AP capacity, host CPU, and radio contention can prevent or degrade transfers.
-- Fifty participants is a load-test target, not a guarantee for every router or access point.
+- File contents and chunk manifests are stored in browser OPFS under a board-specific directory.
+- A stable random peer ID is kept in browser local storage.
+- Uploads check available browser quota and request persistent storage when supported.
+- Files are split into 1 MiB storage chunks. Each chunk is SHA-256 verified, and the manifest hash is checked before a replica is re-advertised or served.
+- Aim for two independent verified replicas when enough peers and storage are available. The sender waits for a server-visible acknowledgement after the receiving browser verifies and stores the copy. Missing/corrupt local copies are withdrawn when detected during reconnect, replication scans, or a file request; a later receive can repair corrupt local artifacts. Full repair after silent runtime eviction and quota changes remains open.
+- Browser quotas, private browsing, user-cleared site data, storage eviction, tab suspension, and device shutdown can make a replica unavailable or remove it.
+- A peer generally needs its board tab open and active enough to serve data. Do not claim guaranteed background hosting.
+- If all peers holding a file are offline, that file is temporarily unavailable.
 
-## Security and reliability requirements
+## Catalogue and deletion
 
-- Keep Internet Sharing and Local Wi-Fi as separate transports and state machines.
-- Use ephemeral peer IDs and random temporary join capabilities. Display names are not authentication; the host approves every participant.
-- Validate exact Origin allowlists, message schemas, payload sizes, and signaling rates.
-- WebRTC DTLS protects DataChannels. Preserve application AES-GCM and integrity verification.
-- Never persist received files on the host in direct mode. Use browser-side disk-backed receiving and verified resume where supported.
-- The helper must not expose a file upload/download endpoint. Do not configure router port forwarding; restrict its port to the trusted private network with the host firewall.
-- A disconnect should be recoverable where possible. Selective peer sessions avoid a 1,225-connection full mesh at 50 participants.
+- The signaling server keeps the live catalogue and tombstones in memory. Each browser separately persists catalogue metadata and deletion tombstones in IndexedDB and sends them back when joining, so a signaling restart can rebuild the catalogue and deletion history from a returning participant.
+- Reconnecting peers reconcile their IndexedDB catalogue and deletion history, then re-advertise only verified OPFS manifests. Restored catalogue entries start with zero replica claims; peers must prove possession again.
+- A delete request propagates to the board. Online clients persist the tombstone before deleting local bytes. Offline peers may retain stale local bytes until they reconnect and process the restored tombstone. If every browser that has the deletion history is permanently cleared/offline, there is no central durable copy.
+- Replica counts represent currently advertised copies, not a durability guarantee. Server-side peer leases expire after 75 seconds without a heartbeat.
 
-## Release gates
+## Security and release gates
 
-- Unit tests for signaling envelope validation, SDP/ICE bounds, and per-client signaling rate limits.
-- Integration tests for helper discovery, exact Origin allowlist, presence, join approval, peer authorization, signaling isolation, disconnect cleanup, and malformed WebSocket messages.
-- Browser permission and connection tests on Chrome desktop/Android, Brave, Edge, Firefox, and Safari.
-- Real-device end-to-end transfers with at least 2 participants, then load tests at 10, 25, and 50 participants.
-- Verify file payloads never reach the local helper or any cloud service in direct mode.
-- Test client-isolated Wi-Fi and show a clear actionable failure message.
-- Do not merge to the default branch or deploy as production until these gates pass.
+- Board links contain a high-entropy membership capability in the URL fragment; treat the link as a secret.
+- The server stores only a hash of the board capability and validates board membership before relaying peer signaling.
+- Peer-to-peer application keys are derived with HKDF from the board capability and the two peer IDs; DataChannels also use WebRTC DTLS.
+- Signaling bounds message sizes/rates, validates metadata envelopes, and rejects file payloads.
+- Test 2, 10, 25, and 50 peers, simultaneous uploads, churn, replication repair, concurrent deletion, and stale-peer recovery.
+- Test Chrome desktop/Android, Brave, Edge, Firefox, and Safari separately.
+- Test Wi-Fi client isolation, guest networks, VLANs, multicast filtering, storage quota exhaustion, and browser data clearing.
+- Prove with tests/inspection that file payloads never reach the signaling service or a cloud relay.
 
-## Current implementation checkpoint
+## Legacy host/helper prototype
 
-The feature branch now serves the app from the HTTPS Blitz Share website and uses a LAN companion helper for local control. The helper discovers private IPv4 addresses, supports one temporary host, join requests with host approval, participant presence, and peer-addressed signaling. The browser opens the helper through Local Network Access-gated HTTP/WebSocket connections. The `/local` page supports selective peer sessions, per-file receiver approval/decline, encrypted chunked DataChannel transfer, progress, saving, and verified resume. The local helper does not receive file bytes. CI typecheck, lint, dependency audit, signaling tests, local protocol tests, and builds must pass before considering this stage stable. Real-device browser-permission tests, end-to-end LAN transfer tests, and 2/10/25/50-participant load tests remain outstanding.
+The earlier `apps/local-host` implementation remains in the repository as a legacy prototype. The `/local` route no longer uses it.

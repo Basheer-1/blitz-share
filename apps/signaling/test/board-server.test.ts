@@ -1,0 +1,330 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { createServer } from "node:net";
+import { spawn, type ChildProcess } from "node:child_process";
+import { after, before, test } from "node:test";
+import { randomUUID } from "node:crypto";
+import { WebSocket } from "ws";
+
+let serverProcess: ChildProcess | undefined;
+let boardUrl = "";
+let port = 0;
+
+async function getFreePort() {
+  const probe = createServer();
+  await new Promise<void>((resolve, reject) => {
+    probe.once("error", reject);
+    probe.listen(0, "127.0.0.1", resolve);
+  });
+  const address = probe.address();
+  if (!address || typeof address === "string") throw new Error("Could not allocate a test port.");
+  await new Promise<void>((resolve, reject) => probe.close((error) => error ? reject(error) : resolve()));
+  return address.port;
+}
+async function waitForServer() {
+  const deadline = Date.now() + 8_000;
+  while (Date.now() < deadline) {
+    try {
+      if ((await fetch(`http://127.0.0.1:${port}/health`)).ok) return;
+    } catch { /* server is starting */ }
+    await new Promise((resolve) => setTimeout(resolve, 100));
+  }
+  throw new Error("Signaling server did not become healthy.");
+}
+function waitForMessage(socket: WebSocket) {
+  return new Promise<Record<string, unknown>>((resolve, reject) => {
+    const onMessage = (raw: WebSocket.RawData) => {
+      cleanup();
+      try { resolve(JSON.parse(raw.toString()) as Record<string, unknown>); }
+      catch (error) { reject(error); }
+    };
+    const onError = (error: Error) => { cleanup(); reject(error); };
+    const cleanup = () => {
+      socket.off("message", onMessage);
+      socket.off("error", onError);
+    };
+    socket.once("message", onMessage);
+    socket.once("error", onError);
+  });
+}
+async function joinBoard(boardId: string, boardToken: string, name: string) {
+  const socket = new WebSocket(boardUrl);
+  await once(socket, "open");
+  const response = waitForMessage(socket);
+  socket.send(JSON.stringify({
+    type: "join-board", boardId, boardToken, peerId: randomUUID(), name, storageBytes: 2_000_000_000
+  }));
+  return { socket, response: await response };
+}
+
+before(async () => {
+  port = await getFreePort();
+  boardUrl = `ws://127.0.0.1:${port}/board-signal`;
+  serverProcess = spawn("tsx", ["src/server.ts"], {
+    cwd: process.cwd(),
+    env: { ...process.env, PORT: String(port), NODE_ENV: "test", ALLOWED_ORIGINS: "" },
+    stdio: "ignore"
+  });
+  await waitForServer();
+});
+after(async () => {
+  if (serverProcess && !serverProcess.killed && serverProcess.exitCode === null) {
+    serverProcess.kill("SIGTERM");
+    await once(serverProcess, "exit");
+  }
+});
+
+test("equal peers share catalogue, replica state, and deletion tombstones", async () => {
+  const boardId = randomUUID().replace(/-/g, "");
+  const token = "b".repeat(43);
+  const first = await joinBoard(boardId, token, "Laptop");
+  assert.equal(first.response.type, "board-joined");
+  assert.deepEqual(first.response.peers, []);
+
+  const firstPeerJoined = waitForMessage(first.socket);
+  const second = await joinBoard(boardId, token, "Phone");
+  assert.equal(second.response.type, "board-joined");
+  assert.equal((await firstPeerJoined).type, "peer-joined");
+
+  const fileId = randomUUID();
+  const firstFileEvent = waitForMessage(first.socket);
+  const secondFileEvent = waitForMessage(second.socket);
+  first.socket.send(JSON.stringify({
+    type: "publish-file", fileId, name: "notes.pdf", size: 12345,
+    mimeType: "application/pdf", sha256: "a".repeat(64)
+  }));
+  assert.equal((await firstFileEvent).type, "file-added");
+  assert.equal((await secondFileEvent).type, "file-added");
+
+  const firstReplicaEvent = waitForMessage(first.socket);
+  const secondReplicaEvent = waitForMessage(second.socket);
+  second.socket.send(JSON.stringify({ type: "replica-ready", fileId }));
+  const replicaUpdate = await firstReplicaEvent;
+  assert.equal(replicaUpdate.type, "file-updated");
+  assert.equal((replicaUpdate.file as Record<string, unknown>).replicaPeerIds instanceof Array, true);
+  assert.equal((await secondReplicaEvent).type, "file-updated");
+
+  const firstReplicaLostEvent = waitForMessage(first.socket);
+  const secondReplicaLostEvent = waitForMessage(second.socket);
+  second.socket.send(JSON.stringify({ type: "replica-lost", fileId }));
+  const lostUpdate = await firstReplicaLostEvent;
+  assert.equal(lostUpdate.type, "file-updated");
+  assert.equal((lostUpdate.file as Record<string, unknown>).replicaPeerIds instanceof Array, true);
+  assert.equal((lostUpdate.file as { replicaPeerIds: string[] }).replicaPeerIds.includes(String(second.response.peerId)), false);
+  assert.equal((await secondReplicaLostEvent).type, "file-updated");
+
+  const firstDeleteEvent = waitForMessage(first.socket);
+  const secondDeleteEvent = waitForMessage(second.socket);
+  second.socket.send(JSON.stringify({ type: "remove-file", fileId }));
+  assert.equal((await firstDeleteEvent).type, "file-removed");
+  assert.equal((await secondDeleteEvent).type, "file-removed");
+
+  const reconnect = await joinBoard(boardId, token, "Tablet");
+  assert.equal(reconnect.response.type, "board-joined");
+  assert.deepEqual(reconnect.response.files, []);
+  assert.equal((reconnect.response.tombstones as unknown[]).length, 1);
+
+  first.socket.close();
+  second.socket.close();
+  reconnect.socket.close();
+});
+
+test("board invitations are capability-bound", async () => {
+  const boardId = randomUUID().replace(/-/g, "");
+  const owner = await joinBoard(boardId, "c".repeat(43), "Owner");
+  assert.equal(owner.response.type, "board-joined");
+  const wrong = new WebSocket(boardUrl);
+  await once(wrong, "open");
+  const closed = once(wrong, "close");
+  wrong.send(JSON.stringify({
+    type: "join-board", boardId, boardToken: "d".repeat(43),
+    peerId: randomUUID(), name: "Intruder", storageBytes: 0
+  }));
+  const [code] = await closed;
+  assert.equal(code, 1008);
+  owner.socket.close();
+});
+
+test("file payload fields and binary WebSocket frames are rejected", async () => {
+  const boardId = randomUUID().replace(/-/g, "");
+  const peer = await joinBoard(boardId, "e".repeat(43), "Peer");
+  const closed = once(peer.socket, "close");
+  peer.socket.send(JSON.stringify({
+    type: "publish-file", fileId: randomUUID(), name: "payload.bin",
+    size: 1, mimeType: "application/octet-stream", sha256: "f".repeat(64),
+    fileBytes: "this-must-never-be-accepted"
+  }));
+  const [code] = await closed;
+  assert.equal(code, 1008);
+
+  const binaryPeer = await joinBoard(randomUUID().replace(/-/g, ""), "g".repeat(43), "Binary sender");
+  assert.equal(binaryPeer.response.type, "board-joined");
+  const binaryClosed = once(binaryPeer.socket, "close");
+  binaryPeer.socket.send(Buffer.from([0, 1, 2, 3]));
+  const [binaryCode] = await binaryClosed;
+  assert.equal(binaryCode, 1008);
+});
+
+test("peer signaling is addressed and rejects non-SDP payload fields", async () => {
+  const boardId = randomUUID().replace(/-/g, "");
+  const token = "h".repeat(43);
+  const first = await joinBoard(boardId, token, "First");
+  const second = await joinBoard(boardId, token, "Second");
+  const firstPeerId = String(first.response.peerId);
+  const secondPeerId = String(second.response.peerId);
+
+  const routed = waitForMessage(second.socket);
+  first.socket.send(JSON.stringify({
+    type: "offer",
+    targetPeerId: secondPeerId,
+    payload: { type: "offer", sdp: "v=0\\r\\no=- 0 0 IN IP4 127.0.0.1\\r\\n" }
+  }));
+  const received = await routed;
+  assert.equal(received.type, "offer");
+  assert.equal(received.fromPeerId, firstPeerId);
+
+  const closed = once(first.socket, "close");
+  first.socket.send(JSON.stringify({
+    type: "offer",
+    targetPeerId: secondPeerId,
+    payload: { type: "offer", sdp: "v=0", fileBytes: "not-signaling-data" }
+  }));
+  const [code] = await closed;
+  assert.equal(code, 1008);
+  second.socket.close();
+});
+
+
+test("restored deletion history prevents stale files from being republished", async () => {
+  const boardId = randomUUID().replace(/-/g, "");
+  const token = "j".repeat(43);
+  const owner = await joinBoard(boardId, token, "Owner");
+  const ownerPeerJoined = waitForMessage(owner.socket);
+  const replica = await joinBoard(boardId, token, "Replica");
+  assert.equal((await ownerPeerJoined).type, "peer-joined");
+  const fileId = randomUUID();
+
+  const ownerAdded = waitForMessage(owner.socket);
+  const replicaAdded = waitForMessage(replica.socket);
+  owner.socket.send(JSON.stringify({
+    type: "publish-file", fileId, name: "old-copy.pdf", size: 42,
+    mimeType: "application/pdf", sha256: "a".repeat(64)
+  }));
+  assert.equal((await ownerAdded).type, "file-added");
+  assert.equal((await replicaAdded).type, "file-added");
+
+  const ownerRemoved = waitForMessage(owner.socket);
+  const replicaRemoved = waitForMessage(replica.socket);
+  replica.socket.send(JSON.stringify({
+    type: "restore-tombstones",
+    tombstones: [{
+      fileId, version: 7, deletedAt: Date.now(), deletedBy: String(owner.response.peerId)
+    }]
+  }));
+  assert.equal((await ownerRemoved).type, "file-removed");
+  assert.equal((await replicaRemoved).type, "file-removed");
+
+  const stalePublish = waitForMessage(owner.socket);
+  owner.socket.send(JSON.stringify({
+    type: "publish-file", fileId, name: "old-copy.pdf", size: 42,
+    mimeType: "application/pdf", sha256: "a".repeat(64)
+  }));
+  assert.equal((await stalePublish).type, "file-rejected");
+
+  const returning = await joinBoard(boardId, token, "Returning peer");
+  assert.equal(returning.response.type, "board-joined");
+  assert.equal((returning.response.files as unknown[]).length, 0);
+  const restored = returning.response.tombstones as Array<{ fileId: string; version: number }>;
+  assert.equal(restored.length, 1);
+  assert.equal(restored[0].fileId, fileId);
+  assert.ok(restored[0].version >= 7);
+
+  owner.socket.close();
+  replica.socket.close();
+  returning.socket.close();
+});
+
+
+test("browser-persisted catalogue metadata rebuilds a fresh coordinator without trusting replica claims", async () => {
+  const boardId = randomUUID().replace(/-/g, "");
+  const token = "k".repeat(43);
+  const owner = await joinBoard(boardId, token, "Owner");
+  const ownerJoined = waitForMessage(owner.socket);
+  const restoringPeer = await joinBoard(boardId, token, "Restoring peer");
+  // The restoring peer's join notification is sent before its catalogue restore.
+  assert.equal((await ownerJoined).type, "peer-joined");
+
+  const fileId = randomUUID();
+  const ownerAdded = waitForMessage(owner.socket);
+  const restoringAdded = waitForMessage(restoringPeer.socket);
+  restoringPeer.socket.send(JSON.stringify({
+    type: "restore-catalogue",
+    files: [{
+      id: fileId, name: "remembered.pdf", size: 2048,
+      mimeType: "application/pdf", sha256: "b".repeat(64),
+      createdAt: Date.now(), createdBy: String(owner.response.peerId),
+      version: 12
+    }]
+  }));
+  assert.equal((await ownerAdded).type, "file-added");
+  const restoredEvent = await restoringAdded;
+  assert.equal(restoredEvent.type, "file-added");
+  assert.deepEqual((restoredEvent.file as { replicaPeerIds: string[] }).replicaPeerIds, []);
+
+  const returning = await joinBoard(boardId, token, "Returning peer");
+  assert.equal(returning.response.type, "board-joined");
+  const files = returning.response.files as Array<{ id: string; version: number; replicaPeerIds: string[] }>;
+  assert.equal(files.length, 1);
+  assert.equal(files[0].id, fileId);
+  assert.ok(files[0].version >= 12);
+  assert.deepEqual(files[0].replicaPeerIds, []);
+
+  owner.socket.close();
+  restoringPeer.socket.close();
+  returning.socket.close();
+});
+
+
+test("batched local file manifests are published to every board participant", async () => {
+  const boardId = randomUUID().replace(/-/g, "");
+  const token = "m".repeat(43);
+  const owner = await joinBoard(boardId, token, "Owner");
+  const ownerPeerJoined = waitForMessage(owner.socket);
+  const publisher = await joinBoard(boardId, token, "Publisher");
+  assert.equal((await ownerPeerJoined).type, "peer-joined");
+
+  const ownerAdded = waitForMessage(owner.socket);
+  const publisherAdded = waitForMessage(publisher.socket);
+  const fileId = randomUUID();
+  publisher.socket.send(JSON.stringify({
+    type: "publish-files",
+    files: [{
+      fileId, name: "batch-upload.zip", size: 4096,
+      mimeType: "application/zip", sha256: "c".repeat(64)
+    }]
+  }));
+  assert.equal((await ownerAdded).type, "file-added");
+  const published = await publisherAdded;
+  assert.equal(published.type, "file-added");
+  assert.deepEqual((published.file as { replicaPeerIds: string[] }).replicaPeerIds, [String(publisher.response.peerId)]);
+
+  const ownerLost = waitForMessage(owner.socket);
+  const publisherLost = waitForMessage(publisher.socket);
+  publisher.socket.send(JSON.stringify({
+    type: "replica-batch", replicas: [{ fileId, available: false }]
+  }));
+  const lost = await ownerLost;
+  assert.equal(lost.type, "file-updated");
+  assert.deepEqual((lost.file as { replicaPeerIds: string[] }).replicaPeerIds, []);
+  assert.equal((await publisherLost).type, "file-updated");
+
+  const returning = await joinBoard(boardId, token, "Returning");
+  const files = returning.response.files as Array<{ id: string; replicaPeerIds: string[] }>;
+  assert.equal(files.length, 1);
+  assert.equal(files[0].id, fileId);
+  assert.deepEqual(files[0].replicaPeerIds, []);
+
+  owner.socket.close();
+  publisher.socket.close();
+  returning.socket.close();
+});

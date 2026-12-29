@@ -11,38 +11,44 @@
 
 Legacy invite links remain supported. Their key and receiver capability remain in the URL fragment.
 
-## Local Wi-Fi Sharing
+## Distributed LAN Board (Local Wi-Fi)
 
-1. Every device opens the Blitz Share web app from its normal HTTPS website.
-2. The host computer runs the small `apps/local-host` companion helper. The helper binds to a LAN port and exposes only a health endpoint and a JSON WebSocket signaling channel.
-3. On an explicit user action, the host browser contacts `http://127.0.0.1:<port>/health` to discover the host's private IPv4 addresses, then connects to `ws://127.0.0.1:<port>/local-signal`.
-4. The host shares an invitation URL containing the selected private LAN address and a random join capability. Participants open that URL and request admission over `ws://<private-LAN-IP>:<port>/local-signal`.
-5. The browser's Local Network Access permission gates the connection from the HTTPS website to the private LAN or loopback address. The helper allowlists exact website origins and the host approves every join request.
-6. Approved peers create selective WebRTC connections only when a user chooses a peer. There is no full mesh of all participants.
-7. File bytes travel directly between browsers over encrypted WebRTC DataChannels. The local helper forwards only control/signaling messages; it never receives or relays file payloads.
+The Local Wi-Fi target is an equal-peer shared board, not a sender/receiver room and not a host/helper session.
 
-Local Wi-Fi does not use the public room-code signaling service, STUN, TURN, or cloud file storage. If a direct connection cannot be established, the app must report failure rather than silently falling back to the internet.
+1. Every participant opens the normal Blitz Share HTTPS website and joins the same board through a shareable board URL.
+2. The separate `/board-signal` WebSocket namespace coordinates short-lived membership, peer presence, catalogue metadata, replica advertisements, deletion tombstones, and targeted WebRTC signaling.
+3. No participant has a permanent host role. Every connected participant can upload, download, and request removal.
+4. Each browser stores file bytes and SHA-256 chunk manifests in its own board-specific OPFS directory. Browser quota and device availability apply.
+5. Browsers establish selective WebRTC DataChannels with local-only ICE. File bytes move directly between peers; the signaling service never receives file payloads. The local-board mode must not silently fall back to TURN or cloud file relay.
+6. The client attempts a second replica on another suitable online peer, subject to that peer's approval. The sender counts the copy only after the receiver verifies and stores it and the coordinator advertises the replica. Repair after silent storage eviction and quota changes remains incomplete.
+7. Catalogue updates use versioned records and deletion tombstones. The signaling process keeps a live in-memory view; each browser persists catalogue metadata and deletion tombstones in IndexedDB. On reconnect, browsers restore tombstones first, then catalogue metadata with zero trusted replica claims, and re-advertise only verified local OPFS copies.
 
-## Network behavior and limits
+### Browser constraints
 
-- A browser-only website cannot bind a listener on the user's LAN. The local helper provides the host-side signaling endpoint.
-- Local Network Access permission support is browser- and version-dependent. Chromium-based browsers are the initial target; Firefox and Safari must be tested separately.
-- Wi-Fi client isolation, guest networks, VLANs, firewalls, router/AP capacity, host CPU, and radio contention can prevent or degrade transfers.
-- Fifty participants is a load-test target, not a guarantee. The implementation avoids a full mesh; peer connections are created selectively.
+A normal website cannot listen on a LAN port, scan local devices, read another browser's storage, or guarantee background execution after a tab closes. Therefore the board URL is the discovery/bootstrap boundary; completely automatic discovery with no link, code, or local helper is not available to ordinary browser JavaScript.
+
+WebRTC LAN-direct behavior depends on browser candidate privacy, mDNS, Wi-Fi multicast, client isolation, firewalls, and network topology. These must be tested on real devices. If direct connectivity fails, the app must report it rather than upload file data to a cloud relay.
+
+A peer's copy is available only while that peer is online and reachable. If every device holding a file is offline, the file is temporarily unavailable. Browser quota exhaustion, site-data clearing, private browsing, and device shutdown can remove or hide replicas.
+
+See [DISTRIBUTED-LAN-BOARD.md](./DISTRIBUTED-LAN-BOARD.md) for the full protocol, consistency model, security requirements, and release gates.
+
+## Legacy Local Wi-Fi prototype (not target UX)
+
+The feature branch contains an earlier prototype in `apps/local-host` that required one computer to run a companion process. The current `/local` route no longer uses that helper.
 
 ## Security layers
 
 - WebRTC DataChannels use DTLS transport encryption.
 - The application uses AES-256-GCM chunk encryption and SHA-256 integrity checks.
-- Local helper WebSocket upgrades require an exact allowlisted HTTPS Origin.
-- Local signaling validates message schemas, SDP/ICE sizes, and per-client signaling rates.
-- Local join tokens are random, temporary capabilities. Display names are not authentication; the host must approve join requests.
-- The local helper accepts JSON signaling/control messages only. No file payload endpoint exists.
-- Do not expose the helper through router port forwarding. Configure the host firewall for the trusted private network only.
-- Internet Sharing and Local Wi-Fi use separate transports and state; switching modes must not leak room capabilities, local peer IDs, or transfer keys.
+- Board peer keys are derived with HKDF from the board capability and stable peer IDs.
+- Signaling validates authorization, message schemas, SDP/ICE bounds, and per-client rates.
+- Board links are membership capabilities and must be treated as secrets; display names are not authentication.
+- File bytes must never enter the signaling service. Integration tests reject binary frames and unexpected file-payload fields.
+- Replicas are advertised only after local chunk-manifest verification.
+- Deletion tombstones must prevent stale offline copies from reappearing in the shared catalogue.
+- Internet Sharing and the Distributed LAN Board use separate namespaces and transport policies. The local board must never silently use TURN.
 
-## Current implementation
+## Release status
 
-Internet Sharing supports room-code creation/joining, legacy invite restoration, sender-side queued sends, DataChannel key exchange, encrypted chunked transfer, integrity verification, disk-backed receiving, and verified resume.
-
-Local Wi-Fi supports host discovery, participant join approval, a peer roster, peer-addressed local signaling, selective WebRTC sessions, file consent, encrypted chunked transfer, progress, save-to-device, and verified resume. Automated signaling protocol tests are present. Browser permission compatibility, real-device end-to-end tests, load tests, and independent security review remain outstanding.
+The distributed-board implementation is in the feature branch and `/local` now uses it. CI covers typechecking, lint, builds, signaling integration tests, and a Chromium two-peer browser flow for upload, verified replication, download, corrupt-copy repair, and offline deletion-tombstone recovery. Per-browser catalogue metadata and deletion history are persisted in IndexedDB and restored on reconnect; the coordinator's live catalogue is reconstructed from returning peers. Real-device same-Wi-Fi WebRTC, cross-browser behavior, mobile lifecycle, comprehensive replica repair, and 2/10/25/50-peer load tests remain outstanding. Do not treat this implementation as production-ready or deploy it to production before those gates pass.

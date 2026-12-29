@@ -5,8 +5,8 @@ export type TransferProgress = { fileName: string; sent: number; total: number; 
 type LocalWritable = { write(data: BufferSource): Promise<void>; seek(position: number): Promise<void>; truncate(size: number): Promise<void>; close(): Promise<void>; abort(): Promise<void> };
 type LocalFileHandle = { kind: "file"; createWritable(options?: { keepExistingData?: boolean }): Promise<LocalWritable>; getFile(): Promise<File> };
 type LocalDirectoryHandle = { getFileHandle(name: string, options: { create: boolean }): Promise<LocalFileHandle>; removeEntry(name: string): Promise<void>; entries(): AsyncIterable<[string, LocalFileHandle]> };
-export type IncomingFileOffer = { transferId: string; name: string; size: number; mimeType: string; resume?: boolean };
-export type ReceivedFile = { name: string; size: number; mimeType: string; handle: LocalFileHandle; storageName: string; checkpointName: string };
+export type IncomingFileOffer = { transferId: string; name: string; size: number; mimeType: string; resume?: boolean; fileId?: string };
+export type ReceivedFile = { name: string; size: number; mimeType: string; handle: LocalFileHandle; storageName: string; checkpointName: string; boardFileId?: string };
 
 export type ResumeOffer = { transferId: string; name: string; size: number; mimeType: string; committedOffset: number; hashChain: string; updatedAt: number };
 
@@ -131,6 +131,7 @@ export type SessionOptions = {
   receiverReconnectToken?: string;
   signalingUrl?: string;
   localOnly?: boolean;
+  bidirectional?: boolean;
   signalTransport?: { send: (message: { type: string; payload?: unknown }) => void };
   encryptionKey: CryptoKey | null;
   transferKeyValue?: string;
@@ -138,6 +139,7 @@ export type SessionOptions = {
   onProgress: (progress: TransferProgress | null) => void;
   onReceived: (file: ReceivedFile) => void;
   onIncomingOffer?: (offer: IncomingFileOffer) => Promise<boolean>;
+  onControlMessage?: (message: Record<string, unknown>) => void | Promise<void>;
   onResumeOffers: (offers: ResumeOffer[]) => void;
   onError: (message: string) => void;
 };
@@ -232,7 +234,7 @@ export class P2PSession {
   private pendingCandidates: RTCIceCandidateInit[] = [];
   private receiveWriter: LocalWritable | null = null;
   private receiveDirectory: LocalDirectoryHandle | null = null;
-  private incoming: { transferId: string; name: string; size: number; mimeType: string; received: number; hashChain: Uint8Array; storageName: string; checkpointName: string; chunksSinceCheckpoint: number; handle: LocalFileHandle } | null = null;
+  private incoming: { transferId: string; name: string; size: number; mimeType: string; received: number; hashChain: Uint8Array; storageName: string; checkpointName: string; chunksSinceCheckpoint: number; handle: LocalFileHandle; boardFileId?: string } | null = null;
   private dataQueue: Promise<void> = Promise.resolve();
   private closed = false;
   private transferCancelled = false;
@@ -521,8 +523,14 @@ export class P2PSession {
     if (typeof data === "string") {
       let messageType: string | null = null;
       try {
-        const message = JSON.parse(data) as { type: string; transferId?: string; name?: string; size?: number; mimeType?: string; sha256Chain?: string; offset?: number; hashChain?: string; checkpoints?: unknown; key?: string };
+        const message = JSON.parse(data) as { type: string; transferId?: string; fileId?: string; name?: string; size?: number; mimeType?: string; sha256Chain?: string; offset?: number; hashChain?: string; checkpoints?: unknown; key?: string; payload?: unknown };
         messageType = message.type;
+        if (message.type === "board-control" && isRecord(message.payload)) {
+          void Promise.resolve(this.options.onControlMessage?.(message.payload)).catch((error) => {
+            this.options.onError(error instanceof Error ? error.message : "Could not handle the board peer request.");
+          });
+          return;
+        }
         if (message.type === "session-key" && this.options.role === "receiver" && typeof message.key === "string") {
           this.options.encryptionKey = await importTransferKey(message.key);
           this.markTransferReady();
@@ -608,7 +616,7 @@ export class P2PSession {
           return;
         }
         if (message.type === "file-accept" || message.type === "file-reject") {
-          if (this.options.role === "sender" && this.pendingFileOffer &&
+          if ((this.options.role === "sender" || this.options.bidirectional) && this.pendingFileOffer &&
               message.transferId === this.pendingFileOffer.transferId) {
             const pending = this.pendingFileOffer;
             this.pendingFileOffer = null;
@@ -616,8 +624,9 @@ export class P2PSession {
           }
           return;
         }
-        if (message.type === "file-offer" && this.options.role === "receiver") {
+        if (message.type === "file-offer" && (this.options.role === "receiver" || this.options.bidirectional)) {
           if (typeof message.transferId !== "string" || !UUID_PATTERN.test(message.transferId) ||
+              (message.fileId !== undefined && (typeof message.fileId !== "string" || !UUID_PATTERN.test(message.fileId))) ||
               typeof message.name !== "string" || !message.name.trim() || message.name.length > 255 ||
               !Number.isSafeInteger(message.size) || (message.size ?? -1) < 0 ||
               (message.mimeType !== undefined && (typeof message.mimeType !== "string" || message.mimeType.length > 255))) {
@@ -628,7 +637,8 @@ export class P2PSession {
             transferId: message.transferId,
             name: message.name,
             size: message.size as number,
-            mimeType: typeof message.mimeType === "string" ? message.mimeType : "application/octet-stream"
+            mimeType: typeof message.mimeType === "string" ? message.mimeType : "application/octet-stream",
+            ...(typeof message.fileId === "string" ? { fileId: message.fileId } : {})
           };
           const accepted = this.options.onIncomingOffer ? await this.options.onIncomingOffer(offer) : true;
           if (this.channel?.readyState === "open") {
@@ -645,7 +655,8 @@ export class P2PSession {
           this.options.onStatus("Transfer cancelled by sender");
           return;
         }
-        if (message.type === "file-start" && typeof message.name === "string" && message.name.length > 0 && message.name.length <= 255 &&
+        if (message.type === "file-start" && (this.options.role === "receiver" || this.options.bidirectional) && typeof message.name === "string" && message.name.length > 0 && message.name.length <= 255 &&
+            (message.fileId === undefined || (typeof message.fileId === "string" && UUID_PATTERN.test(message.fileId))) &&
             typeof message.transferId === "string" && UUID_PATTERN.test(message.transferId) &&
             Number.isSafeInteger(message.size) && (message.size ?? -1) >= 0 &&
             (message.mimeType === undefined || (typeof message.mimeType === "string" && message.mimeType.length <= 255))) {
@@ -666,7 +677,8 @@ export class P2PSession {
             name: message.name,
             size: message.size as number,
             mimeType: typeof message.mimeType === "string" ? message.mimeType : "application/octet-stream",
-            received: 0, hashChain: new Uint8Array(32), storageName, checkpointName, chunksSinceCheckpoint: 0, handle
+            received: 0, hashChain: new Uint8Array(32), storageName, checkpointName, chunksSinceCheckpoint: 0, handle,
+            ...(typeof message.fileId === "string" ? { boardFileId: message.fileId } : {})
           };
           await this.commitReceiveCheckpoint(this.incoming);
           this.options.onProgress({ fileName: this.incoming.name, sent: 0, total: this.incoming.size, direction: "receiving" });
@@ -680,7 +692,7 @@ export class P2PSession {
             await this.receiveWriter?.close();
             this.receiveWriter = null;
             await this.receiveDirectory?.removeEntry(file.checkpointName).catch(() => undefined);
-            this.options.onReceived({ name: file.name, size: file.size, mimeType: file.mimeType, handle: file.handle, storageName: file.storageName, checkpointName: file.checkpointName });
+            this.options.onReceived({ name: file.name, size: file.size, mimeType: file.mimeType, handle: file.handle, storageName: file.storageName, checkpointName: file.checkpointName, ...(file.boardFileId ? { boardFileId: file.boardFileId } : {}) });
             this.incoming = null;
             this.options.onProgress(null);
             this.options.onStatus("Received and verified " + file.name);
@@ -888,7 +900,7 @@ export class P2PSession {
     });
   }
 
-  async sendFiles(files: File[]) {
+  async sendFiles(files: File[], boardFileId?: string) {
     if (!files.length) throw new Error("Choose at least one file first.");
     this.transferCancelled = false;
     if (!this.sessionKeyReady || this.channel?.readyState !== "open") {
@@ -904,10 +916,11 @@ export class P2PSession {
       let hashChain = new Uint8Array(32);
       const transferId = crypto.randomUUID();
       const accepted = await this.requestFileApproval(channel, {
-        transferId, name: file.name, size: file.size, mimeType: file.type || "application/octet-stream"
+        transferId, name: file.name, size: file.size, mimeType: file.type || "application/octet-stream",
+        ...(boardFileId ? { fileId: boardFileId } : {})
       });
       if (!accepted) throw new Error("The receiver declined " + file.name + ".");
-      channel.send(JSON.stringify({ type: "file-start", transferId, name: file.name, size: file.size, mimeType: file.type || "application/octet-stream" }));
+      channel.send(JSON.stringify({ type: "file-start", transferId, name: file.name, size: file.size, mimeType: file.type || "application/octet-stream", ...(boardFileId ? { fileId: boardFileId } : {}) }));
       this.options.onProgress({ fileName: file.name, sent: 0, total: file.size, direction: "sending" });
       for (let offset = 0; offset < file.size; offset += CHUNK_SIZE) {
         if (this.transferCancelled) throw new Error("Transfer cancelled.");
@@ -929,6 +942,17 @@ export class P2PSession {
     }
     this.options.onProgress(null);
     this.options.onStatus("All selected files sent");
+  }
+
+  sendControl(payload: Record<string, unknown>) {
+    if (this.channel?.readyState !== "open") throw new Error("Peer data channel is not connected.");
+    this.channel.send(JSON.stringify({ type: "board-control", payload }));
+  }
+
+  async requestBoardFile(fileId: string) {
+    if (!UUID_PATTERN.test(fileId)) throw new Error("Invalid board file identifier.");
+    await this.waitForTransferReady();
+    this.sendControl({ type: "file-request", fileId });
   }
 
   cancelTransfer() {

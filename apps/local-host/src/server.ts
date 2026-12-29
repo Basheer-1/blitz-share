@@ -1,24 +1,24 @@
-import { createServer } from "node:https";
-import { readFileSync, existsSync, createReadStream, statSync } from "node:fs";
-import { resolve, extname, relative, sep } from "node:path";
+import { createServer } from "node:http";
+import { networkInterfaces } from "node:os";
+import { isIPv4 } from "node:net";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { WebSocket, WebSocketServer } from "ws";
 import { allowSignal, isValidPeerSignal } from "./protocol.js";
 
 const PORT = Number(process.env.LOCAL_PORT ?? 4443);
-const WEB_ROOT = resolve(process.env.LOCAL_WEB_ROOT ?? "../../web/out");
-const KEY_PATH = process.env.LOCAL_TLS_KEY;
-const CERT_PATH = process.env.LOCAL_TLS_CERT;
 const MAX_SIGNAL_BYTES = 48 * 1024;
 const MAX_CONTROL_BYTES = 64 * 1024;
 const HEARTBEAT_MS = 25_000;
 const SESSION_IDLE_MS = 30 * 60_000;
+const ALLOWED_ORIGINS = new Set(
+  (process.env.LOCAL_ALLOWED_ORIGINS ?? "")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean)
+);
 
-if (!KEY_PATH || !CERT_PATH || !existsSync(KEY_PATH) || !existsSync(CERT_PATH)) {
-  throw new Error("Local Host requires LOCAL_TLS_KEY and LOCAL_TLS_CERT for a browser-trusted HTTPS origin. Plain HTTP is intentionally disabled.");
-}
-if (!existsSync(WEB_ROOT)) {
-  throw new Error(`Static web export not found at ${WEB_ROOT}. Build the web app with the local export command first.`);
+if (ALLOWED_ORIGINS.size === 0) {
+  throw new Error("Set LOCAL_ALLOWED_ORIGINS to the exact HTTPS website origins allowed to use this local host.");
 }
 
 type Client = { id: string; socket: WebSocket; name: string; kind: "host" | "participant"; alive: boolean; signalWindowStarted: number; signalCount: number };
@@ -33,58 +33,74 @@ type Session = {
 };
 let session: Session | null = null;
 
-const mime: Record<string, string> = {
-  ".html": "text/html; charset=utf-8", ".js": "text/javascript; charset=utf-8",
-  ".css": "text/css; charset=utf-8", ".json": "application/json; charset=utf-8",
-  ".svg": "image/svg+xml", ".png": "image/png", ".ico": "image/x-icon",
-  ".woff2": "font/woff2", ".txt": "text/plain; charset=utf-8"
-};
-
-const server = createServer({
-  key: readFileSync(KEY_PATH),
-  cert: readFileSync(CERT_PATH),
-  minVersion: "TLSv1.2"
-}, (req, res) => {
-  const pathname = new URL(req.url ?? "/", "https://localhost").pathname;
-  if (pathname === "/health") {
-    res.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
-    res.end(JSON.stringify({ status: "ok", service: "blitz-share-local-host", active: Boolean(session) }));
-    return;
-  }
-  let decodedPath: string;
-  try { decodedPath = decodeURIComponent(pathname); } catch { res.writeHead(400); res.end("Bad request"); return; }
-  const file = resolve(WEB_ROOT, `.${decodedPath}`);
-  const relativePath = relative(WEB_ROOT, file);
-  if (relativePath.startsWith(`..${sep}`) || relativePath === ".." || resolve(file) === resolve(WEB_ROOT, "..")) {
-    res.writeHead(403); res.end("Forbidden"); return;
-  }
-  let selectedFile = file;
-  if (existsSync(selectedFile) && statSync(selectedFile).isDirectory()) selectedFile = resolve(selectedFile, "index.html");
-  if (!existsSync(selectedFile)) {
-    const htmlVariant = resolve(WEB_ROOT, `.${decodedPath}.html`);
-    if (existsSync(htmlVariant) && relative(WEB_ROOT, htmlVariant) !== "..") selectedFile = htmlVariant;
-    else {
-      const fallback = resolve(WEB_ROOT, "index.html");
-      if (!existsSync(fallback)) { res.writeHead(404); res.end("Not found"); return; }
-      selectedFile = fallback;
+function getLanAddresses() {
+  const interfaces = networkInterfaces();
+  const addresses: Array<{ interface: string; address: string }> = [];
+  for (const [name, entries] of Object.entries(interfaces)) {
+    for (const entry of entries ?? []) {
+      if (entry.internal || (entry.family !== "IPv4" && entry.family !== 4) || !isIPv4(entry.address)) continue;
+      const octets = entry.address.split(".").map(Number);
+      const isPrivate = octets[0] === 10 ||
+        (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31) ||
+        (octets[0] === 192 && octets[1] === 168) ||
+        (octets[0] === 169 && octets[1] === 254);
+      if (isPrivate) addresses.push({ interface: name, address: entry.address });
     }
   }
-  res.writeHead(200, {
-    "content-type": mime[extname(selectedFile)] ?? "application/octet-stream",
-    "cache-control": "no-store",
-    "x-content-type-options": "nosniff",
-    "referrer-policy": "no-referrer",
-    "content-security-policy": "default-src 'self'; connect-src 'self' wss:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' 'unsafe-eval';"
-  });
-  createReadStream(selectedFile).pipe(res);
+  return addresses;
+}
+
+function applyCors(req: import("node:http").IncomingMessage, res: import("node:http").ServerResponse) {
+  const origin = req.headers.origin;
+  if (origin && ALLOWED_ORIGINS.has(origin)) {
+    res.setHeader("Access-Control-Allow-Origin", origin);
+    res.setHeader("Vary", "Origin");
+  }
+}
+
+const server = createServer((req, res) => {
+  const pathname = new URL(req.url ?? "/", "http://localhost").pathname;
+  if (pathname !== "/health") {
+    res.writeHead(404, { "cache-control": "no-store" });
+    res.end("Not found");
+    return;
+  }
+  const origin = req.headers.origin;
+  if (origin && !ALLOWED_ORIGINS.has(origin)) {
+    res.writeHead(403, { "cache-control": "no-store" });
+    res.end("Origin not allowed");
+    return;
+  }
+  applyCors(req, res);
+  res.setHeader("cache-control", "no-store");
+  res.setHeader("x-content-type-options", "nosniff");
+  if (req.method === "OPTIONS") {
+    res.writeHead(204, { "access-control-allow-methods": "GET, OPTIONS" });
+    res.end();
+    return;
+  }
+  if (req.method !== "GET") {
+    res.writeHead(405, { allow: "GET, OPTIONS" });
+    res.end("Method not allowed");
+    return;
+  }
+  res.writeHead(200, { "content-type": "application/json; charset=utf-8" });
+  res.end(JSON.stringify({
+    status: "ok",
+    service: "blitz-share-local-host",
+    active: Boolean(session),
+    port: PORT,
+    addresses: getLanAddresses()
+  }));
 });
 
 const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_CONTROL_BYTES, perMessageDeflate: false });
 server.on("upgrade", (req, socket, head) => {
   const origin = req.headers.origin;
-  const host = req.headers.host;
-  if (req.url !== "/local-signal" || !origin || !host || origin !== `https://${host}`) {
-    socket.write("HTTP/1.1 403 Forbidden\r\n\r\n"); socket.destroy(); return;
+  if (req.url !== "/local-signal" || !origin || !ALLOWED_ORIGINS.has(origin)) {
+    socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
+    socket.destroy();
+    return;
   }
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit("connection", ws));
 });
@@ -98,8 +114,6 @@ function sameSecret(a: unknown, b: string) {
   const left = Buffer.from(a); const right = Buffer.from(b);
   return left.length === right.length && timingSafeEqual(left, right);
 }
-
-
 function roster() {
   return session ? [...session.participants.values()].map(({ id, name }) => ({ id, name })) : [];
 }
@@ -127,7 +141,8 @@ wss.on("connection", (socket) => {
   const client: Client = { id: randomUUID(), socket, name: "", kind: "participant", alive: true, signalWindowStarted: Date.now(), signalCount: 0 };
   const heartbeat = setInterval(() => {
     if (!client.alive) { socket.terminate(); return; }
-    client.alive = false; socket.ping();
+    client.alive = false;
+    socket.ping();
   }, HEARTBEAT_MS);
   socket.on("pong", () => { client.alive = true; });
   socket.on("message", (raw, binary) => {
@@ -138,7 +153,8 @@ wss.on("connection", (socket) => {
     if (data.type === "host-start") {
       if (session) { socket.close(1013, "A local sharing host is already active"); return; }
       if (typeof data.name !== "string" || !data.name.trim() || data.name.length > 48) { socket.close(1008, "Enter a valid host name"); return; }
-      client.kind = "host"; client.name = data.name.trim();
+      client.kind = "host";
+      client.name = data.name.trim();
       session = { id: randomUUID(), host: client, joinToken: token(), participants: new Map(), pending: new Map(), touchedAt: Date.now() };
       send(client, { type: "host-ready", sessionId: session.id, hostPeerId: client.id, joinToken: session.joinToken });
       return;
@@ -146,7 +162,8 @@ wss.on("connection", (socket) => {
     if (data.type === "join") {
       if (!session) { send(client, { type: "join-error", message: "No local host is active at this address." }); return; }
       if (typeof data.name !== "string" || !data.name.trim() || data.name.length > 48 || !sameSecret(data.joinToken, session.joinToken)) {
-        socket.close(1008, "Invalid local join invitation"); return;
+        socket.close(1008, "Invalid local join invitation");
+        return;
       }
       client.name = data.name.trim();
       session.pending.set(client.id, { client, requestedAt: Date.now() });
@@ -155,7 +172,10 @@ wss.on("connection", (socket) => {
       notifyRoster();
       return;
     }
-    if (!session || client.kind !== "host" && !session.participants.has(client.id)) { socket.close(1008, "Not authorized in local session"); return; }
+    if (!session || client.kind !== "host" && !session.participants.has(client.id)) {
+      socket.close(1008, "Not authorized in local session");
+      return;
+    }
     session.touchedAt = Date.now();
     if (data.type === "heartbeat") return;
     if (client.kind === "host" && data.type === "approve") {
@@ -174,7 +194,12 @@ wss.on("connection", (socket) => {
       const peerId = data.peerId;
       if (typeof peerId === "string") {
         const pending = session.pending.get(peerId);
-        if (pending) { session.pending.delete(peerId); send(pending.client, { type: "join-rejected" }); pending.client.socket.close(1008, "Join request declined"); notifyRoster(); }
+        if (pending) {
+          session.pending.delete(peerId);
+          send(pending.client, { type: "join-rejected" });
+          pending.client.socket.close(1008, "Join request declined");
+          notifyRoster();
+        }
       }
       return;
     }
@@ -182,12 +207,12 @@ wss.on("connection", (socket) => {
       const targetId = data.targetId;
       const payload = data.payload;
       if (typeof targetId !== "string" || !payload || typeof payload !== "object" || Array.isArray(payload)) {
-        socket.close(1007, "Invalid peer signal"); return;
+        socket.close(1007, "Invalid peer signal");
+        return;
       }
       if (!isValidPeerSignal(payload)) { socket.close(1007, "Invalid peer signaling payload"); return; }
       if (!allowSignal(client)) { socket.close(1013, "Too many signaling messages; slow down"); return; }
-      const serialized = JSON.stringify(payload);
-      if (Buffer.byteLength(serialized, "utf8") > MAX_SIGNAL_BYTES) { socket.close(1009, "Signal too large"); return; }
+      if (Buffer.byteLength(JSON.stringify(payload), "utf8") > MAX_SIGNAL_BYTES) { socket.close(1009, "Signal too large"); return; }
       const target = targetId === session.host.id ? session.host : session.participants.get(targetId);
       if (!target || target.id === client.id) { socket.close(1008, "Peer is not in this local session"); return; }
       send(target, { type: "signal", fromId: client.id, fromName: client.name, payload });
@@ -208,7 +233,7 @@ const cleanup = setInterval(() => {
 }, 60_000);
 cleanup.unref();
 
-server.listen(PORT, "0.0.0.0", () => console.log(`Blitz Share Local Host listening on HTTPS port ${PORT}`));
+server.listen(PORT, "0.0.0.0", () => console.log(`Blitz Share Local Host listening on HTTP port ${PORT}`));
 function shutdown() {
   clearInterval(cleanup);
   if (session) {

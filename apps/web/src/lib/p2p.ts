@@ -6,7 +6,7 @@ type LocalWritable = { write(data: BufferSource): Promise<void>; seek(position: 
 type LocalFileHandle = { kind: "file"; createWritable(options?: { keepExistingData?: boolean }): Promise<LocalWritable>; getFile(): Promise<File> };
 type LocalDirectoryHandle = { getFileHandle(name: string, options: { create: boolean }): Promise<LocalFileHandle>; removeEntry(name: string): Promise<void>; entries(): AsyncIterable<[string, LocalFileHandle]> };
 export type IncomingFileOffer = { transferId: string; name: string; size: number; mimeType: string; resume?: boolean; fileId?: string };
-export type ReceivedFile = { name: string; size: number; mimeType: string; handle: LocalFileHandle; storageName: string; checkpointName: string };
+export type ReceivedFile = { name: string; size: number; mimeType: string; handle: LocalFileHandle; storageName: string; checkpointName: string; boardFileId?: string };
 
 export type ResumeOffer = { transferId: string; name: string; size: number; mimeType: string; committedOffset: number; hashChain: string; updatedAt: number };
 
@@ -233,7 +233,7 @@ export class P2PSession {
   private pendingCandidates: RTCIceCandidateInit[] = [];
   private receiveWriter: LocalWritable | null = null;
   private receiveDirectory: LocalDirectoryHandle | null = null;
-  private incoming: { transferId: string; name: string; size: number; mimeType: string; received: number; hashChain: Uint8Array; storageName: string; checkpointName: string; chunksSinceCheckpoint: number; handle: LocalFileHandle } | null = null;
+  private incoming: { transferId: string; name: string; size: number; mimeType: string; received: number; hashChain: Uint8Array; storageName: string; checkpointName: string; chunksSinceCheckpoint: number; handle: LocalFileHandle; boardFileId?: string } | null = null;
   private dataQueue: Promise<void> = Promise.resolve();
   private closed = false;
   private transferCancelled = false;
@@ -688,7 +688,7 @@ export class P2PSession {
             await this.receiveWriter?.close();
             this.receiveWriter = null;
             await this.receiveDirectory?.removeEntry(file.checkpointName).catch(() => undefined);
-            this.options.onReceived({ name: file.name, size: file.size, mimeType: file.mimeType, handle: file.handle, storageName: file.storageName, checkpointName: file.checkpointName });
+            this.options.onReceived({ name: file.name, size: file.size, mimeType: file.mimeType, handle: file.handle, storageName: file.storageName, checkpointName: file.checkpointName, ...(file.boardFileId ? { boardFileId: file.boardFileId } : {}) });
             this.incoming = null;
             this.options.onProgress(null);
             this.options.onStatus("Received and verified " + file.name);

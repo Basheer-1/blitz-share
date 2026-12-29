@@ -216,6 +216,13 @@ export class DistributedBoardClient {
       this.send({ type: "restore-tombstones", tombstones: tombstones.slice(offset, offset + 100) });
     }
   }
+  restoreCatalogue(files: BoardFileRecord[]) {
+    for (let offset = 0; offset < files.length; offset += 100) {
+      const batch = files.slice(offset, offset + 100).map(({ id, name, size, mimeType, sha256, createdAt, createdBy, version }) =>
+        ({ id, name, size, mimeType, sha256, createdAt, createdBy, version }));
+      this.send({ type: "restore-catalogue", files: batch });
+    }
+  }
   publishFile(file: { id: string; name: string; size: number; mimeType: string; sha256: string }) {
     this.send({ type: "publish-file", fileId: file.id, name: file.name, size: file.size, mimeType: file.mimeType, sha256: file.sha256 });
   }

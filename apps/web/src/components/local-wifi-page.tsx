@@ -72,6 +72,7 @@ export default function LocalWifiPage() {
         break;
       }
       case "peer-left":
+        transferManagerRef.current?.closePeer(String(message.peerId ?? ""));
         setPeers((current) => current.filter((peer) => peer.id !== message.peerId));
         break;
       case "join-rejected":
@@ -81,6 +82,9 @@ export default function LocalWifiPage() {
         setError(String(message.message ?? "Could not join this local session."));
         break;
       case "host-stopped":
+        transferManagerRef.current?.close();
+        transferManagerRef.current = null;
+        setTransferSessions([]);
         setStatus("The local host stopped sharing.");
         setRole("idle");
         setPeers([]);

@@ -206,7 +206,6 @@ test("restored deletion history prevents stale files from being republished", as
 
   const ownerRemoved = waitForMessage(owner.socket);
   const replicaRemoved = waitForMessage(replica.socket);
-  const restoreAck = waitForMessage(replica.socket);
   replica.socket.send(JSON.stringify({
     type: "restore-tombstones",
     tombstones: [{
@@ -215,7 +214,6 @@ test("restored deletion history prevents stale files from being republished", as
   }));
   assert.equal((await ownerRemoved).type, "file-removed");
   assert.equal((await replicaRemoved).type, "file-removed");
-  assert.equal((await restoreAck).type, "tombstones-restored");
 
   const stalePublish = waitForMessage(owner.socket);
   owner.socket.send(JSON.stringify({

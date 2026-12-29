@@ -52,7 +52,8 @@ export class BoardPeerManager {
 
     const role = this.localPeerId.localeCompare(peerId) < 0 ? "sender" : "receiver";
     const encryptionKey = await derivePeerKey(this.options.boardToken, this.localPeerId, peerId);
-    const session = new P2PSession({
+    let session: P2PSession;
+    session = new P2PSession({
       roomId: this.options.boardId,
       role,
       reconnectToken: this.options.boardToken,

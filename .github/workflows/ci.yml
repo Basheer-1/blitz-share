@@ -14,6 +14,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Validate Linux installer syntax
+        run: bash -n apps/local-host/install-linux.sh
       - name: Install dependencies
         run: npm install
       - name: Enforce dependency audit

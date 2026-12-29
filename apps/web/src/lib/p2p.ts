@@ -370,7 +370,7 @@ export class P2PSession {
 
   private async restartIce() {
     if (this.closed || this.reconnectInFlight || this.options.role !== "sender" ||
-        this.socket?.readyState !== WebSocket.OPEN || this.reconnectAttempts >= this.maxReconnectAttempts) return;
+        (!this.options.signalTransport && this.socket?.readyState !== WebSocket.OPEN) || this.reconnectAttempts >= this.maxReconnectAttempts) return;
     this.reconnectInFlight = true;
     this.reconnectAttempts += 1;
     this.options.onStatus(`Reconnecting peer connection (${this.reconnectAttempts}/${this.maxReconnectAttempts})…`);

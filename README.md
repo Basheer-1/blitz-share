@@ -23,7 +23,7 @@ Blitz Share is a browser-based file transfer project built around WebRTC DataCha
 - OPFS disk-backed receive staging and save-to-device flow.
 - Durable receiver checkpoints and source-verified resume.
 - Bounded signaling-room rejoin and automatic bounded ICE restart attempts.
-- Distributed LAN Board foundation: equal-peer board membership, live catalogue metadata, presence leases, replica announcements, deletion tombstones, and targeted signaling.
+- Distributed LAN Board foundation: equal-peer board membership, live catalogue metadata, presence leases, replica announcements, IndexedDB-persisted deletion history, and targeted signaling.
 - Browser-local OPFS file storage with per-chunk SHA-256 manifest verification.
 - Selective, local-only WebRTC peer sessions with board-derived AES-GCM keys and bidirectional file requests.
 
@@ -36,7 +36,7 @@ Blitz Share is a browser-based file transfer project built around WebRTC DataCha
 ## Remaining before v1
 
 - Implement and validate the distributed LAN board protocol, peer discovery/bootstrap, presence, and catalogue reconciliation.
-- Implement durable browser-local file storage, replica placement/repair, and replicated deletion tombstones.
+- Complete replica placement/repair, durable catalogue recovery across all peers, and browser-level quota/crash-recovery tests.
 - Prove direct same-Wi-Fi WebRTC connectivity on supported browsers and networks without cloud file relay.
 - Browser-level cryptographic, resume, quota, crash-recovery, and multi-peer tests.
 - Real-device, mobile-browser, network interruption, and 2/10/25/50 participant load testing.

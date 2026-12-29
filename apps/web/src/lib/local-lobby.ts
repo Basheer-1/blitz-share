@@ -59,6 +59,7 @@ export class LocalLobbyClient {
 
   approve(peerId: string) { this.send({ type: "approve", peerId }); }
   reject(peerId: string) { this.send({ type: "reject", peerId }); }
+  signal(targetId: string, payload: Record<string, unknown>) { this.send({ type: "signal", targetId, payload }); }
 
   private send(message: LocalMessage) {
     if (!this.socket || this.socket.readyState !== WebSocket.OPEN) throw new Error("Local host connection is not open.");

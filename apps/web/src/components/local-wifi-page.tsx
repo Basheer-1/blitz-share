@@ -151,7 +151,7 @@ export default function LocalWifiPage() {
             ) : (
               <>
                 <p className="mt-6 text-xs leading-5 text-slate-500">Start the host on a computer connected to the Wi-Fi network. Keep that device online while sharing.</p>
-                <button onClick={() => void startHost()} disabled={!name.trim()} className="mt-4 w-full rounded-xl bg-lime-300 px-5 py-3 text-sm font-semibold text-slate-950 disabled:opacity-40">Start local host</button>
+                <button onClick={() => void startHost()} disabled={!name.trim() || !localHostReady} className="mt-4 w-full rounded-xl bg-lime-300 px-5 py-3 text-sm font-semibold text-slate-950 disabled:opacity-40">Start local host</button>
               </>
             )}
           </div>

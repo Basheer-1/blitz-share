@@ -227,7 +227,7 @@ export default function LocalWifiPage() {
                     <p className="text-xs text-slate-400">{outgoing.status}</p>
                     <label className="mt-3 inline-flex cursor-pointer items-center rounded-lg border border-lime-300/25 px-3 py-2 text-xs font-medium text-lime-200">
                       Choose files
-                      <input type="file" multiple className="sr-only" disabled={outgoing.status !== "Connected — ready to transfer"} onChange={(event) => {
+                      <input type="file" multiple className="sr-only" disabled={Boolean(outgoing.progress)} onChange={(event) => {
                         const files = Array.from(event.currentTarget.files ?? []);
                         event.currentTarget.value = "";
                         if (files.length) void transferManagerRef.current?.sendFiles(outgoing.id, files).catch((cause) => setError(cause instanceof Error ? cause.message : "File transfer failed."));
@@ -254,7 +254,10 @@ export default function LocalWifiPage() {
                 }} className="shrink-0 rounded-lg bg-lime-300 px-3 py-2 text-xs font-semibold text-slate-950 disabled:opacity-50">{savingFileId === item.id ? "Saving…" : "Save file"}</button>
               </div>)}
             </div>}
-            {transferSessions.filter((session) => session.role === "receiver").map((session) => <div key={session.id} className="rounded-xl border border-white/10 bg-white/[0.025] p-3 text-xs text-slate-400">Incoming direct connection from {session.peerName}: {session.status}</div>)}
+            {transferSessions.filter((session) => session.role === "receiver").map((session) => <div key={session.id} className="rounded-xl border border-white/10 bg-white/[0.025] p-3 text-xs text-slate-400">
+              Incoming direct connection from {session.peerName}: {session.status}
+              {session.progress && <div className="mt-2"><div className="flex justify-between"><span>{session.progress.fileName}</span><span>{session.progress.total ? Math.round(session.progress.sent / session.progress.total * 100) : 100}%</span></div><div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full bg-lime-300" style={{ width: `${session.progress.total ? session.progress.sent / session.progress.total * 100 : 100}%` }} /></div></div>}
+            </div>)}
             <button onClick={disconnect} className="flex items-center gap-2 text-xs text-slate-500 hover:text-white"><X size={14} /> Disconnect local lobby</button>
           </div>
         )}

@@ -22,6 +22,14 @@ Copy `.env.example` to `.env`, then provide:
 
 The certificate must be trusted by the browsers on all participating devices. A self-signed certificate warning or a plain HTTP fallback is not an acceptable setup. Certificate issuance and trust distribution are not yet automated; this is a release blocker.
 
+## Tests
+
+```sh
+npm run test:local-host
+```
+
+The current unit tests cover signaling-envelope validation, SDP/ICE bounds, and per-client signaling rate limits. End-to-end lobby and transfer tests are still required.
+
 ## Run
 
 ```sh

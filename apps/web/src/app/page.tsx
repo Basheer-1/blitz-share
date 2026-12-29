@@ -101,7 +101,7 @@ export default function Home() {
         if (keyValue) {
           void importTransferKey(keyValue).then((key) => {
             if (!active) return;
-            startSession("sender", incomingRoom, key, senderToken, undefined, keyValue);
+            startSession("sender", incomingRoom, key, senderToken, legacyReceiverToken || undefined, keyValue);
           }).catch((cause: unknown) => {
             setError(cause instanceof Error ? cause.message : "The room security key is invalid.");
           });

@@ -76,7 +76,7 @@ export async function storeBoardFile(boardId: string, file: File, fileId = crypt
       file.size > Math.max(0, estimate.quota - estimate.usage)) {
     throw new Error("Not enough browser storage is available to keep this file on your device.");
   }
-  await navigator.storage.persist?.().catch(() => false);
+  if (navigator.storage.persist) await navigator.storage.persist().catch(() => false);
   const directory = await getBoardDirectory(boardId);
   const id = fileId;
   const dataHandle = await directory.getFileHandle(`${id}.data`, { create: true });

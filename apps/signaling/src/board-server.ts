@@ -52,7 +52,10 @@ type BoardClient = { boardId: string; peerId: string; socket: WebSocket };
 const boards = new Map<string, Board>();
 const clients = new WeakMap<WebSocket, BoardClient>();
 
-function hasOnlyKeys(value: Record<string, unknown>, allowed: string[]) {\n  return Object.keys(value).every((key) => allowed.includes(key));\n}\nfunction tokenHash(token: string) {
+function hasOnlyKeys(value: Record<string, unknown>, allowed: string[]) {
+  return Object.keys(value).every((key) => allowed.includes(key));
+}
+function tokenHash(token: string) {
   return createHash("sha256").update(token).digest("hex");
 }
 function send(socket: WebSocket, message: Record<string, unknown>) {
@@ -127,7 +130,8 @@ export function attachBoardSignaling(server: WebSocketServer) {
         const peerId = data.peerId;
         const name = data.name;
         const storageBytes = data.storageBytes;
-        if (!hasOnlyKeys(data, ["type", "boardId", "boardToken", "peerId", "name", "storageBytes"]) ||\n            typeof boardId !== "string" || !BOARD_ID_PATTERN.test(boardId) ||
+        if (!hasOnlyKeys(data, ["type", "boardId", "boardToken", "peerId", "name", "storageBytes"]) ||
+            typeof boardId !== "string" || !BOARD_ID_PATTERN.test(boardId) ||
             typeof boardToken !== "string" || !TOKEN_PATTERN.test(boardToken) ||
             typeof peerId !== "string" || !PEER_ID_PATTERN.test(peerId) ||
             typeof name !== "string" || !name.trim() || name.length > 48 ||

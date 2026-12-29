@@ -374,7 +374,13 @@ export default function DistributedBoardPage() {
   };
 
   const uploadFiles = async (selected: FileList | null) => {
-    if (!selected || !invitation || !clientRef.current) return;
+    if (!selected) return;
+    const boardId = boardIdRef.current;
+    const client = clientRef.current;
+    if (!boardId || !client) {
+      setError("Connect to a shared board before uploading files.");
+      return;
+    }
     setUploading(true);
     setError("");
     const batch = Array.from(selected);
@@ -383,9 +389,9 @@ export default function DistributedBoardPage() {
       for (let index = 0; index < batch.length; index += 1) {
         const file = batch[index];
         setUploadProgress(`Storing ${index + 1}/${batch.length}: ${file.name}`);
-        storedFiles.push(await storeBoardFile(invitation.boardId, file));
+        storedFiles.push(await storeBoardFile(boardId, file));
       }
-      clientRef.current.publishFiles(storedFiles);
+      client.publishFiles(storedFiles);
       setUploadProgress(`Published ${storedFiles.length} file(s) · attempting verified second copies…`);
       window.setTimeout(() => { for (const peer of peersRef.current) void replicateToPeer(peer); }, 800);
       window.setTimeout(() => setUploadProgress(""), 2_500);

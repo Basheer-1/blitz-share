@@ -1,32 +1,48 @@
 # Architecture
 
-## High-level flow
+## Internet Sharing
 
-1. Sender creates a cryptographically random, 10-character room code and a private sender reconnect token.
-2. Sender selects files and may queue the transfer immediately; the sender waits for a receiver without requiring a pre-connected peer.
-3. Receiver enters the room code and creates a private receiver reconnect token.
-4. Both browsers connect to the signaling service. It authorizes the sender/receiver roles and forwards WebRTC offer, answer, and ICE messages only.
-5. Browsers establish a WebRTC DataChannel. The sender sends the application AES-256-GCM key over that DTLS-protected channel; the receiver acknowledges that it is ready.
-6. File bytes travel directly between browsers in bounded chunks. The signaling service never receives file contents or the application key.
+1. Sender creates a cryptographically random room code and private reconnect capability.
+2. Receiver joins the room and receives a separate reconnect capability.
+3. Browsers connect to the public signaling service, which authorizes roles and forwards WebRTC offer, answer, and ICE metadata only.
+4. Browsers establish a WebRTC DataChannel and exchange the application encryption key over that DTLS-protected channel.
+5. File bytes travel directly between browsers in bounded chunks. The signaling service never receives file contents or the application key.
+6. TURN may relay encrypted WebRTC packets if direct connectivity fails.
 
-Legacy invite links remain supported for existing rooms. Their key and receiver capability remain in the URL fragment.
+Legacy invite links remain supported. Their key and receiver capability remain in the URL fragment.
 
-## Network behavior
+## Local Wi-Fi Sharing
 
-WebRTC ICE attempts direct connectivity and can select local host candidates when both browsers are on the same LAN and the browser/network exposes usable candidates. STUN helps discover reachable addresses. Some NAT and firewall combinations prevent a direct connection; a TURN server may then relay encrypted WebRTC packets.
+1. Every device opens the Blitz Share web app from its normal HTTPS website.
+2. The host computer runs the small `apps/local-host` companion helper. The helper binds to a LAN port and exposes only a health endpoint and a JSON WebSocket signaling channel.
+3. On an explicit user action, the host browser contacts `http://127.0.0.1:<port>/health` to discover the host's private IPv4 addresses, then connects to `ws://127.0.0.1:<port>/local-signal`.
+4. The host shares an invitation URL containing the selected private LAN address and a random join capability. Participants open that URL and request admission over `ws://<private-LAN-IP>:<port>/local-signal`.
+5. The browser's Local Network Access permission gates the connection from the HTTPS website to the private LAN or loopback address. The helper allowlists exact website origins and the host approves every join request.
+6. Approved peers create selective WebRTC connections only when a user chooses a peer. There is no full mesh of all participants.
+7. File bytes travel directly between browsers over encrypted WebRTC DataChannels. The local helper forwards only control/signaling messages; it never receives or relays file payloads.
 
-Browser APIs do not provide unrestricted LAN device discovery. A browser-only website cannot silently discover every receiver on the same Wi-Fi or guarantee a no-code local pairing flow. The receiver must open Blitz Share and join the sender's room code. Once paired, the browser attempts the best available direct route; on the same WLAN this is commonly a local peer-to-peer path. The signaling server coordinates setup only.
+Local Wi-Fi does not use the public room-code signaling service, STUN, TURN, or cloud file storage. If a direct connection cannot be established, the app must report failure rather than silently falling back to the internet.
+
+## Network behavior and limits
+
+- A browser-only website cannot bind a listener on the user's LAN. The local helper provides the host-side signaling endpoint.
+- Local Network Access permission support is browser- and version-dependent. Chromium-based browsers are the initial target; Firefox and Safari must be tested separately.
+- Wi-Fi client isolation, guest networks, VLANs, firewalls, router/AP capacity, host CPU, and radio contention can prevent or degrade transfers.
+- Fifty participants is a load-test target, not a guarantee. The implementation avoids a full mesh; peer connections are created selectively.
 
 ## Security layers
 
 - WebRTC DataChannels use DTLS transport encryption.
-- The application AES-256-GCM key is sent only inside the established DataChannel in room-code mode; it is not sent through the signaling WebSocket.
-- Room codes are random and short-lived. Sender and receiver reconnect capabilities are separate and never displayed as room codes.
-- The receiver can claim the receiver role only after a sender has created the room.
-- Signaling payload limits, origin restrictions, room limits, rate limits, and expiry bound the public signaling service.
-- Room codes are invitations: only share them with the intended receiver. Do not use this early-development version for sensitive or irreplaceable data before independent security review.
+- The application uses AES-256-GCM chunk encryption and SHA-256 integrity checks.
+- Local helper WebSocket upgrades require an exact allowlisted HTTPS Origin.
+- Local signaling validates message schemas, SDP/ICE sizes, and per-client signaling rates.
+- Local join tokens are random, temporary capabilities. Display names are not authentication; the host must approve join requests.
+- The local helper accepts JSON signaling/control messages only. No file payload endpoint exists.
+- Do not expose the helper through router port forwarding. Configure the host firewall for the trusted private network only.
+- Internet Sharing and Local Wi-Fi use separate transports and state; switching modes must not leak room capabilities, local peer IDs, or transfer keys.
 
 ## Current implementation
 
-The web app supports short room-code creation/joining, legacy invite-link restoration, sender-side queued file sending, DataChannel key exchange, chunked encrypted transfer, integrity verification, disk-backed receiving, and verified resume. Signaling forwards connection metadata only; it does not store or relay file contents.
-\n\n## Separate transfer modes\n\nInternet Sharing continues to use the public room-code signaling service and optional TURN fallback. Local Wi-Fi Sharing is a separate transport: a temporary LAN host serves the local app and coordinates peer presence/signaling without room codes. File payloads must remain on direct browser-to-browser WebRTC DataChannels and must not pass through the host or cloud. The local-mode design and browser/LAN constraints are specified in [LOCAL-NETWORK.md](./LOCAL-NETWORK.md).\n
+Internet Sharing supports room-code creation/joining, legacy invite restoration, sender-side queued sends, DataChannel key exchange, encrypted chunked transfer, integrity verification, disk-backed receiving, and verified resume.
+
+Local Wi-Fi supports host discovery, participant join approval, a peer roster, peer-addressed local signaling, selective WebRTC sessions, file consent, encrypted chunked transfer, progress, save-to-device, and verified resume. Automated signaling protocol tests are present. Browser permission compatibility, real-device end-to-end tests, load tests, and independent security review remain outstanding.

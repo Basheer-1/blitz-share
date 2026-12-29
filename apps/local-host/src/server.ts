@@ -1,6 +1,6 @@
 import { createServer } from "node:https";
 import { readFileSync, existsSync, createReadStream } from "node:fs";
-import { resolve, extname, normalize, join } from "node:path";
+import { resolve, extname, relative, sep } from "node:path";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { WebSocket, WebSocketServer } from "ws";
 
@@ -9,7 +9,7 @@ const WEB_ROOT = resolve(process.env.LOCAL_WEB_ROOT ?? "../../web/out");
 const KEY_PATH = process.env.LOCAL_TLS_KEY;
 const CERT_PATH = process.env.LOCAL_TLS_CERT;
 const MAX_SIGNAL_BYTES = 48 * 1024;
-const MAX_CONTROL_BYTES = 16 * 1024;
+const MAX_CONTROL_BYTES = 64 * 1024;
 const HEARTBEAT_MS = 25_000;
 const SESSION_IDLE_MS = 30 * 60_000;
 
@@ -51,22 +51,27 @@ const server = createServer({
     res.end(JSON.stringify({ status: "ok", service: "blitz-share-local-host", active: Boolean(session) }));
     return;
   }
-  const relative = normalize(decodeURIComponent(pathname)).replace(/^([.][.][/\\])+/, "").replace(/^[/\\]+/, "");
-  let file = join(WEB_ROOT, relative || "index.html");
-  if (!file.startsWith(WEB_ROOT)) { res.writeHead(403); res.end("Forbidden"); return; }
-  if (!existsSync(file)) {
-    const fallback = join(WEB_ROOT, "index.html");
+  let decodedPath: string;
+  try { decodedPath = decodeURIComponent(pathname); } catch { res.writeHead(400); res.end("Bad request"); return; }
+  const file = resolve(WEB_ROOT, `.${decodedPath}`);
+  const relativePath = relative(WEB_ROOT, file);
+  if (relativePath.startsWith(`..${sep}`) || relativePath === ".." || resolve(file) === resolve(WEB_ROOT, "..")) {
+    res.writeHead(403); res.end("Forbidden"); return;
+  }
+  let selectedFile = file;
+  if (!existsSync(selectedFile)) {
+    const fallback = resolve(WEB_ROOT, "index.html");
     if (!existsSync(fallback)) { res.writeHead(404); res.end("Not found"); return; }
-    file = fallback;
+    selectedFile = fallback;
   }
   res.writeHead(200, {
-    "content-type": mime[extname(file)] ?? "application/octet-stream",
+    "content-type": mime[extname(selectedFile)] ?? "application/octet-stream",
     "cache-control": "no-store",
     "x-content-type-options": "nosniff",
     "referrer-policy": "no-referrer",
     "content-security-policy": "default-src 'self'; connect-src 'self' wss:; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' 'unsafe-eval';"
   });
-  createReadStream(file).pipe(res);
+  createReadStream(selectedFile).pipe(res);
 });
 
 const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_CONTROL_BYTES, perMessageDeflate: false });

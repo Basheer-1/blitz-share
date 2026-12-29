@@ -21,7 +21,7 @@ npm run build:local
 
 Copy `.env.example` to `.env` and set `LOCAL_ALLOWED_ORIGINS` to the exact HTTPS origins permitted to control this helper. The example includes the production website, the current Vercel preview alias, and localhost for development.
 
-Do not use a wildcard origin. Add or remove exact origins deliberately. `LOCAL_PORT` defaults to `4443`.
+Do not use a wildcard origin. Add or remove exact origins deliberately. The local helper uses TCP port `4443` so the website can discover it automatically.
 
 ## Run
 

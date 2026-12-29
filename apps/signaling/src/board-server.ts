@@ -11,6 +11,7 @@ const MAX_PEERS_PER_BOARD = 100;
 const MAX_BOARDS = 500;
 const MAX_FILES_PER_BOARD = 5_000;
 const MAX_TOMBSTONES_PER_BOARD = 10_000;
+const MAX_BOARD_VERSION = 1_000_000_000_000;
 const MAX_FILE_SIZE = Number.MAX_SAFE_INTEGER;
 const MAX_MESSAGE_BYTES = 64 * 1024;
 const MAX_SIGNAL_BYTES = 48 * 1024;
@@ -227,7 +228,7 @@ export function attachBoardSignaling(server: WebSocketServer) {
           const value = item as Record<string, unknown>;
           if (!hasOnlyKeys(value, ["fileId", "version", "deletedAt", "deletedBy"]) ||
               typeof value.fileId !== "string" || !FILE_ID_PATTERN.test(value.fileId) ||
-              typeof value.version !== "number" || !Number.isSafeInteger(value.version) || value.version < 1 ||
+              typeof value.version !== "number" || !Number.isSafeInteger(value.version) || value.version < 1 || value.version > MAX_BOARD_VERSION ||
               typeof value.deletedAt !== "number" || !Number.isSafeInteger(value.deletedAt) || value.deletedAt < 1 ||
               typeof value.deletedBy !== "string" || !PEER_ID_PATTERN.test(value.deletedBy)) {
             fail(socket, "Invalid deletion-history entry");

@@ -234,6 +234,11 @@ export class DistributedBoardClient {
   publishFile(file: { id: string; name: string; size: number; mimeType: string; sha256: string }) {
     this.publishFiles([file]);
   }
+  syncReplicas(replicas: Array<{ fileId: string; available: boolean }>) {
+    for (let offset = 0; offset < replicas.length; offset += 100) {
+      this.send({ type: "replica-batch", replicas: replicas.slice(offset, offset + 100) });
+    }
+  }
   advertiseReplica(fileId: string) { this.send({ type: "replica-ready", fileId }); }
   withdrawReplica(fileId: string) { this.send({ type: "replica-lost", fileId }); }
   removeFile(fileId: string) { this.send({ type: "remove-file", fileId }); }

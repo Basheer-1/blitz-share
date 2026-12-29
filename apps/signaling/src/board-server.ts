@@ -212,6 +212,50 @@ export function attachBoardSignaling(server: WebSocketServer) {
         return;
       }
 
+      if (data.type === "restore-tombstones") {
+        if (!hasOnlyKeys(data, ["type", "tombstones"]) ||
+            !Array.isArray(data.tombstones) || data.tombstones.length > 100) {
+          fail(socket, "Invalid deletion-history restore payload");
+          return;
+        }
+        const restored: Tombstone[] = [];
+        for (const item of data.tombstones) {
+          if (!item || typeof item !== "object" || Array.isArray(item)) {
+            fail(socket, "Invalid deletion-history entry");
+            return;
+          }
+          const value = item as Record<string, unknown>;
+          if (!hasOnlyKeys(value, ["fileId", "version", "deletedAt", "deletedBy"]) ||
+              typeof value.fileId !== "string" || !FILE_ID_PATTERN.test(value.fileId) ||
+              typeof value.version !== "number" || !Number.isSafeInteger(value.version) || value.version < 1 ||
+              typeof value.deletedAt !== "number" || !Number.isSafeInteger(value.deletedAt) || value.deletedAt < 1 ||
+              typeof value.deletedBy !== "string" || !PEER_ID_PATTERN.test(value.deletedBy)) {
+            fail(socket, "Invalid deletion-history entry");
+            return;
+          }
+          const existing = board.tombstones.get(value.fileId);
+          if (existing && existing.version >= value.version) continue;
+          if (!existing && board.tombstones.size >= MAX_TOMBSTONES_PER_BOARD) {
+            fail(socket, "Board deletion history is full", 1013);
+            return;
+          }
+          const version = Math.max(board.version + 1, value.version);
+          board.version = version;
+          const tombstone: Tombstone = {
+            fileId: value.fileId,
+            version,
+            deletedAt: value.deletedAt,
+            deletedBy: value.deletedBy
+          };
+          board.files.delete(value.fileId);
+          board.tombstones.set(value.fileId, tombstone);
+          restored.push(tombstone);
+        }
+        for (const tombstone of restored) broadcast(board, { type: "file-removed", tombstone });
+        send(socket, { type: "tombstones-restored", count: restored.length });
+        return;
+      }
+
       if (data.type === "publish-file") {
         if (!hasOnlyKeys(data, ["type", "fileId", "name", "size", "mimeType", "sha256"])) { fail(socket, "File payloads are not accepted"); return; }
         const id = data.fileId;

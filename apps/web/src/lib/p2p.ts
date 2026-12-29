@@ -5,6 +5,7 @@ export type TransferProgress = { fileName: string; sent: number; total: number; 
 type LocalWritable = { write(data: BufferSource): Promise<void>; seek(position: number): Promise<void>; truncate(size: number): Promise<void>; close(): Promise<void>; abort(): Promise<void> };
 type LocalFileHandle = { kind: "file"; createWritable(options?: { keepExistingData?: boolean }): Promise<LocalWritable>; getFile(): Promise<File> };
 type LocalDirectoryHandle = { getFileHandle(name: string, options: { create: boolean }): Promise<LocalFileHandle>; removeEntry(name: string): Promise<void>; entries(): AsyncIterable<[string, LocalFileHandle]> };
+export type IncomingFileOffer = { transferId: string; name: string; size: number; mimeType: string };
 export type ReceivedFile = { name: string; size: number; mimeType: string; handle: LocalFileHandle; storageName: string; checkpointName: string };
 
 export type ResumeOffer = { transferId: string; name: string; size: number; mimeType: string; committedOffset: number; hashChain: string; updatedAt: number };
@@ -136,6 +137,7 @@ export type SessionOptions = {
   onStatus: (status: string) => void;
   onProgress: (progress: TransferProgress | null) => void;
   onReceived: (file: ReceivedFile) => void;
+  onIncomingOffer?: (offer: IncomingFileOffer) => Promise<boolean>;
   onResumeOffers: (offers: ResumeOffer[]) => void;
   onError: (message: string) => void;
 };
@@ -240,6 +242,7 @@ export class P2PSession {
   private reconnectInFlight = false;
   private readonly maxReconnectAttempts = 3;
   private pendingResume: { transferId: string; offset: number; hashChain: string; resolve: () => void; reject: (error: Error) => void } | null = null;
+  private pendingFileOffer: { transferId: string; resolve: (accepted: boolean) => void; reject: (error: Error) => void } | null = null;
   private heartbeatTimer: number | null = null;
   private sessionKeyReady = false;
   private transferReadyWaiters: Array<{ resolve: () => void; reject: (error: Error) => void }> = [];
@@ -589,6 +592,36 @@ export class P2PSession {
           this.options.onStatus("Verified checkpoint restored — resuming transfer");
           return;
         }
+        if (message.type === "file-accept" || message.type === "file-reject") {
+          if (this.options.role === "sender" && this.pendingFileOffer &&
+              message.transferId === this.pendingFileOffer.transferId) {
+            const pending = this.pendingFileOffer;
+            this.pendingFileOffer = null;
+            pending.resolve(message.type === "file-accept");
+          }
+          return;
+        }
+        if (message.type === "file-offer" && this.options.role === "receiver") {
+          if (typeof message.transferId !== "string" || !UUID_PATTERN.test(message.transferId) ||
+              typeof message.name !== "string" || !message.name.trim() || message.name.length > 255 ||
+              !Number.isSafeInteger(message.size) || (message.size ?? -1) < 0 ||
+              (message.mimeType !== undefined && (typeof message.mimeType !== "string" || message.mimeType.length > 255))) {
+            this.options.onError("Received an invalid file offer.");
+            return;
+          }
+          const offer: IncomingFileOffer = {
+            transferId: message.transferId,
+            name: message.name,
+            size: message.size as number,
+            mimeType: typeof message.mimeType === "string" ? message.mimeType : "application/octet-stream"
+          };
+          const accepted = this.options.onIncomingOffer ? await this.options.onIncomingOffer(offer) : true;
+          if (this.channel?.readyState === "open") {
+            this.channel.send(JSON.stringify({ type: accepted ? "file-accept" : "file-reject", transferId: offer.transferId }));
+          }
+          this.options.onStatus(accepted ? "File offer accepted — receiving…" : "File offer declined");
+          return;
+        }
         if (message.type === "transfer-cancel") {
           this.transferCancelled = true;
           this.rejectBufferWait?.(new Error("Transfer cancelled by the other device."));
@@ -815,6 +848,23 @@ export class P2PSession {
     this.options.onStatus("Resumed file sent — awaiting receiver verification");
   }
 
+  private requestFileApproval(channel: RTCDataChannel, offer: IncomingFileOffer): Promise<boolean> {
+    if (this.pendingFileOffer) return Promise.reject(new Error("Another file offer is already awaiting a response."));
+    this.options.onStatus("Waiting for " + offer.name + " to be accepted by the receiver…");
+    return new Promise<boolean>((resolve, reject) => {
+      const timeout = window.setTimeout(() => {
+        if (this.pendingFileOffer?.transferId === offer.transferId) this.pendingFileOffer = null;
+        reject(new Error("The receiver did not respond to the file offer."));
+      }, 120_000);
+      this.pendingFileOffer = {
+        transferId: offer.transferId,
+        resolve: (accepted) => { window.clearTimeout(timeout); resolve(accepted); },
+        reject: (error) => { window.clearTimeout(timeout); reject(error); }
+      };
+      channel.send(JSON.stringify({ type: "file-offer", ...offer }));
+    });
+  }
+
   async sendFiles(files: File[]) {
     if (!files.length) throw new Error("Choose at least one file first.");
     this.transferCancelled = false;
@@ -830,6 +880,10 @@ export class P2PSession {
       if (this.transferCancelled) throw new Error("Transfer cancelled.");
       let hashChain = new Uint8Array(32);
       const transferId = crypto.randomUUID();
+      const accepted = await this.requestFileApproval(channel, {
+        transferId, name: file.name, size: file.size, mimeType: file.type || "application/octet-stream"
+      });
+      if (!accepted) throw new Error("The receiver declined " + file.name + ".");
       channel.send(JSON.stringify({ type: "file-start", transferId, name: file.name, size: file.size, mimeType: file.type || "application/octet-stream" }));
       this.options.onProgress({ fileName: file.name, sent: 0, total: file.size, direction: "sending" });
       for (let offset = 0; offset < file.size; offset += CHUNK_SIZE) {
@@ -860,6 +914,8 @@ export class P2PSession {
     this.rejectBufferWait?.(new Error("Transfer cancelled."));
     this.pendingResume?.reject(new Error("Transfer cancelled."));
     this.pendingResume = null;
+    this.pendingFileOffer?.reject(new Error("Transfer cancelled."));
+    this.pendingFileOffer = null;
     if (this.channel?.readyState === "open") {
       this.channel.send(JSON.stringify({ type: "transfer-cancel" }));
     }
@@ -877,6 +933,8 @@ export class P2PSession {
     this.rejectBufferWait?.(new Error("Session disconnected."));
     this.pendingResume?.reject(new Error("Session disconnected."));
     this.pendingResume = null;
+    this.pendingFileOffer?.reject(new Error("Session disconnected."));
+    this.pendingFileOffer = null;
     void this.suspendIncoming();
     this.channel?.close();
     this.peer.close();

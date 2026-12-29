@@ -27,6 +27,7 @@ type DirectoryHandle = {
   getDirectoryHandle(name: string, options: { create: boolean }): Promise<DirectoryHandle>;
   getFileHandle(name: string, options: { create: boolean }): Promise<FileHandle>;
   removeEntry(name: string): Promise<void>;
+  entries(): AsyncIterable<[string, FileHandle | DirectoryHandle]>;
 };
 const CHUNK_SIZE = 1024 * 1024;
 const BOARD_ID_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
@@ -67,9 +68,10 @@ async function readMetadata(directory: DirectoryHandle, fileId: string): Promise
 
 export async function storeBoardFile(boardId: string, file: File, fileId = crypto.randomUUID()): Promise<StoredBoardFile> {
   if (!(file instanceof File)) throw new Error("Choose a valid file.");
+  if (!UUID_PATTERN.test(fileId)) throw new Error("Invalid shared file identifier.");
   if (!file.name || file.name.length > 255) throw new Error("File name must be between 1 and 255 characters.");
   const directory = await getBoardDirectory(boardId);
-  const id = crypto.randomUUID();
+  const id = fileId;
   const dataHandle = await directory.getFileHandle(`${id}.data`, { create: true });
   const writer = await dataHandle.createWritable();
   const chunkHashes: string[] = [];

@@ -38,7 +38,7 @@ function getLanAddresses() {
   const addresses: Array<{ interface: string; address: string }> = [];
   for (const [name, entries] of Object.entries(interfaces)) {
     for (const entry of entries ?? []) {
-      if (entry.internal || (entry.family !== "IPv4" && entry.family !== 4) || !isIPv4(entry.address)) continue;
+      if (entry.internal || (entry.family !== "IPv4") || !isIPv4(entry.address)) continue;
       const octets = entry.address.split(".").map(Number);
       const isPrivate = octets[0] === 10 ||
         (octets[0] === 172 && octets[1] >= 16 && octets[1] <= 31) ||

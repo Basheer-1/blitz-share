@@ -1,6 +1,12 @@
 # Blitz Share Local Host
 
-This helper serves the static Blitz Share web export and provides local-only participant presence/signaling. It does not accept file payloads.
+This small companion helper runs on the sender/host computer. It provides local participant presence, host approval, and peer-addressed signaling only. The browser app itself is loaded from the normal HTTPS Blitz Share website. The helper does not serve the website and never receives file payloads.
+
+## Requirements
+
+- Node.js 22 or newer.
+- Host computer and participants connected to the same reachable Wi-Fi/LAN.
+- A browser that supports Local Network Access permissions for WebSocket connections from a secure website. Chromium-based browsers with the Local Network Access feature are the initial target; test other browsers before relying on them.
 
 ## Build
 
@@ -8,27 +14,14 @@ From the repository root:
 
 ```sh
 npm install
-npm run build:local-app
+npm run build:local
 ```
 
 ## Configure
 
-Copy `.env.example` to `.env`, then provide:
+Copy `.env.example` to `.env` and set `LOCAL_ALLOWED_ORIGINS` to the exact HTTPS origins permitted to control this helper. The example includes the production website, the current Vercel preview alias, and localhost for development.
 
-- `LOCAL_TLS_KEY`: path to the HTTPS private key.
-- `LOCAL_TLS_CERT`: path to the matching certificate, trusted by every participating device and valid for the hostname used to open the local site.
-- `LOCAL_PORT`: optional, defaults to `4443`.
-- `LOCAL_WEB_ROOT`: optional, defaults to `../../web/out` relative to this workspace.
-
-The certificate must be trusted by the browsers on all participating devices. A self-signed certificate warning or a plain HTTP fallback is not an acceptable setup. Certificate issuance and trust distribution are not yet automated; this is a release blocker.
-
-## Tests
-
-```sh
-npm run test:local-host
-```
-
-The current unit tests cover signaling-envelope validation, SDP/ICE bounds, and per-client signaling rate limits. End-to-end lobby and transfer tests are still required.
+Do not use a wildcard origin. Add or remove exact origins deliberately. `LOCAL_PORT` defaults to `4443`.
 
 ## Run
 
@@ -39,14 +32,30 @@ npm run build:local
 npm run start --workspace @blitz-share/local-host
 ```
 
-Open the local HTTPS hostname on the host computer, then use the Local Wi-Fi page to start the lobby. Other devices must open the same local HTTPS hostname while connected to the same reachable LAN.
+Keep the helper running on the host computer. Open the HTTPS Blitz Share website on that computer and select **Find local host**, then **Start local host**. The browser will ask for Local Network/Loopback permission. Allow it so the website can contact the helper.
+
+The host UI displays the private IPv4 address to share. Other devices open the same HTTPS website using the invitation link. Their browsers will ask for Local Network permission before connecting to the host's local WebSocket endpoint.
+
+## Network and security model
+
+- The helper binds to the host's network interfaces on the configured port. Permit that port on the host firewall only for the trusted private network; do not configure router port forwarding.
+- The browser connects to `http://127.0.0.1:<port>/health` to discover host addresses, and to `ws://<private-lan-ip>:<port>/local-signal` for the lobby.
+- The website must be loaded from HTTPS. The browser's Local Network Access permission gates the HTTP/WebSocket connection to private LAN or loopback addresses; no self-signed certificate installation or browser warning bypass is required.
+- The helper accepts only exact origins configured in `LOCAL_ALLOWED_ORIGINS`. The host still approves each join request; invitation tokens are random and temporary.
+- The helper accepts JSON signaling/control messages only. File bytes travel over direct browser-to-browser WebRTC DataChannels and are not relayed through this helper.
+- Local Network Access support varies by browser and version. If the browser does not support or the user denies the permission, local mode cannot connect. Do not disable browser security to work around this.
+
+## Tests
+
+```sh
+npm run test:local-host
+```
+
+The unit tests cover signaling-envelope validation, SDP/ICE bounds, and per-client signaling rate limits. End-to-end lobby, browser permission, file-transfer, and multi-participant tests are still required.
 
 ## Current limitations
 
-- The local lobby supports one host, join approval, participant presence, and peer-addressed signaling.
-- The `/local` page now creates selective WebRTC peer sessions and supports encrypted direct file transfer with per-file receiver approval, progress, and saving received files.
-- The Local Wi-Fi UI exposes interrupted-transfer checkpoints and verified resume, with receiver approval before restoring a checkpoint.
-- Trusted TLS certificate issuance for private LAN addresses is unresolved. The helper will not start without a certificate trusted by every participating browser; this is a release blocker.
-- Real-device end-to-end transfer and multi-participant load tests have not yet passed.
-- Do not expose this service to the public internet.
-- The host must remain running for the local lobby to exist.
+- One host session per helper process.
+- No real-device end-to-end transfer or multi-participant load test has passed yet.
+- Browser permission prompts and compatibility must be verified on Chrome desktop/Android, Brave, Edge, Firefox, and Safari before widening support.
+- Fifty participants remain a load-test target, not a promise for every router/access point.

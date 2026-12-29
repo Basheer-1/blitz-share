@@ -13,9 +13,6 @@ const MAX_SIGNAL_BYTES = 48 * 1024;
 const MAX_CONTROL_BYTES = 64 * 1024;
 const HEARTBEAT_MS = 25_000;
 const SESSION_IDLE_MS = 30 * 60_000;
-const SIGNAL_RATE_WINDOW_MS = 10_000;
-const SIGNAL_RATE_LIMIT = 240;
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 if (!KEY_PATH || !CERT_PATH || !existsSync(KEY_PATH) || !existsSync(CERT_PATH)) {
   throw new Error("Local Host requires LOCAL_TLS_KEY and LOCAL_TLS_CERT for a browser-trusted HTTPS origin. Plain HTTP is intentionally disabled.");
@@ -29,7 +26,6 @@ type Pending = { client: Client; requestedAt: number };
 type Session = {
   id: string;
   host: Client;
-  hostToken: string;
   joinToken: string;
   participants: Map<string, Client>;
   pending: Map<string, Pending>;
@@ -143,8 +139,8 @@ wss.on("connection", (socket) => {
       if (session) { socket.close(1013, "A local sharing host is already active"); return; }
       if (typeof data.name !== "string" || !data.name.trim() || data.name.length > 48) { socket.close(1008, "Enter a valid host name"); return; }
       client.kind = "host"; client.name = data.name.trim();
-      session = { id: randomUUID(), host: client, hostToken: token(), joinToken: token(), participants: new Map(), pending: new Map(), touchedAt: Date.now() };
-      send(client, { type: "host-ready", sessionId: session.id, hostPeerId: client.id, hostToken: session.hostToken, joinToken: session.joinToken });
+      session = { id: randomUUID(), host: client, joinToken: token(), participants: new Map(), pending: new Map(), touchedAt: Date.now() };
+      send(client, { type: "host-ready", sessionId: session.id, hostPeerId: client.id, joinToken: session.joinToken });
       return;
     }
     if (data.type === "join") {

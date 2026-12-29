@@ -87,6 +87,9 @@ export class LocalTransferManager {
 
   async startSend(peerId: string, peerName: string) {
     if (!peerId || peerId === "undefined") throw new Error("Choose a connected device first.");
+    if ([...this.sessions.values()].some((record) => record.view.peerId === peerId)) {
+      throw new Error("A direct session with this device already exists. Reuse that connection or disconnect first.");
+    }
     const sessionId = crypto.randomUUID();
     const key = await createTransferKey();
     const p2p = this.createSession(peerId, peerName, "sender", sessionId, key);
@@ -112,7 +115,8 @@ export class LocalTransferManager {
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) return;
     const envelope = payload as { kind?: string; sessionId?: string; message?: { type: string; payload?: unknown } };
     if (envelope.kind === "init" && typeof envelope.sessionId === "string" && UUID_PATTERN.test(envelope.sessionId)) {
-      if (this.sessions.has(envelope.sessionId)) return;
+      if (this.sessions.has(envelope.sessionId) ||
+          [...this.sessions.values()].some((record) => record.view.peerId === fromId)) return;
       this.createSession(fromId, fromName, "receiver", envelope.sessionId);
       return;
     }

@@ -127,7 +127,7 @@ export async function storeReceivedBoardFile(
   }
   const storage = navigator.storage as StorageManager & { getDirectory?: () => Promise<unknown> };
   if (storage.getDirectory) {
-    const root = await storage.getDirectory() as DirectoryHandle;
+    const root = await storage.getDirectory() as unknown as DirectoryHandle;
     await root.removeEntry(received.storageName).catch(() => undefined);
     await root.removeEntry(received.checkpointName).catch(() => undefined);
   }

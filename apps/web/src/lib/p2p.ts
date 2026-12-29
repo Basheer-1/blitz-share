@@ -128,7 +128,9 @@ type SessionOptions = {
   role: Role;
   reconnectToken: string;
   receiverReconnectToken?: string;
-  signalingUrl: string;
+  signalingUrl?: string;
+  localOnly?: boolean;
+  signalTransport?: { send: (message: { type: string; payload?: unknown }) => void };
   encryptionKey: CryptoKey | null;
   transferKeyValue?: string;
   onStatus: (status: string) => void;
@@ -221,7 +223,7 @@ export async function saveReceivedFile(file: ReceivedFile) {
 }
 
 export class P2PSession {
-  private socket: WebSocket;
+  private socket: WebSocket | null = null;
   private peer: RTCPeerConnection;
   private channel: RTCDataChannel | null = null;
   private options: SessionOptions;
@@ -252,8 +254,8 @@ export class P2PSession {
       { urls: "stun:stun3.l.google.com:19302" },
       { urls: "stun:stun4.l.google.com:19302" }
     ];
-    this.peer = new RTCPeerConnection({ iceServers, iceCandidatePoolSize: 6 });
-    this.iceServersReady = this.loadTurnServers(iceServers);
+    this.peer = new RTCPeerConnection({ iceServers: options.localOnly ? [] : iceServers, iceCandidatePoolSize: options.localOnly ? 0 : 6 });
+    this.iceServersReady = options.localOnly ? Promise.resolve() : this.loadTurnServers(iceServers);
 
     this.peer.onicecandidate = (event) => {
       if (event.candidate) this.signal("ice", event.candidate.toJSON());
@@ -273,32 +275,31 @@ export class P2PSession {
     };
     this.peer.ondatachannel = (event) => this.attachChannel(event.channel);
 
-    this.socket = new WebSocket(options.signalingUrl);
-    this.socket.onopen = () => {
-      this.options.onStatus("Joining secure signaling room…");
-      this.socket.send(JSON.stringify({ type: "join", roomId: options.roomId, role: options.role, reconnectToken: options.reconnectToken,
-        ...(options.role === "sender" ? { receiverReconnectToken: options.receiverReconnectToken } : {}) }));
-      this.heartbeatTimer = window.setInterval(() => {
-        if (this.socket.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify({ type: "heartbeat" }));
-      }, 30_000);
-    };
-    this.socket.onmessage = (event) => {
-      void this.handleSignal(event.data);
-    };
-    this.socket.onerror = () => this.options.onError("Could not reach the signaling server. Check its URL and availability.");
-    this.socket.onclose = (event) => {
-      if (this.heartbeatTimer !== null) window.clearInterval(this.heartbeatTimer);
-      this.heartbeatTimer = null;
-      if (!this.closed) {
-        const detail = event.reason ? `: ${event.reason}` : "";
-        this.options.onStatus(`Signaling connection closed (${event.code})${detail}`);
-        if (event.code !== 1000) {
-          this.options.onError(event.reason
+    if (!options.signalTransport) {
+      if (!options.signalingUrl) throw new Error("A signaling URL or local signaling transport is required.");
+      this.socket = new WebSocket(options.signalingUrl);
+      this.socket.onopen = () => {
+        this.options.onStatus("Joining secure signaling room…");
+        this.socket?.send(JSON.stringify({ type: "join", roomId: options.roomId, role: options.role, reconnectToken: options.reconnectToken,
+          ...(options.role === "sender" ? { receiverReconnectToken: options.receiverReconnectToken } : {}) }));
+        this.heartbeatTimer = window.setInterval(() => {
+          if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify({ type: "heartbeat" }));
+        }, 30_000);
+      };
+      this.socket.onmessage = (event) => { void this.handleSignal(event.data); };
+      this.socket.onerror = () => this.options.onError("Could not reach the signaling server. Check its URL and availability.");
+      this.socket.onclose = (event) => {
+        if (this.heartbeatTimer !== null) window.clearInterval(this.heartbeatTimer);
+        this.heartbeatTimer = null;
+        if (!this.closed) {
+          const detail = event.reason ? `: ${event.reason}` : "";
+          this.options.onStatus(`Signaling connection closed (${event.code})${detail}`);
+          if (event.code !== 1000) this.options.onError(event.reason
             ? `Signaling server closed the room (${event.code}): ${event.reason}`
             : `Signaling connection closed unexpectedly (${event.code}). Check the network and try joining again.`);
         }
-      }
-    };
+      };
+    }
   }
 
   private async loadTurnServers(fallbackServers: RTCIceServer[]) {
@@ -368,7 +369,7 @@ export class P2PSession {
 
   private async restartIce() {
     if (this.closed || this.reconnectInFlight || this.options.role !== "sender" ||
-        this.socket.readyState !== WebSocket.OPEN || this.reconnectAttempts >= this.maxReconnectAttempts) return;
+        this.socket?.readyState !== WebSocket.OPEN || this.reconnectAttempts >= this.maxReconnectAttempts) return;
     this.reconnectInFlight = true;
     this.reconnectAttempts += 1;
     this.options.onStatus(`Reconnecting peer connection (${this.reconnectAttempts}/${this.maxReconnectAttempts})…`);
@@ -385,9 +386,28 @@ export class P2PSession {
   }
 
   private signal(type: "offer" | "answer" | "ice", payload: unknown) {
-    if (this.socket.readyState === WebSocket.OPEN) {
-      this.socket.send(JSON.stringify({ type, payload }));
+    if (this.options.signalTransport) {
+      this.options.signalTransport.send({ type, payload });
+      return;
     }
+    if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify({ type, payload }));
+  }
+
+  async startLocalOffer() {
+    if (!this.options.localOnly || !this.options.signalTransport || this.options.role !== "sender") {
+      throw new Error("Local offer setup requires a local-only sender session.");
+    }
+    await this.iceServersReady;
+    this.channel = this.peer.createDataChannel("blitz-transfer", { ordered: true });
+    this.attachChannel(this.channel);
+    const offer = await this.peer.createOffer();
+    await this.peer.setLocalDescription(offer);
+    this.signal("offer", offer);
+  }
+
+  receiveLocalSignal(message: { type: string; payload?: unknown }) {
+    if (!this.options.localOnly || !this.options.signalTransport) return;
+    void this.handleSignal(JSON.stringify(message));
   }
 
   private async handleSignal(raw: string) {
@@ -861,7 +881,7 @@ export class P2PSession {
     this.peer.close();
     if (this.heartbeatTimer !== null) window.clearInterval(this.heartbeatTimer);
     this.heartbeatTimer = null;
-    this.socket.close();
+    this.socket?.close();
   }
 }
 

@@ -11,17 +11,17 @@
 
 Legacy invite links remain supported. Their key and receiver capability remain in the URL fragment.
 
-## Distributed LAN Board (target Local Wi-Fi architecture)
+## Distributed LAN Board (Local Wi-Fi)
 
-The target Local Wi-Fi experience is an equal-peer shared board, not a sender/receiver room and not a host/helper session.
+The Local Wi-Fi target is an equal-peer shared board, not a sender/receiver room and not a host/helper session.
 
 1. Every participant opens the normal Blitz Share HTTPS website and joins the same board through a shareable board URL.
-2. The website's existing signaling service is extended with a board namespace. It coordinates short-lived membership, peer presence, catalogue metadata, replica advertisements, deletion tombstones, and WebRTC signaling only.
+2. The separate `/board-signal` WebSocket namespace coordinates short-lived membership, peer presence, catalogue metadata, replica advertisements, deletion tombstones, and targeted WebRTC signaling.
 3. No participant has a permanent host role. Every connected participant can upload, download, and request removal.
-4. Each browser stores verified file replicas in its own OPFS/IndexedDB storage, subject to browser quota and the device remaining available.
-5. Browsers establish selective WebRTC DataChannels. File bytes move directly between peers; the signaling service never receives file payloads. The local-board mode must not silently fall back to TURN or cloud file relay.
-6. The replication scheduler aims for at least two verified copies on distinct peers when capacity and peer availability permit. This is a target, not a guarantee.
-7. Catalogue updates use versioned records and replicated deletion tombstones. Reconnecting peers reconcile manifests and verify hashes before advertising their copies.
+4. Each browser stores file bytes and SHA-256 chunk manifests in its own board-specific OPFS directory. Browser quota and device availability apply.
+5. Browsers establish selective WebRTC DataChannels with local-only ICE. File bytes move directly between peers; the signaling service never receives file payloads. The local-board mode must not silently fall back to TURN or cloud file relay.
+6. The client attempts a second replica on another suitable online peer, subject to that peer's approval. Robust placement, acknowledgement, and repair are still incomplete.
+7. Catalogue updates use versioned records and deletion tombstones. The signaling process currently keeps this metadata in memory; browsers re-advertise verified local files after a service restart.
 
 ### Browser constraints
 
@@ -31,23 +31,24 @@ WebRTC LAN-direct behavior depends on browser candidate privacy, mDNS, Wi-Fi mul
 
 A peer's copy is available only while that peer is online and reachable. If every device holding a file is offline, the file is temporarily unavailable. Browser quota exhaustion, site-data clearing, private browsing, and device shutdown can remove or hide replicas.
 
-See [DISTRIBUTED-LAN-BOARD.md](./DISTRIBUTED-LAN-BOARD.md) for the full proposal, consistency model, security requirements, and release gates.
+See [DISTRIBUTED-LAN-BOARD.md](./DISTRIBUTED-LAN-BOARD.md) for the full protocol, consistency model, security requirements, and release gates.
 
 ## Legacy Local Wi-Fi prototype (not target UX)
 
-The feature branch contains an earlier prototype in which one computer runs `apps/local-host` for local participant presence, join approval, and peer-addressed signaling. File bytes travel directly between browsers, but the host/helper requirement conflicts with the equal-peer website-only product goal. Keep this prototype isolated until the distributed board replaces it; do not present it as the final Local Wi-Fi design.
+The feature branch contains an earlier prototype in `apps/local-host` that required one computer to run a companion process. The current `/local` route no longer uses that helper.
 
 ## Security layers
 
 - WebRTC DataChannels use DTLS transport encryption.
 - The application uses AES-256-GCM chunk encryption and SHA-256 integrity checks.
+- Board peer keys are derived with HKDF from the board capability and stable peer IDs.
 - Signaling validates authorization, message schemas, SDP/ICE bounds, and per-client rates.
 - Board links are membership capabilities and must be treated as secrets; display names are not authentication.
-- File bytes must never enter the signaling service. Verify this with protocol tests.
-- Replicas are advertised only after content hashes are verified.
+- File bytes must never enter the signaling service. Integration tests reject binary frames and unexpected file-payload fields.
+- Replicas are advertised only after local chunk-manifest verification.
 - Deletion tombstones must prevent stale offline copies from reappearing in the shared catalogue.
 - Internet Sharing and the Distributed LAN Board use separate namespaces and transport policies. The local board must never silently use TURN.
 
 ## Release status
 
-The Distributed LAN Board is a design proposal only. The host/helper prototype is not equivalent to this target. Browser discovery, direct LAN connectivity, replication, catalogue consistency, multi-peer load, and real-device behavior remain unimplemented or unverified.
+The first distributed-board implementation is in the feature branch and `/local` now uses it. Typechecking and signaling integration tests are being run in CI. Real-device same-Wi-Fi WebRTC, cross-browser behavior, mobile lifecycle, durable catalogue persistence, robust replica repair, and 2/10/25/50-peer load tests remain outstanding. Do not treat this implementation as production-ready or deploy it to production before those gates pass.

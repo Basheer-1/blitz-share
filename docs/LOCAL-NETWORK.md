@@ -31,7 +31,7 @@ The link is a board discovery/bootstrap mechanism, not a host invitation. A brow
 - The signaling service must never accept or store file bytes. Binary WebSocket frames and unexpected file-payload fields are rejected.
 - WebRTC DataChannels carry file payloads directly between browsers. Local-board mode uses local-only ICE and must not silently fall back to TURN or cloud file relay.
 - Peer connections are selective and scheduled; do not create a full mesh.
-- Board catalogue state is currently in memory on the signaling process. When the service restarts, connected browsers re-advertise their verified local files.
+- The signaling process keeps a live in-memory catalogue, while each browser persists catalogue metadata and deletion tombstones in IndexedDB. After a restart, a returning browser restores tombstones first and then catalogue metadata with zero trusted replica claims; verified OPFS copies are re-advertised separately.
 - LAN-direct behavior depends on browser WebRTC candidate privacy/mDNS and router/AP behavior. Validate on actual target browsers and networks.
 
 ## Browser storage and availability

@@ -2,27 +2,23 @@
 
 This roadmap is directional; features are not complete until implemented and tested.
 
-- [x] Repository initialized.
-- [x] Next.js dark interface.
+- [x] Repository initialized and dark Next.js interface.
 - [x] WebSocket room signaling with origin allowlist and room limits.
-- [x] WebRTC peer connection lifecycle and direct-link room joining.
-- [x] DataChannel file transfer with chunking, backpressure, progress, and multi-file support.
-- [x] AES-256-GCM application-layer chunk encryption; key remains in the share URL fragment.
-- [x] Incremental chained SHA-256 verification and OPFS disk-backed receiving.
-- [x] Save-to-device flow using the File System Access API where supported.
-- [x] In-flight transfer cancellation from either peer, including partial receiver-file cleanup.
-- [x] Bounded automatic ICE restart attempts for transient peer-connection failures.
-- [x] Versioned OPFS checkpoints, startup validation, interrupted-transfer discovery, and safe discard.
-- [x] Resume handshake with sender source-prefix verification and receiver checkpoint validation.
-- [x] Per-role signaling reconnect capabilities, five-minute rejoin grace period, and bounded room lifetime.
-- [x] Short room codes, receiver-owned reconnect capability, DataChannel-only key exchange, and sender-side queued sends.
-- [x] Free Render signaling Blueprint, Vercel frontend deployment guide, secure WSS enforcement, and signaling keepalives.
-- [ ] TURN configuration and deployment hardening.\n- [ ] Local Wi-Fi mode: temporary LAN host, roomless participant lobby, peer-addressed local signaling, and direct WebRTC DataChannel transfer.\n- [ ] Local Wi-Fi 50-participant load and cross-browser security validation.
-- [x] Automated signaling role-authorization/rejoin tests and source-prefix hash-chain boundary tests.
-- [ ] Browser-level cryptographic, resume, and real-device/mobile crash-recovery testing.
-- [ ] Accessibility review, privacy documentation, and independent security review.
-- [ ] Create the Render signaling service and Vercel frontend project, configure origins/URL, and verify a live transfer.
-- [ ] Production deployment and operational monitoring.
+- [x] WebRTC peer lifecycle, room joining, and reconnect behavior.
+- [x] Chunked DataChannel transfer with backpressure, progress, multi-file support, and cancellation.
+- [x] AES-256-GCM chunk encryption and SHA-256 integrity verification.
+- [x] OPFS disk-backed receiving, checkpoints, and source-verified resume.
+- [x] Internet Sharing room-code flow and optional TURN fallback.
+- [x] Local Wi-Fi host/participant lobby, join approval, and peer-addressed signaling.
+- [x] Selective direct WebRTC sessions for Local Wi-Fi; no full mesh.
+- [x] Per-file receiver consent, transfer progress, and verified resume UI.
+- [x] Local helper signaling validation, message bounds, and per-client rate limiting.
+- [ ] Browser Local Network Access permission behavior and compatibility testing.
+- [ ] Real-device Local Wi-Fi transfer testing on desktop and mobile.
+- [ ] Local Wi-Fi load tests with 2, 10, 25, and 50 participants.
+- [ ] Automated local lobby lifecycle, peer authorization, disconnect, and transfer integration tests.
+- [ ] TURN deployment hardening and live cross-network transfer validation.
+- [ ] Accessibility review, privacy documentation, independent security review, and production monitoring.
 
 ## Milestones
 
@@ -30,13 +26,16 @@ This roadmap is directional; features are not complete until implemented and tes
 Project structure, initial UI, signaling service, and architecture/security documentation.
 
 ### v0.2 — Connected peers
-WebRTC negotiation, connection state, room lifecycle, direct-link joining, and bounded signaling rejoin. Implemented; still needs broad real-device validation.
+WebRTC negotiation, connection state, room lifecycle, direct-link joining, and bounded signaling rejoin. Implemented; broad real-device validation remains open.
 
 ### v0.3 — Transfer engine
-Chunked DataChannel transport, progress, backpressure, multi-file transfer, disk-backed receiving, save-to-device flow, and explicit cancellation. Implemented.
+Chunked DataChannel transport, progress, backpressure, multi-file transfer, disk-backed receiving, and save-to-device flow. Implemented.
 
 ### v0.4 — Privacy and resilience
-AES-256-GCM chunk encryption, fragment-only key exchange, incremental chained SHA-256 integrity checks, durable receiver checkpoints, and source-verified suffix resume are implemented. Independent security review, automated tamper tests, TURN, and real-world recovery testing remain open.
+AES-256-GCM chunk encryption, SHA-256 integrity checks, durable receiver checkpoints, and source-verified suffix resume. Independent security review and real-world recovery testing remain open.
+
+### v0.5 — Local Wi-Fi
+The first local implementation is in the feature branch. The website is served over HTTPS; a host-side companion helper handles local presence and signaling through browser Local Network permissions. File payloads remain direct between browsers. Browser compatibility and real-device tests are release gates.
 
 ### v1.0 — Production readiness
 TURN deployment, abuse controls, cross-browser/mobile testing, accessibility, privacy documentation, independent security review, and operational monitoring.

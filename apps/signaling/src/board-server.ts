@@ -18,6 +18,7 @@ const MAX_SIGNAL_BYTES = 48 * 1024;
 const PEER_TTL_MS = 75_000;
 const BOARD_TTL_MS = 24 * 60 * 60 * 1000;
 const DROP_IDLE_TTL_MS = 10 * 60 * 1000;
+const DROP_EPOCH = randomUUID();
 
 type FileRecord = {
   id: string;
@@ -223,7 +224,8 @@ export function attachBoardSignaling(server: WebSocketServer) {
           tombstones: [...board.tombstones.values()],
           version: board.version,
           dropMode: board.dropMode,
-          generation: board.generation
+          generation: board.generation,
+          dropEpoch: DROP_EPOCH
         });
         broadcast(board, { type: "peer-joined", peer: publicPeer(peer) }, peerId);
         return;

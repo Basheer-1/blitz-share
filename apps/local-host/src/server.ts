@@ -1,5 +1,5 @@
 import { createServer } from "node:https";
-import { readFileSync, existsSync, createReadStream } from "node:fs";
+import { readFileSync, existsSync, createReadStream, statSync } from "node:fs";
 import { resolve, extname, relative, sep } from "node:path";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { WebSocket, WebSocketServer } from "ws";
@@ -59,10 +59,15 @@ const server = createServer({
     res.writeHead(403); res.end("Forbidden"); return;
   }
   let selectedFile = file;
+  if (existsSync(selectedFile) && statSync(selectedFile).isDirectory()) selectedFile = resolve(selectedFile, "index.html");
   if (!existsSync(selectedFile)) {
-    const fallback = resolve(WEB_ROOT, "index.html");
-    if (!existsSync(fallback)) { res.writeHead(404); res.end("Not found"); return; }
-    selectedFile = fallback;
+    const htmlVariant = resolve(WEB_ROOT, `.${decodedPath}.html`);
+    if (existsSync(htmlVariant) && relative(WEB_ROOT, htmlVariant) !== "..") selectedFile = htmlVariant;
+    else {
+      const fallback = resolve(WEB_ROOT, "index.html");
+      if (!existsSync(fallback)) { res.writeHead(404); res.end("Not found"); return; }
+      selectedFile = fallback;
+    }
   }
   res.writeHead(200, {
     "content-type": mime[extname(selectedFile)] ?? "application/octet-stream",

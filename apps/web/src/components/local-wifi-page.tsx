@@ -13,6 +13,8 @@ export default function LocalWifiPage() {
   const clientRef = useRef<LocalLobbyClient | null>(null);
   const transferManagerRef = useRef<LocalTransferManager | null>(null);
   const pendingOffersRef = useRef<PendingFileConsent[]>([]);
+  const hostAddressRef = useRef("");
+  const hostPortRef = useRef(4443);
   const [name, setName] = useState("");
   const [joinToken, setJoinToken] = useState("");
   const [hostAddress, setHostAddress] = useState("");
@@ -41,7 +43,10 @@ export default function LocalWifiPage() {
     if (token) setJoinToken(token);
     if (isValidLocalHostAddress(inviteHost) && inviteHost !== "127.0.0.1") {
       setHostAddress(inviteHost);
-      setHostPort(Number.isInteger(invitePort) && invitePort > 0 && invitePort <= 65535 ? invitePort : 4443);
+      hostAddressRef.current = inviteHost;
+      const validPort = Number.isInteger(invitePort) && invitePort > 0 && invitePort <= 65535 ? invitePort : 4443;
+      setHostPort(validPort);
+      hostPortRef.current = validPort;
       setLocalHostReady(true);
     }
     return () => {
@@ -62,8 +67,8 @@ export default function LocalWifiPage() {
       case "host-ready": {
         const token = String(message.joinToken ?? "");
         const url = new URL(window.location.href);
-        url.searchParams.set("host", hostAddress);
-        url.searchParams.set("port", String(hostPort));
+        url.searchParams.set("host", hostAddressRef.current);
+        url.searchParams.set("port", String(hostPortRef.current));
         url.hash = new URLSearchParams({ join: token }).toString();
         setInviteUrl(url.toString());
         setRole("host");
@@ -149,14 +154,18 @@ export default function LocalWifiPage() {
   const startHost = async () => {
     setError("");
     try {
-      let selectedAddress = hostAddress;
+      let selectedAddress = hostAddressRef.current || hostAddress;
+      let selectedPort = hostPortRef.current;
       if (hostAddresses.length === 0) {
         setCheckingHost(true);
         const info = await discoverLocalHost();
         setHostAddresses(info.addresses);
         setHostPort(info.port);
+        selectedPort = info.port;
+        hostPortRef.current = info.port;
         selectedAddress = info.addresses[0].address;
         setHostAddress(selectedAddress);
+        hostAddressRef.current = selectedAddress;
         setLocalHostReady(true);
         setCheckingHost(false);
         if (info.addresses.length > 1) {
@@ -168,7 +177,7 @@ export default function LocalWifiPage() {
       const client = new LocalLobbyClient(handleMessage, setStatus);
       clientRef.current = client;
       setupTransferManager(client);
-      await client.startHost(name.trim(), hostPort);
+      await client.startHost(name.trim(), selectedPort);
     } catch (cause) {
       setCheckingHost(false);
       setError(cause instanceof Error ? cause.message : "Could not start the local host.");
@@ -244,7 +253,7 @@ export default function LocalWifiPage() {
               <>
                 <p className="mt-6 text-xs leading-5 text-slate-500">Run the Local Host helper on this computer. The first click detects its private network addresses; if more than one is found, choose the Wi-Fi interface before starting.</p>
                 {hostAddresses.length > 1 && <label className="mt-4 block text-xs text-slate-400">Host Wi-Fi/LAN address
-                  <select value={hostAddress} onChange={(event) => setHostAddress(event.target.value)} className="mt-2 w-full rounded-xl border border-white/10 bg-slate-950 px-4 py-3 text-sm text-white">
+                  <select value={hostAddress} onChange={(event) => { setHostAddress(event.target.value); hostAddressRef.current = event.target.value; }} className="mt-2 w-full rounded-xl border border-white/10 bg-slate-950 px-4 py-3 text-sm text-white">
                     {hostAddresses.map((item) => <option key={item.address} value={item.address}>{item.address} · {item.interface}</option>)}
                   </select>
                 </label>}

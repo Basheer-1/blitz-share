@@ -4,9 +4,12 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Check, Copy, Wifi, X } from "lucide-react";
 import { LocalLobbyClient, type LocalPeer, type LocalPending, type LocalMessage } from "@/lib/local-lobby";
+import { LocalTransferManager, type LocalTransferSessionView } from "@/lib/local-transfer";
+import { saveReceivedFile, type ReceivedFile } from "@/lib/p2p";
 
 export default function LocalWifiPage() {
   const clientRef = useRef<LocalLobbyClient | null>(null);
+  const transferManagerRef = useRef<LocalTransferManager | null>(null);
   const [name, setName] = useState("");
   const [joinToken, setJoinToken] = useState("");
   const [role, setRole] = useState<"idle" | "host" | "participant">("idle");
@@ -18,6 +21,9 @@ export default function LocalWifiPage() {
   const [copied, setCopied] = useState(false);
   const [localHostReady, setLocalHostReady] = useState(false);
   const [checkingHost, setCheckingHost] = useState(true);
+  const [transferSessions, setTransferSessions] = useState<LocalTransferSessionView[]>([]);
+  const [receivedFiles, setReceivedFiles] = useState<Array<{ id: string; file: ReceivedFile; peerName: string }>>([]);
+  const [savingFileId, setSavingFileId] = useState("");
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.hash.slice(1));
@@ -33,6 +39,12 @@ export default function LocalWifiPage() {
 
   const handleMessage = (message: LocalMessage) => {
     switch (message.type) {
+      case "signal": {
+        const fromId = String(message.fromId ?? "");
+        const fromName = peers.find((peer) => peer.id === fromId)?.name ?? "Local device";
+        transferManagerRef.current?.handleSignal(fromId, fromName, message.payload);
+        break;
+      }
       case "host-ready": {
         const token = String(message.joinToken ?? "");
         const url = new URL(window.location.href);
@@ -79,11 +91,24 @@ export default function LocalWifiPage() {
     }
   };
 
+  const setupTransferManager = (client: LocalLobbyClient) => {
+    transferManagerRef.current?.close();
+    transferManagerRef.current = new LocalTransferManager(
+      client,
+      setTransferSessions,
+      (file, session) => setReceivedFiles((current) => [...current, {
+        id: crypto.randomUUID(), file, peerName: session.peerName
+      }]),
+      setError
+    );
+  };
+
   const startHost = async () => {
     setError("");
     try {
       const client = new LocalLobbyClient(handleMessage, setStatus);
       clientRef.current = client;
+      setupTransferManager(client);
       await client.startHost(name.trim());
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not start the local host.");
@@ -97,6 +122,7 @@ export default function LocalWifiPage() {
     try {
       const client = new LocalLobbyClient(handleMessage, setStatus);
       clientRef.current = client;
+      setupTransferManager(client);
       await client.join(name.trim(), joinToken.trim());
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not join the local host.");
@@ -106,8 +132,12 @@ export default function LocalWifiPage() {
   };
 
   const disconnect = () => {
+    transferManagerRef.current?.close();
+    transferManagerRef.current = null;
     clientRef.current?.close();
     clientRef.current = null;
+    setTransferSessions([]);
+    setReceivedFiles([]);
     setRole("idle");
     setPeers([]);
     setPending([]);
@@ -183,14 +213,50 @@ export default function LocalWifiPage() {
             <div className="rounded-2xl border border-white/10 bg-white/[0.025] p-5">
               <div className="flex items-center justify-between"><h2 className="font-semibold">Participants</h2><span className="text-xs text-slate-500">{peers.length + (role === "host" ? 1 : 0)} connected</span></div>
               {role === "host" && <p className="mt-2 text-xs text-slate-500">{name} (host)</p>}
-              {peers.map((peer) => <div key={peer.id} className="mt-3 flex items-center gap-3 rounded-xl border border-white/10 bg-black/20 px-3 py-3 text-sm"><span className="size-2 rounded-full bg-lime-300" />{peer.name}{peer.kind === "host" ? " · host" : ""}</div>)}
+              {peers.map((peer) => {
+                const outgoing = transferSessions.find((session) => session.peerId === peer.id && session.role === "sender");
+                return <div key={peer.id} className="mt-3 rounded-xl border border-white/10 bg-black/20 p-3">
+                  <div className="flex items-center justify-between gap-3 text-sm"><span className="flex min-w-0 items-center gap-2 truncate"><span className="size-2 shrink-0 rounded-full bg-lime-300" />{peer.name}{peer.kind === "host" ? " · host" : ""}</span>
+                    {!outgoing && <button onClick={() => void transferManagerRef.current?.startSend(peer.id, peer.name).catch((cause) => setError(cause instanceof Error ? cause.message : "Could not connect to this device."))} className="shrink-0 rounded-lg bg-lime-300 px-3 py-2 text-xs font-semibold text-slate-950">Connect to send</button>}
+                  </div>
+                  {outgoing && <div className="mt-3 border-t border-white/10 pt-3">
+                    <p className="text-xs text-slate-400">{outgoing.status}</p>
+                    <label className="mt-3 inline-flex cursor-pointer items-center rounded-lg border border-lime-300/25 px-3 py-2 text-xs font-medium text-lime-200">
+                      Choose files
+                      <input type="file" multiple className="sr-only" disabled={outgoing.status !== "Connected — ready to transfer"} onChange={(event) => {
+                        const files = Array.from(event.currentTarget.files ?? []);
+                        event.currentTarget.value = "";
+                        if (files.length) void transferManagerRef.current?.sendFiles(outgoing.id, files).catch((cause) => setError(cause instanceof Error ? cause.message : "File transfer failed."));
+                      }} />
+                    </label>
+                    {outgoing.progress && <div className="mt-3">
+                      <div className="flex justify-between text-xs text-slate-500"><span>{outgoing.progress.fileName}</span><span>{outgoing.progress.total ? Math.round(outgoing.progress.sent / outgoing.progress.total * 100) : 100}%</span></div>
+                      <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full bg-lime-300" style={{ width: `${outgoing.progress.total ? outgoing.progress.sent / outgoing.progress.total * 100 : 100}%` }} /></div>
+                    </div>}
+                  </div>}
+                </div>;
+              })}
+              {peers.length === 0 && <p className="mt-3 text-sm text-slate-500">No other devices have joined yet.</p>}
             </div>
+            {receivedFiles.length > 0 && <div className="rounded-2xl border border-lime-300/20 bg-lime-300/[0.04] p-5">
+              <h2 className="font-semibold">Received files</h2>
+              {receivedFiles.map((item) => <div key={item.id} className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-black/20 p-3">
+                <div className="min-w-0"><p className="truncate text-sm">{item.file.name}</p><p className="mt-1 text-xs text-slate-500">From {item.peerName} · {(item.file.size / (1024 * 1024)).toFixed(2)} MB</p></div>
+                <button disabled={savingFileId === item.id} onClick={() => {
+                  setSavingFileId(item.id);
+                  void saveReceivedFile(item.file).then(() => setReceivedFiles((current) => current.filter((entry) => entry.id !== item.id)))
+                    .catch((cause) => setError(cause instanceof Error ? cause.message : "Could not save the received file."))
+                    .finally(() => setSavingFileId(""));
+                }} className="shrink-0 rounded-lg bg-lime-300 px-3 py-2 text-xs font-semibold text-slate-950 disabled:opacity-50">{savingFileId === item.id ? "Saving…" : "Save file"}</button>
+              </div>)}
+            </div>}
+            {transferSessions.filter((session) => session.role === "receiver").map((session) => <div key={session.id} className="rounded-xl border border-white/10 bg-white/[0.025] p-3 text-xs text-slate-400">Incoming direct connection from {session.peerName}: {session.status}</div>)}
             <button onClick={disconnect} className="flex items-center gap-2 text-xs text-slate-500 hover:text-white"><X size={14} /> Disconnect local lobby</button>
           </div>
         )}
 
         {error && <div role="alert" className="mt-5 rounded-xl border border-red-400/20 bg-red-400/[0.06] px-4 py-3 text-sm text-red-200">{error}</div>}
-        <div className="mt-8 rounded-xl border border-amber-300/15 bg-amber-300/[0.04] p-4 text-xs leading-5 text-amber-100/80">Preview: this milestone implements the local lobby only. Direct file-transfer connections and trusted HTTPS certificate setup are still in progress. Do not use this preview to transfer files yet.</div>
+        <div className="mt-8 rounded-xl border border-amber-300/15 bg-amber-300/[0.04] p-4 text-xs leading-5 text-amber-100/80">Local direct-transfer groundwork is now integrated in this preview. Use only on a trusted local HTTPS setup; certificate setup and real-device interoperability testing remain release blockers.</div>
       </section>
     </main>
   );

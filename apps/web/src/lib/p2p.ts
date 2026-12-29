@@ -425,7 +425,7 @@ export class P2PSession {
     if (typeof data === "string") {
       let messageType: string | null = null;
       try {
-        const message = JSON.parse(data) as { type: string; transferId?: string; name?: string; size?: number; mimeType?: string; sha256Chain?: string; offset?: number; hashChain?: string; checkpoints?: unknown };
+        const message = JSON.parse(data) as { type: string; transferId?: string; name?: string; size?: number; mimeType?: string; sha256Chain?: string; offset?: number; hashChain?: string; checkpoints?: unknown; key?: string };
         messageType = message.type;
         if (message.type === "session-key" && this.options.role === "receiver" && typeof message.key === "string") {
           this.options.encryptionKey = await importTransferKey(message.key);
@@ -561,10 +561,12 @@ export class P2PSession {
     }
 
     if (!this.incoming || !this.receiveWriter) return;
+    const encryptionKey = this.options.encryptionKey;
+    if (!encryptionKey) throw new Error("The sender has not established the secure transfer key.");
     if (data.byteLength <= GCM_IV_SIZE + 16) throw new Error("Encrypted chunk is too small.");
     const iv = data.slice(0, GCM_IV_SIZE);
     const ciphertext = data.slice(GCM_IV_SIZE);
-    const plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, this.options.encryptionKey, ciphertext);
+    const plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, encryptionKey, ciphertext);
     if (this.incoming.received + plaintext.byteLength > this.incoming.size) {
       await this.discardIncoming();
       this.options.onProgress(null);
@@ -654,11 +656,12 @@ export class P2PSession {
     if (this.sessionKeyReady && this.channel?.readyState === "open") return Promise.resolve();
     if (this.closed) return Promise.reject(new Error("Session was disconnected."));
     return new Promise<void>((resolve, reject) => {
+      let finish: () => void = () => undefined;
       const timeout = window.setTimeout(() => {
         this.transferReadyWaiters = this.transferReadyWaiters.filter((waiter) => waiter.resolve !== finish);
         reject(new Error("No receiver connected in time. Keep the receiver page open and try again."));
       }, timeoutMs);
-      const finish = () => {
+      finish = () => {
         window.clearTimeout(timeout);
         resolve();
       };

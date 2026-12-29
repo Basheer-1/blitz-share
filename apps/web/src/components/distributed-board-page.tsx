@@ -130,6 +130,15 @@ export default function DistributedBoardPage() {
         try {
           const stored = await getStoredBoardFile(boardId, local.id);
           await managerRef.current?.sendFile(peer.id, peer.name, stored.file, local.id);
+          const confirmationDeadline = Date.now() + 30_000;
+          while (Date.now() < confirmationDeadline) {
+            const current = filesRef.current.find((file) => file.id === local.id);
+            if (current?.replicaPeerIds.includes(peer.id)) break;
+            await new Promise((resolve) => window.setTimeout(resolve, 250));
+          }
+          if (!filesRef.current.find((file) => file.id === local.id)?.replicaPeerIds.includes(peer.id)) {
+            throw new Error(`${peer.name} received the transfer but did not confirm a verified local replica.`);
+          }
         } catch (cause) {
           replicationAttemptsRef.current.delete(attemptKey);
           setError(cause instanceof Error ? cause.message : `Could not replicate ${local.name}.`);

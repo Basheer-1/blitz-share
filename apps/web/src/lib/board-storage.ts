@@ -255,7 +255,14 @@ export async function storeBoardTombstones(boardId: string, tombstones: StoredBo
     const transaction = database.transaction("tombstones", "readwrite");
     const store = transaction.objectStore("tombstones");
     for (const tombstone of valid) {
-      store.put({ ...tombstone, boardId, key: `${boardId}:${tombstone.fileId}` } satisfies PersistedTombstone);
+      const key = `${boardId}:${tombstone.fileId}`;
+      const request = store.get(key);
+      request.onsuccess = () => {
+        const existing = request.result as PersistedTombstone | undefined;
+        if (!existing || tombstone.version >= existing.version) {
+          store.put({ ...tombstone, boardId, key } satisfies PersistedTombstone);
+        }
+      };
     }
     await new Promise<void>((resolve, reject) => {
       transaction.oncomplete = () => resolve();

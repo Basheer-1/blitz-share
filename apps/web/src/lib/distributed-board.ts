@@ -66,6 +66,27 @@ export function getPersistentPeerId() {
   }
   return peerId;
 }
+function batchPayloads<T>(type: string, field: string, items: T[], maxItems = 100): T[][] {
+  const batches: T[][] = [];
+  let current: T[] = [];
+  for (const item of items) {
+    const candidate = [...current, item];
+    const payload = { type, [field]: candidate };
+    const size = new TextEncoder().encode(JSON.stringify(payload)).byteLength;
+    if (candidate.length > maxItems || size > 48 * 1024) {
+      if (current.length === 0) throw new Error("A board metadata entry exceeds the signaling message limit.");
+      batches.push(current);
+      current = [item];
+      const singleSize = new TextEncoder().encode(JSON.stringify({ type, [field]: current })).byteLength;
+      if (singleSize > 48 * 1024) throw new Error("A board metadata entry exceeds the signaling message limit.");
+    } else {
+      current = candidate;
+    }
+  }
+  if (current.length) batches.push(current);
+  return batches;
+}
+
 function getBoardSignalingUrl() {
   const configured = process.env.NEXT_PUBLIC_SIGNALING_URL;
   if (!configured) throw new Error("Signaling server is not configured. Set NEXT_PUBLIC_SIGNALING_URL.");
@@ -212,22 +233,22 @@ export class DistributedBoardClient {
   }
 
   restoreTombstones(tombstones: Array<{ fileId: string; version: number; deletedAt: number; deletedBy: string }>) {
-    for (let offset = 0; offset < tombstones.length; offset += 200) {
-      this.send({ type: "restore-tombstones", tombstones: tombstones.slice(offset, offset + 200) });
+    for (const batch of batchPayloads("restore-tombstones", "tombstones", tombstones, 200)) {
+      this.send({ type: "restore-tombstones", tombstones: batch });
     }
   }
   restoreCatalogue(files: BoardFileRecord[]) {
-    for (let offset = 0; offset < files.length; offset += 100) {
-      const batch = files.slice(offset, offset + 100).map(({ id, name, size, mimeType, sha256, createdAt, createdBy, version }) =>
-        ({ id, name, size, mimeType, sha256, createdAt, createdBy, version }));
+    const entries = files.map(({ id, name, size, mimeType, sha256, createdAt, createdBy, version }) =>
+      ({ id, name, size, mimeType, sha256, createdAt, createdBy, version }));
+    for (const batch of batchPayloads("restore-catalogue", "files", entries)) {
       this.send({ type: "restore-catalogue", files: batch });
     }
   }
   publishFiles(files: Array<{ id: string; name: string; size: number; mimeType: string; sha256: string }>) {
-    for (let offset = 0; offset < files.length; offset += 100) {
-      const batch = files.slice(offset, offset + 100).map((file) => ({
-        fileId: file.id, name: file.name, size: file.size, mimeType: file.mimeType, sha256: file.sha256
-      }));
+    const entries = files.map((file) => ({
+      fileId: file.id, name: file.name, size: file.size, mimeType: file.mimeType, sha256: file.sha256
+    }));
+    for (const batch of batchPayloads("publish-files", "files", entries)) {
       this.send({ type: "publish-files", files: batch });
     }
   }
@@ -235,8 +256,8 @@ export class DistributedBoardClient {
     this.publishFiles([file]);
   }
   syncReplicas(replicas: Array<{ fileId: string; available: boolean }>) {
-    for (let offset = 0; offset < replicas.length; offset += 100) {
-      this.send({ type: "replica-batch", replicas: replicas.slice(offset, offset + 100) });
+    for (const batch of batchPayloads("replica-batch", "replicas", replicas)) {
+      this.send({ type: "replica-batch", replicas: batch });
     }
   }
   advertiseReplica(fileId: string) { this.send({ type: "replica-ready", fileId }); }

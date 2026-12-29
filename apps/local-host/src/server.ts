@@ -100,7 +100,7 @@ function notifyRoster() {
   if (!session) return;
   const peers = roster();
   send(session.host, { type: "roster", peers, pending: [...session.pending.values()].map(({ client, requestedAt }) => ({ id: client.id, name: client.name, requestedAt })) });
-  for (const peer of session.participants.values()) send(peer, { type: "roster", peers: peers.filter((p) => p.id !== peer.id) });
+  for (const peer of session.participants.values()) send(peer, { type: "roster", peers: [{ id: session.host.id, name: session.host.name, kind: "host" }, ...peers.filter((p) => p.id !== peer.id)] });
 }
 function removeClient(client: Client) {
   if (!session) return;
@@ -133,7 +133,7 @@ wss.on("connection", (socket) => {
       if (typeof data.name !== "string" || !data.name.trim() || data.name.length > 48) { socket.close(1008, "Enter a valid host name"); return; }
       client.kind = "host"; client.name = data.name.trim();
       session = { id: randomUUID(), host: client, hostToken: token(), joinToken: token(), participants: new Map(), pending: new Map(), touchedAt: Date.now() };
-      send(client, { type: "host-ready", sessionId: session.id, hostToken: session.hostToken, joinToken: session.joinToken });
+      send(client, { type: "host-ready", sessionId: session.id, hostPeerId: client.id, hostToken: session.hostToken, joinToken: session.joinToken });
       return;
     }
     if (data.type === "join") {
@@ -158,7 +158,7 @@ wss.on("connection", (socket) => {
       if (!pending) return;
       session.pending.delete(peerId);
       session.participants.set(peerId, pending.client);
-      send(pending.client, { type: "joined", peerId, peers: roster().filter((p) => p.id !== peerId) });
+      send(pending.client, { type: "joined", peerId, peers: [{ id: session.host.id, name: session.host.name, kind: "host" }, ...roster().filter((p) => p.id !== peerId)] });
       for (const peer of session.participants.values()) if (peer.id !== peerId) send(peer, { type: "peer-joined", peer: { id: peerId, name: pending.client.name } });
       notifyRoster();
       return;

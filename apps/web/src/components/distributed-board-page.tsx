@@ -175,17 +175,17 @@ export default function DistributedBoardPage() {
             clientRef.current?.restoreTombstones(durableTombstones);
             const deleted = new Set(durableTombstones.map((item) => item.fileId));
             const mergedCatalogue = new Map<string, BoardFileRecord>();
-            for (const file of [...joinedFiles, ...durableCatalogue]) {
-              if (deleted.has(file.id)) continue;
-              const existing = mergedCatalogue.get(file.id);
-              if (!existing || file.version >= existing.version) mergedCatalogue.set(file.id, file);
+            for (const file of joinedFiles) {
+              if (!deleted.has(file.id)) mergedCatalogue.set(file.id, file);
+            }
+            for (const file of durableCatalogue) {
+              if (!deleted.has(file.id) && !mergedCatalogue.has(file.id)) {
+                // A browser-persisted record restores metadata only; no old replica claim is trusted.
+                mergedCatalogue.set(file.id, { ...file, replicaPeerIds: [] });
+              }
             }
             const localPeerId = getPersistentPeerId();
-            const restoredFiles = [...mergedCatalogue.values()].map((file) => ({
-              ...file,
-              replicaPeerIds: file.replicaPeerIds.filter((id) =>
-                id === localPeerId || joinedPeers.some((peer) => peer.id === id))
-            }));
+            const restoredFiles = [...mergedCatalogue.values()];
             updateFiles(() => restoredFiles);
             clientRef.current?.restoreCatalogue(restoredFiles);
             const localFiles = await listStoredBoardFiles(boardId);

@@ -45,7 +45,7 @@ Open the local HTTPS hostname on the host computer, then use the Local Wi-Fi pag
 
 - The local lobby supports one host, join approval, participant presence, and peer-addressed signaling.
 - The `/local` page now creates selective WebRTC peer sessions and supports encrypted direct file transfer with per-file receiver approval, progress, and saving received files.
-- Resume/checkpoint recovery is not yet exposed in the Local Wi-Fi UI.
+- The Local Wi-Fi UI exposes interrupted-transfer checkpoints and verified resume, with receiver approval before restoring a checkpoint.
 - Trusted TLS certificate issuance for private LAN addresses is unresolved. The helper will not start without a certificate trusted by every participating browser; this is a release blocker.
 - Real-device end-to-end transfer and multi-participant load tests have not yet passed.
 - Do not expose this service to the public internet.

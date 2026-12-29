@@ -128,7 +128,7 @@ export function attachBoardSignaling(server: WebSocketServer) {
       if (now - windowStarted >= 10_000) { windowStarted = now; messageCount = 0; }
       messageCount += 1;
       const rawBytes = Array.isArray(raw) ? raw.reduce((total, part) => total + part.byteLength, 0) : raw.byteLength;
-      if (messageCount > 120 || isBinary || rawBytes > MAX_MESSAGE_BYTES) {
+      if (messageCount > 240 || isBinary || rawBytes > MAX_MESSAGE_BYTES) {
         fail(socket, "Rate or message policy exceeded", 1008);
         return;
       }

@@ -402,13 +402,14 @@ export default function DistributedBoardPage() {
               {files.length === 0 ? <div className="mt-5 rounded-xl border border-dashed border-white/10 p-8 text-center text-sm text-slate-500">Nothing here yet. Drop a file to share it with this network.</div> : (
                 <div className="mt-4 divide-y divide-white/10">
                   {files.map((file) => {
+                    const canDownload = file.replicaPeerIds.includes(peerId) || peers.some((peer) => file.replicaPeerIds.includes(peer.id));
                     return <div key={file.id} className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center">
                       <div className="flex min-w-0 flex-1 items-center gap-3">
                         <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-white/[0.05] text-slate-300"><FileIcon size={18} /></span>
-                        <div className="min-w-0"><p className="truncate text-sm font-medium text-slate-100">{file.name}</p><p className="mt-1 text-xs text-slate-500">{formatSize(file.size)}</p></div>
+                        <div className="min-w-0"><p className="truncate text-sm font-medium text-slate-100">{file.name}</p><p className="mt-1 text-xs text-slate-500">{formatSize(file.size)}{canDownload ? "" : " · temporarily unavailable"}</p></div>
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
-                        <button onClick={() => void downloadFile(file)} disabled={busyFiles.includes(file.id)} aria-label={`Download ${file.name}`} className="rounded-lg border border-white/10 p-2.5 text-slate-300 hover:bg-white/5 disabled:opacity-40"><Download size={15} /></button>
+                        <button onClick={() => void downloadFile(file)} disabled={busyFiles.includes(file.id) || !canDownload} aria-label={`Download ${file.name}`} className="rounded-lg border border-white/10 p-2.5 text-slate-300 hover:bg-white/5 disabled:opacity-40"><Download size={15} /></button>
                         <button onClick={() => removeFile(file)} aria-label={`Remove ${file.name}`} className="rounded-lg border border-red-400/20 p-2.5 text-red-200 hover:bg-red-400/10"><Trash2 size={15} /></button>
                       </div>
                     </div>;

@@ -39,6 +39,7 @@ export default function DistributedBoardPage() {
   const boardIdRef = useRef("");
   const peersRef = useRef<BoardPeer[]>([]);
   const expectedRequestsRef = useRef(new Set<string>());
+  const pendingOfferRef = useRef<PendingOffer | null>(null);
   const replicationAttemptsRef = useRef(new Set<string>());
   const replicationInFlightRef = useRef(new Set<string>());
   const [invitation, setInvitation] = useState<ReturnType<typeof readBoardInvitation>>(null);
@@ -48,6 +49,7 @@ export default function DistributedBoardPage() {
   const [peers, setPeers] = useState<BoardPeer[]>([]);
   const [files, setFiles] = useState<BoardFileRecord[]>([]);
   const [status, setStatus] = useState("Not connected");
+  const [connected, setConnected] = useState(false);
   const [error, setError] = useState("");
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState("");
@@ -63,7 +65,7 @@ export default function DistributedBoardPage() {
     return () => {
       managerRef.current?.close();
       clientRef.current?.close();
-      if (pendingOffer) pendingOffer.resolve(false);
+      pendingOfferRef.current?.resolve(false);
     };
   }, []);
 
@@ -105,7 +107,9 @@ export default function DistributedBoardPage() {
       return Promise.resolve(true);
     }
     return new Promise<boolean>((resolve) => {
-      setPendingOffer({ id: crypto.randomUUID(), peerName, offer, resolve });
+      const pending = { id: crypto.randomUUID(), peerName, offer, resolve };
+      pendingOfferRef.current = pending;
+      setPendingOffer(pending);
     });
   };
 
@@ -221,7 +225,10 @@ export default function DistributedBoardPage() {
       boardToken: board.boardToken,
       name: displayName.trim(),
       onEvent: handleBoardEvent,
-      onStatus: setStatus,
+      onStatus: (value) => {
+        setStatus(value);
+        if (value.startsWith("Board connection closed")) setConnected(false);
+      },
       onError: setError
     });
     boardIdRef.current = board.boardId;
@@ -239,9 +246,11 @@ export default function DistributedBoardPage() {
     managerRef.current = manager;
     try {
       await client.connect();
+      setConnected(true);
       setPeerId(getPersistentPeerId());
       setInviteUrl(getBoardInviteUrl(board.boardId, board.boardToken));
     } catch (cause) {
+      setConnected(false);
       manager.close();
       client.close();
       managerRef.current = null;
@@ -265,6 +274,7 @@ export default function DistributedBoardPage() {
   };
 
   const disconnect = () => {
+    setConnected(false);
     managerRef.current?.close();
     managerRef.current = null;
     boardIdRef.current = "";
@@ -331,7 +341,8 @@ export default function DistributedBoardPage() {
   };
 
   const resolveOffer = (accepted: boolean) => {
-    pendingOffer?.resolve(accepted);
+    pendingOfferRef.current?.resolve(accepted);
+    pendingOfferRef.current = null;
     setPendingOffer(null);
   };
 
@@ -345,7 +356,7 @@ export default function DistributedBoardPage() {
     }
   };
 
-  const isConnected = Boolean(clientRef.current && inviteUrl);
+  const isConnected = connected;
   const onlineReplicaCount = (file: BoardFileRecord) =>
     file.replicaPeerIds.filter((id) => id === peerId || peers.some((peer) => peer.id === id)).length;
 

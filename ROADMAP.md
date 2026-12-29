@@ -15,7 +15,7 @@ This roadmap is directional; features are not complete until implemented and tes
 - [x] Selective local-only WebRTC peer transport and bidirectional file requests (real-device LAN validation remains open).
 - [x] OPFS browser-local file store, quota checks, and SHA-256 chunk-manifest verification.
 - [x] Receiver-approved second-copy transfer with server-visible verified-replica acknowledgement.
-- [ ] Reliable multi-peer replica repair after storage eviction, quota changes, and peer churn.
+- [ ] Complete multi-peer replica repair after silent storage eviction, quota changes, and peer churn (missing/corrupt claims can now be withdrawn and corrupt files can be replaced on verified receive).
 - [x] Versioned catalogue updates and deletion tombstones, with per-browser IndexedDB persistence and reconnect restoration.
 - [ ] Browser permission/compatibility testing on Chrome desktop/Android, Brave, Edge, Firefox, and Safari.
 - [ ] Real-device LAN transfer, peer churn, storage eviction, and offline/online recovery tests.

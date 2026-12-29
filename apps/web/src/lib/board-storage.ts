@@ -208,3 +208,79 @@ export async function listStoredBoardFiles(boardId: string): Promise<StoredBoard
   }
   return records.sort((a, b) => b.storedAt - a.storedAt);
 }
+
+
+export type StoredBoardTombstone = {
+  fileId: string;
+  version: number;
+  deletedAt: number;
+  deletedBy: string;
+};
+
+type PersistedTombstone = StoredBoardTombstone & { key: string; boardId: string };
+const BOARD_STATE_DB = "blitz-share-board-state";
+const BOARD_STATE_VERSION = 1;
+
+function openBoardStateDb(): Promise<IDBDatabase> {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open(BOARD_STATE_DB, BOARD_STATE_VERSION);
+    request.onupgradeneeded = () => {
+      const database = request.result;
+      if (!database.objectStoreNames.contains("tombstones")) {
+        database.createObjectStore("tombstones", { keyPath: "key" });
+      }
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error ?? new Error("Could not open local board metadata storage."));
+    request.onblocked = () => reject(new Error("Local board metadata storage is blocked by another tab."));
+  });
+}
+
+function isValidTombstone(value: unknown): value is StoredBoardTombstone {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const item = value as Partial<StoredBoardTombstone>;
+  return typeof item.fileId === "string" && UUID_PATTERN.test(item.fileId) &&
+    Number.isSafeInteger(item.version) && (item.version ?? 0) > 0 &&
+    Number.isSafeInteger(item.deletedAt) && (item.deletedAt ?? 0) > 0 &&
+    typeof item.deletedBy === "string" && UUID_PATTERN.test(item.deletedBy);
+}
+
+export async function storeBoardTombstones(boardId: string, tombstones: StoredBoardTombstone[]) {
+  if (!BOARD_ID_PATTERN.test(boardId)) throw new Error("Invalid board identifier.");
+  const valid = tombstones.filter(isValidTombstone);
+  if (valid.length !== tombstones.length) throw new Error("Board deletion history failed validation.");
+  if (valid.length === 0) return;
+  const database = await openBoardStateDb();
+  try {
+    const transaction = database.transaction("tombstones", "readwrite");
+    const store = transaction.objectStore("tombstones");
+    for (const tombstone of valid) {
+      store.put({ ...tombstone, boardId, key: `${boardId}:${tombstone.fileId}` } satisfies PersistedTombstone);
+    }
+    await new Promise<void>((resolve, reject) => {
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error ?? new Error("Could not persist board deletion history."));
+      transaction.onabort = () => reject(transaction.error ?? new Error("Board deletion history transaction was aborted."));
+    });
+  } finally {
+    database.close();
+  }
+}
+
+export async function listBoardTombstones(boardId: string): Promise<StoredBoardTombstone[]> {
+  if (!BOARD_ID_PATTERN.test(boardId)) throw new Error("Invalid board identifier.");
+  const database = await openBoardStateDb();
+  try {
+    const transaction = database.transaction("tombstones", "readonly");
+    const request = transaction.objectStore("tombstones").getAll();
+    const values = await new Promise<PersistedTombstone[]>((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result as PersistedTombstone[]);
+      request.onerror = () => reject(request.error ?? new Error("Could not read board deletion history."));
+    });
+    return values.filter((item) => item.boardId === boardId && isValidTombstone(item))
+      .map(({ fileId, version, deletedAt, deletedBy }) => ({ fileId, version, deletedAt, deletedBy }))
+      .sort((a, b) => a.version - b.version);
+  } finally {
+    database.close();
+  }
+}

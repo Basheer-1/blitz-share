@@ -6,7 +6,7 @@ This small companion helper runs on the sender/host computer. It provides local 
 
 - Node.js 22 or newer.
 - Host computer and participants connected to the same reachable Wi-Fi/LAN.
-- A browser that supports Local Network Access permissions for WebSocket connections from a secure website. Chromium-based browsers with the Local Network Access feature are the initial target; test other browsers before relying on them.
+- A secure Chromium-based browser with Local Network Access permission support for WebSocket connections (Chrome 147+ is the documented baseline for WebSocket gating). Brave and Edge should be tested on their installed versions; do not assume identical rollout timing. Firefox and Safari are not release targets until separately tested.
 
 ## Build
 

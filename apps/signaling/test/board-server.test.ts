@@ -283,3 +283,37 @@ test("browser-persisted catalogue metadata rebuilds a fresh coordinator without 
   restoringPeer.socket.close();
   returning.socket.close();
 });
+
+
+test("batched local file manifests are published to every board participant", async () => {
+  const boardId = randomUUID().replace(/-/g, "");
+  const token = "m".repeat(43);
+  const owner = await joinBoard(boardId, token, "Owner");
+  const ownerPeerJoined = waitForMessage(owner.socket);
+  const publisher = await joinBoard(boardId, token, "Publisher");
+  assert.equal((await ownerPeerJoined).type, "peer-joined");
+
+  const ownerAdded = waitForMessage(owner.socket);
+  const publisherAdded = waitForMessage(publisher.socket);
+  const fileId = randomUUID();
+  publisher.socket.send(JSON.stringify({
+    type: "publish-files",
+    files: [{
+      fileId, name: "batch-upload.zip", size: 4096,
+      mimeType: "application/zip", sha256: "c".repeat(64)
+    }]
+  }));
+  assert.equal((await ownerAdded).type, "file-added");
+  const published = await publisherAdded;
+  assert.equal(published.type, "file-added");
+  assert.deepEqual((published.file as { replicaPeerIds: string[] }).replicaPeerIds, [String(publisher.response.peerId)]);
+
+  const returning = await joinBoard(boardId, token, "Returning");
+  const files = returning.response.files as Array<{ id: string }>;
+  assert.equal(files.length, 1);
+  assert.equal(files[0].id, fileId);
+
+  owner.socket.close();
+  publisher.socket.close();
+  returning.socket.close();
+});

@@ -3,7 +3,7 @@ services:
     name: blitz-share-signaling
     runtime: node
     plan: free
-    buildCommand: npm install && npm run build:signaling
+    buildCommand: npm install --include=dev && npm run build:signaling
     startCommand: npm run start --workspace @blitz-share/signaling
     healthCheckPath: /health
     autoDeploy: true

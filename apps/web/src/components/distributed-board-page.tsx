@@ -373,8 +373,8 @@ export default function DistributedBoardPage() {
     setStatus("Disconnected");
   };
 
-  const uploadFiles = async (selected: FileList | null) => {
-    if (!selected) return;
+  const uploadFiles = async (selected: File[] | null) => {
+    if (!selected?.length) return;
     const boardId = boardIdRef.current;
     const client = clientRef.current;
     if (!boardId || !client) {
@@ -496,7 +496,7 @@ export default function DistributedBoardPage() {
               <div className="flex items-center justify-between gap-3"><div><h2 className="font-semibold">Shared files</h2><p className="mt-1 text-xs text-slate-500">Visible to every connected board participant.</p></div>
                 <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-lime-300 px-4 py-2.5 text-xs font-semibold text-slate-950">
                   <FilePlus2 size={15} /> Upload files
-                  <input type="file" multiple className="sr-only" disabled={uploading} onChange={(event) => { const list = event.currentTarget.files; event.currentTarget.value = ""; void uploadFiles(list); }} />
+                  <input type="file" multiple className="sr-only" disabled={uploading} onChange={(event) => { const list = event.currentTarget.files ? Array.from(event.currentTarget.files) : []; event.currentTarget.value = ""; void uploadFiles(list); }} />
                 </label>
               </div>
               {uploadProgress && <p className="mt-3 flex items-center gap-2 text-xs text-lime-200"><LoaderCircle size={14} className="animate-spin" />{uploadProgress}</p>}

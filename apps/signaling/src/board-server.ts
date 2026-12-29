@@ -47,7 +47,7 @@ type Board = {
   version: number;
   touchedAt: number;
 };
-type BoardClient = { boardId: string; peerId: string; socket: WebSocket };
+type BoardClient = { boardId: string; peerId: string };
 
 const boards = new Map<string, Board>();
 const clients = new WeakMap<WebSocket, BoardClient>();
@@ -108,7 +108,8 @@ export function attachBoardSignaling(server: WebSocketServer) {
       const now = Date.now();
       if (now - windowStarted >= 10_000) { windowStarted = now; messageCount = 0; }
       messageCount += 1;
-      if (messageCount > 120 || isBinary || raw.byteLength > MAX_MESSAGE_BYTES) {
+      const rawBytes = Array.isArray(raw) ? raw.reduce((total, part) => total + part.byteLength, 0) : raw.byteLength;
+      if (messageCount > 120 || isBinary || rawBytes > MAX_MESSAGE_BYTES) {
         fail(socket, "Rate or message policy exceeded", 1008);
         return;
       }

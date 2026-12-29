@@ -155,7 +155,7 @@ export async function storeReceivedBoardFile(
     await removeBoardFileArtifacts(boardId, fileId);
   }
 
-  let stored: StoredBoardFile;
+  let stored: StoredBoardFile | null = null;
   if (existingRecord) {
     if (existingRecord.sha256 !== expectedSha256.toLowerCase()) {
       throw new Error("The existing local copy does not match the board's published content manifest.");
@@ -169,7 +169,7 @@ export async function storeReceivedBoardFile(
     }
   }
 
-  if (!existingRecord) {
+  if (!stored) {
     const source = await received.handle.getFile();
     const normalized = new File([source], received.name, { type: received.mimeType });
     stored = await storeBoardFile(boardId, normalized, fileId);
@@ -185,6 +185,7 @@ export async function storeReceivedBoardFile(
     await root.removeEntry(received.storageName).catch(() => undefined);
     await root.removeEntry(received.checkpointName).catch(() => undefined);
   }
+  if (!stored) throw new Error("The received board file could not be stored.");
   return stored;
 }
 

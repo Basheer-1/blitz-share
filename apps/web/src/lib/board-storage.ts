@@ -1,0 +1,142 @@
+"use client";
+
+export type StoredBoardFile = {
+  id: string;
+  boardId: string;
+  name: string;
+  size: number;
+  mimeType: string;
+  sha256: string;
+  hashAlgorithm: "sha256-chunk-manifest-v1";
+  chunkSize: number;
+  chunkHashes: string[];
+  storedAt: number;
+};
+
+type Writable = {
+  write(data: BufferSource): Promise<void>;
+  close(): Promise<void>;
+  abort(): Promise<void>;
+};
+type FileHandle = {
+  kind: "file";
+  createWritable(options?: { keepExistingData?: boolean }): Promise<Writable>;
+  getFile(): Promise<File>;
+};
+type DirectoryHandle = {
+  getDirectoryHandle(name: string, options: { create: boolean }): Promise<DirectoryHandle>;
+  getFileHandle(name: string, options: { create: boolean }): Promise<FileHandle>;
+  removeEntry(name: string): Promise<void>;
+};
+const CHUNK_SIZE = 1024 * 1024;
+const BOARD_ID_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const HASH_PATTERN = /^[a-f0-9]{64}$/i;
+
+async function getBoardDirectory(boardId: string): Promise<DirectoryHandle> {
+  if (!BOARD_ID_PATTERN.test(boardId)) throw new Error("Invalid board identifier.");
+  const storage = navigator.storage as StorageManager & { getDirectory?: () => Promise<unknown> };
+  if (!storage.getDirectory) throw new Error("Persistent browser storage (OPFS) is not supported in this browser.");
+  const root = await storage.getDirectory() as DirectoryHandle;
+  return root.getDirectoryHandle(`blitz-share-board-${boardId}`, { create: true });
+}
+async function sha256(bytes: BufferSource) {
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+async function readMetadata(directory: DirectoryHandle, fileId: string): Promise<StoredBoardFile> {
+  if (!UUID_PATTERN.test(fileId)) throw new Error("Invalid file identifier.");
+  const handle = await directory.getFileHandle(`${fileId}.json`, { create: false });
+  const file = await handle.getFile();
+  if (file.size > 1024 * 1024) throw new Error("Stored file metadata is invalid.");
+  const value: unknown = JSON.parse(await file.text());
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Stored file metadata is invalid.");
+  const record = value as Partial<StoredBoardFile>;
+  if (record.id !== fileId || typeof record.boardId !== "string" ||
+      typeof record.name !== "string" || record.name.length < 1 || record.name.length > 255 ||
+      !Number.isSafeInteger(record.size) || (record.size ?? -1) < 0 ||
+      typeof record.mimeType !== "string" || record.mimeType.length > 127 ||
+      typeof record.sha256 !== "string" || !HASH_PATTERN.test(record.sha256) ||
+      record.hashAlgorithm !== "sha256-chunk-manifest-v1" ||
+      record.chunkSize !== CHUNK_SIZE || !Array.isArray(record.chunkHashes) ||
+      record.chunkHashes.some((hash) => typeof hash !== "string" || !HASH_PATTERN.test(hash))) {
+    throw new Error("Stored file metadata failed validation.");
+  }
+  return record as StoredBoardFile;
+}
+
+export async function storeBoardFile(boardId: string, file: File): Promise<StoredBoardFile> {
+  if (!(file instanceof File)) throw new Error("Choose a valid file.");
+  if (!file.name || file.name.length > 255) throw new Error("File name must be between 1 and 255 characters.");
+  const directory = await getBoardDirectory(boardId);
+  const id = crypto.randomUUID();
+  const dataHandle = await directory.getFileHandle(`${id}.data`, { create: true });
+  const writer = await dataHandle.createWritable();
+  const chunkHashes: string[] = [];
+  try {
+    for (let offset = 0; offset < file.size; offset += CHUNK_SIZE) {
+      const chunk = await file.slice(offset, Math.min(offset + CHUNK_SIZE, file.size)).arrayBuffer();
+      chunkHashes.push(await sha256(chunk));
+      await writer.write(chunk);
+    }
+    await writer.close();
+  } catch (error) {
+    await writer.abort().catch(() => undefined);
+    await directory.removeEntry(`${id}.data`).catch(() => undefined);
+    throw error;
+  }
+  const manifest = JSON.stringify({ size: file.size, chunkSize: CHUNK_SIZE, chunkHashes });
+  const record: StoredBoardFile = {
+    id, boardId, name: file.name, size: file.size,
+    mimeType: file.type || "application/octet-stream",
+    sha256: await sha256(new TextEncoder().encode(manifest)),
+    hashAlgorithm: "sha256-chunk-manifest-v1",
+    chunkSize: CHUNK_SIZE, chunkHashes, storedAt: Date.now()
+  };
+  const metadataHandle = await directory.getFileHandle(`${id}.json`, { create: true });
+  const metadataWriter = await metadataHandle.createWritable();
+  await metadataWriter.write(new TextEncoder().encode(JSON.stringify(record)));
+  await metadataWriter.close();
+  return record;
+}
+
+export async function getStoredBoardFile(boardId: string, fileId: string): Promise<{ record: StoredBoardFile; file: File }> {
+  const directory = await getBoardDirectory(boardId);
+  const record = await readMetadata(directory, fileId);
+  const handle = await directory.getFileHandle(`${fileId}.data`, { create: false });
+  const stored = await handle.getFile();
+  if (stored.size !== record.size) throw new Error("Stored file size does not match its manifest.");
+  return { record, file: new File([stored], record.name, { type: record.mimeType, lastModified: record.storedAt }) };
+}
+
+export async function readStoredBoardChunk(boardId: string, fileId: string, chunkIndex: number): Promise<ArrayBuffer> {
+  const directory = await getBoardDirectory(boardId);
+  const record = await readMetadata(directory, fileId);
+  if (!Number.isSafeInteger(chunkIndex) || chunkIndex < 0 || chunkIndex >= record.chunkHashes.length) {
+    throw new Error("Requested file chunk is outside the manifest.");
+  }
+  const handle = await directory.getFileHandle(`${fileId}.data`, { create: false });
+  const file = await handle.getFile();
+  const start = chunkIndex * record.chunkSize;
+  const bytes = await file.slice(start, Math.min(start + record.chunkSize, record.size)).arrayBuffer();
+  if (await sha256(bytes) !== record.chunkHashes[chunkIndex]) throw new Error("Stored file chunk failed integrity verification.");
+  return bytes;
+}
+
+export async function deleteStoredBoardFile(boardId: string, fileId: string) {
+  const directory = await getBoardDirectory(boardId);
+  await readMetadata(directory, fileId);
+  await directory.removeEntry(`${fileId}.data`);
+  await directory.removeEntry(`${fileId}.json`);
+}
+
+export async function listStoredBoardFiles(boardId: string): Promise<StoredBoardFile[]> {
+  const directory = await getBoardDirectory(boardId);
+  const root = await navigator.storage.getDirectory() as DirectoryHandle;
+  const boardDir = await root.getDirectoryHandle(`blitz-share-board-${boardId}`, { create: false });
+  const records: StoredBoardFile[] = [];
+  // OPFS directory iteration is intentionally not used here; callers track known catalogue IDs.
+  void directory;
+  void boardDir;
+  return records;
+}

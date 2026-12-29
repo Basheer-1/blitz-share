@@ -72,8 +72,16 @@ export class BoardPeerManager {
           this.options.onError("Received an invalid shared-file request.");
           return;
         }
+        let stored: Awaited<ReturnType<typeof getStoredBoardFile>>;
         try {
-          const stored = await getStoredBoardFile(this.options.boardId, message.fileId);
+          stored = await getStoredBoardFile(this.options.boardId, message.fileId);
+        } catch (error) {
+          // The catalogue claim must be withdrawn if this browser no longer has a verified copy.
+          this.options.client.withdrawReplica(message.fileId);
+          this.options.onError(error instanceof Error ? error.message : "This browser no longer has a verified local copy.");
+          return;
+        }
+        try {
           await session.sendFiles([stored.file], stored.record.id);
           this.options.onStatus(peerId, `Sent ${stored.record.name}`);
         } catch (error) {

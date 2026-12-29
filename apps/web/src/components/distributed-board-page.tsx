@@ -246,7 +246,7 @@ export default function DistributedBoardPage() {
     let cancelled = false;
     const start = async () => {
       if (cancelled) return;
-      await connect("Device");
+      await connect();
     };
     void start();
     return () => { cancelled = true; };
@@ -254,7 +254,7 @@ export default function DistributedBoardPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const connect = async (displayName: string) => {
+  const connect = async () => {
     setError("");
     setStatus("Connecting to shared board…");
     const client = new DistributedBoardClient({
@@ -275,6 +275,8 @@ export default function DistributedBoardPage() {
       boardId: ANONYMOUS_DROP_ID,
       boardToken: ANONYMOUS_DROP_TOKEN,
       client,
+      onStatus: () => undefined,
+      onProgress: () => undefined,
       onReceived: (id, file) => { void handleReceived(id, file); },
       onIncomingOffer: askToAccept,
       onError: setError
@@ -379,14 +381,14 @@ export default function DistributedBoardPage() {
         ) : (
           <div className="mt-8 space-y-5">
             <div className="rounded-2xl border border-white/10 bg-white/[0.025] p-5">
-              <div className="flex items-center justify-between gap-3"><div><h2 className="font-semibold">Shared files</h2><p className="mt-1 text-xs text-slate-500">Visible to every connected board participant.</p></div>
+              <div className="flex items-center justify-between gap-3"><div><h2 className="font-semibold">Shared drop</h2><p className="mt-1 text-xs text-slate-500">Anyone on this network can add, download, or remove files.</p></div>
                 <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-lime-300 px-4 py-2.5 text-xs font-semibold text-slate-950">
                   <FilePlus2 size={15} /> Upload files
                   <input type="file" multiple className="sr-only" disabled={uploading} onChange={(event) => { const list = event.currentTarget.files ? Array.from(event.currentTarget.files) : []; event.currentTarget.value = ""; void uploadFiles(list); }} />
                 </label>
               </div>
               {uploadProgress && <p className="mt-3 flex items-center gap-2 text-xs text-lime-200"><LoaderCircle size={14} className="animate-spin" />{uploadProgress}</p>}
-              {files.length === 0 ? <div className="mt-5 rounded-xl border border-dashed border-white/10 p-8 text-center text-sm text-slate-500">No files yet. Upload the first file to this board.</div> : (
+              {files.length === 0 ? <div className="mt-5 rounded-xl border border-dashed border-white/10 p-8 text-center text-sm text-slate-500">Nothing here yet. Drop a file to share it with this network.</div> : (
                 <div className="mt-4 divide-y divide-white/10">
                   {files.map((file) => {
                     return <div key={file.id} className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center">

@@ -3,6 +3,7 @@ import { readFileSync, existsSync, createReadStream, statSync } from "node:fs";
 import { resolve, extname, relative, sep } from "node:path";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { WebSocket, WebSocketServer } from "ws";
+import { allowSignal, isValidPeerSignal } from "./protocol.js";
 
 const PORT = Number(process.env.LOCAL_PORT ?? 4443);
 const WEB_ROOT = resolve(process.env.LOCAL_WEB_ROOT ?? "../../web/out");
@@ -102,39 +103,7 @@ function sameSecret(a: unknown, b: string) {
   return left.length === right.length && timingSafeEqual(left, right);
 }
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
 
-function isValidPeerSignal(value: unknown): value is Record<string, unknown> {
-  if (!isRecord(value) || typeof value.kind !== "string") return false;
-  if (value.kind === "init") return typeof value.sessionId === "string" && UUID_PATTERN.test(value.sessionId);
-  if (value.kind !== "signal" || typeof value.sessionId !== "string" || !UUID_PATTERN.test(value.sessionId) ||
-      !isRecord(value.message) || typeof value.message.type !== "string") return false;
-  const message = value.message;
-  if (message.type === "offer" || message.type === "answer") {
-    return isRecord(message.payload) &&
-      message.payload.type === message.type &&
-      typeof message.payload.sdp === "string" &&
-      message.payload.sdp.length > 0 && message.payload.sdp.length <= 32 * 1024;
-  }
-  if (message.type === "ice") {
-    return isRecord(message.payload) &&
-      typeof message.payload.candidate === "string" &&
-      message.payload.candidate.length <= 4 * 1024;
-  }
-  return false;
-}
-
-function allowSignal(client: Client) {
-  const now = Date.now();
-  if (now - client.signalWindowStarted >= SIGNAL_RATE_WINDOW_MS) {
-    client.signalWindowStarted = now;
-    client.signalCount = 0;
-  }
-  client.signalCount += 1;
-  return client.signalCount <= SIGNAL_RATE_LIMIT;
-}
 function roster() {
   return session ? [...session.participants.values()].map(({ id, name }) => ({ id, name })) : [];
 }

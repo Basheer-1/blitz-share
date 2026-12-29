@@ -195,15 +195,17 @@ export default function DistributedBoardPage() {
                 clientRef.current?.withdrawReplica(remote.id);
               }
             }
+            const filesToPublish = [];
             for (const local of localFiles) {
               if (deleted.has(local.id)) {
                 await deleteStoredBoardFile(boardId, local.id).catch(() => undefined);
                 continue;
               }
               const remote = restoredFiles.find((item) => item.id === local.id);
-              if (!remote) clientRef.current?.publishFile(local);
+              if (!remote) filesToPublish.push(local);
               else if (!remote.replicaPeerIds.includes(localPeerId)) clientRef.current?.advertiseReplica(local.id);
             }
+            clientRef.current?.publishFiles(filesToPublish);
           })().catch((cause) => setError(cause instanceof Error ? cause.message : "Could not reconcile durable board metadata."));
         }
         setStatus("Connected to shared board");
@@ -358,15 +360,16 @@ export default function DistributedBoardPage() {
     setError("");
     const batch = Array.from(selected);
     try {
+      const storedFiles = [];
       for (let index = 0; index < batch.length; index += 1) {
         const file = batch[index];
         setUploadProgress(`Storing ${index + 1}/${batch.length}: ${file.name}`);
-        const stored = await storeBoardFile(invitation.boardId, file);
-        clientRef.current.publishFile(stored);
-        setUploadProgress(`Published ${file.name} · attempting a second copy…`);
-        window.setTimeout(() => { for (const peer of peersRef.current) void replicateToPeer(peer); }, 800);
+        storedFiles.push(await storeBoardFile(invitation.boardId, file));
       }
-      setUploadProgress("");
+      clientRef.current.publishFiles(storedFiles);
+      setUploadProgress(`Published ${storedFiles.length} file(s) · attempting verified second copies…`);
+      window.setTimeout(() => { for (const peer of peersRef.current) void replicateToPeer(peer); }, 800);
+      window.setTimeout(() => setUploadProgress(""), 2_500);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not upload these files to the board.");
     } finally {

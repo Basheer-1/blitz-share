@@ -131,6 +131,7 @@ export type SessionOptions = {
   receiverReconnectToken?: string;
   signalingUrl?: string;
   localOnly?: boolean;
+  bidirectional?: boolean;
   signalTransport?: { send: (message: { type: string; payload?: unknown }) => void };
   encryptionKey: CryptoKey | null;
   transferKeyValue?: string;
@@ -615,7 +616,7 @@ export class P2PSession {
           return;
         }
         if (message.type === "file-accept" || message.type === "file-reject") {
-          if (this.pendingFileOffer &&
+          if ((this.options.role === "sender" || this.options.bidirectional) && this.pendingFileOffer &&
               message.transferId === this.pendingFileOffer.transferId) {
             const pending = this.pendingFileOffer;
             this.pendingFileOffer = null;
@@ -623,7 +624,7 @@ export class P2PSession {
           }
           return;
         }
-        if (message.type === "file-offer") {
+        if (message.type === "file-offer" && (this.options.role === "receiver" || this.options.bidirectional)) {
           if (typeof message.transferId !== "string" || !UUID_PATTERN.test(message.transferId) ||
               (message.fileId !== undefined && (typeof message.fileId !== "string" || !UUID_PATTERN.test(message.fileId))) ||
               typeof message.name !== "string" || !message.name.trim() || message.name.length > 255 ||
@@ -654,7 +655,7 @@ export class P2PSession {
           this.options.onStatus("Transfer cancelled by sender");
           return;
         }
-        if (message.type === "file-start" && typeof message.name === "string" && message.name.length > 0 && message.name.length <= 255 &&
+        if (message.type === "file-start" && (this.options.role === "receiver" || this.options.bidirectional) && typeof message.name === "string" && message.name.length > 0 && message.name.length <= 255 &&
             (message.fileId === undefined || (typeof message.fileId === "string" && UUID_PATTERN.test(message.fileId))) &&
             typeof message.transferId === "string" && UUID_PATTERN.test(message.transferId) &&
             Number.isSafeInteger(message.size) && (message.size ?? -1) >= 0 &&

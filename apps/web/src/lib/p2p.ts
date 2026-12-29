@@ -916,7 +916,8 @@ export class P2PSession {
       let hashChain = new Uint8Array(32);
       const transferId = crypto.randomUUID();
       const accepted = await this.requestFileApproval(channel, {
-        transferId, name: file.name, size: file.size, mimeType: file.type || "application/octet-stream"
+        transferId, name: file.name, size: file.size, mimeType: file.type || "application/octet-stream",
+        ...(boardFileId ? { fileId: boardFileId } : {})
       });
       if (!accepted) throw new Error("The receiver declined " + file.name + ".");
       channel.send(JSON.stringify({ type: "file-start", transferId, name: file.name, size: file.size, mimeType: file.type || "application/octet-stream", ...(boardFileId ? { fileId: boardFileId } : {}) }));

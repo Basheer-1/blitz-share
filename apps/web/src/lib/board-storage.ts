@@ -120,6 +120,23 @@ export async function storeBoardFile(boardId: string, file: File, fileId = crypt
 }
 
 
+async function removeBoardFileArtifacts(boardId: string, fileId: string) {
+  const directory = await getBoardDirectory(boardId);
+  await directory.removeEntry(`${fileId}.data`).catch(() => undefined);
+  await directory.removeEntry(`${fileId}.json`).catch(() => undefined);
+}
+
+function isRepairableStoredFileError(error: unknown) {
+  if (error instanceof DOMException && error.name === "NotFoundError") return true;
+  if (!(error instanceof Error)) return false;
+  return error instanceof SyntaxError ||
+    error.message === "Stored file metadata is invalid." ||
+    error.message === "Stored file metadata failed validation." ||
+    error.message === "Stored file size does not match its manifest." ||
+    error.message === "Stored file manifest failed integrity verification." ||
+    error.message === "Stored file failed integrity verification.";
+}
+
 export async function storeReceivedBoardFile(
   boardId: string,
   received: { name: string; mimeType: string; storageName: string; checkpointName: string; boardFileId?: string; handle: { getFile(): Promise<File> } },
@@ -128,23 +145,40 @@ export async function storeReceivedBoardFile(
   if (!received.boardFileId || !UUID_PATTERN.test(received.boardFileId) || !HASH_PATTERN.test(expectedSha256)) {
     throw new Error("The incoming board file is missing its verified identity.");
   }
-  let stored: StoredBoardFile;
+  const fileId = received.boardFileId;
+  let existingRecord: StoredBoardFile | null = null;
   try {
-    const existing = await getStoredBoardFile(boardId, received.boardFileId);
-    if (existing.record.sha256 !== expectedSha256.toLowerCase()) {
+    const directory = await getBoardDirectory(boardId);
+    existingRecord = await readMetadata(directory, fileId, boardId);
+  } catch (error) {
+    if (!isRepairableStoredFileError(error)) throw error;
+    await removeBoardFileArtifacts(boardId, fileId);
+  }
+
+  let stored: StoredBoardFile;
+  if (existingRecord) {
+    if (existingRecord.sha256 !== expectedSha256.toLowerCase()) {
       throw new Error("The existing local copy does not match the board's published content manifest.");
     }
-    stored = existing.record;
-  } catch (error) {
-    if (!(error instanceof DOMException && error.name === "NotFoundError")) throw error;
+    try {
+      stored = (await getStoredBoardFile(boardId, fileId)).record;
+    } catch (error) {
+      if (!isRepairableStoredFileError(error)) throw error;
+      await removeBoardFileArtifacts(boardId, fileId);
+      existingRecord = null;
+    }
+  }
+
+  if (!existingRecord) {
     const source = await received.handle.getFile();
     const normalized = new File([source], received.name, { type: received.mimeType });
-    stored = await storeBoardFile(boardId, normalized, received.boardFileId);
+    stored = await storeBoardFile(boardId, normalized, fileId);
     if (stored.sha256 !== expectedSha256.toLowerCase()) {
-      await deleteStoredBoardFile(boardId, stored.id).catch(() => undefined);
+      await removeBoardFileArtifacts(boardId, stored.id);
       throw new Error("The received file does not match the board's published content manifest.");
     }
   }
+
   const storage = navigator.storage as StorageManager & { getDirectory?: () => Promise<unknown> };
   if (storage.getDirectory) {
     const root = await storage.getDirectory() as unknown as DirectoryHandle;

@@ -161,6 +161,10 @@ wss.on("connection", (socket) => {
     }
     if (data.type === "join") {
       if (!session) { send(client, { type: "join-error", message: "No local host is active at this address." }); return; }
+      if (client.kind !== "participant" || session.pending.has(client.id) || session.participants.has(client.id)) {
+        socket.close(1008, "This connection has already joined or requested access");
+        return;
+      }
       if (typeof data.name !== "string" || !data.name.trim() || data.name.length > 48 || !sameSecret(data.joinToken, session.joinToken)) {
         socket.close(1008, "Invalid local join invitation");
         return;

@@ -3,7 +3,7 @@ import { networkInterfaces } from "node:os";
 import { isIPv4 } from "node:net";
 import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { WebSocket, WebSocketServer } from "ws";
-import { allowSignal, isValidPeerSignal } from "./protocol.js";
+import { allowSignal, isAllowedOrigin, isValidPeerSignal } from "./protocol.js";
 
 const PORT = 4443;
 const MAX_SIGNAL_BYTES = 48 * 1024;
@@ -66,7 +66,7 @@ const server = createServer((req, res) => {
     return;
   }
   const origin = req.headers.origin;
-  if (!origin || !ALLOWED_ORIGINS.has(origin)) {
+  if (!isAllowedOrigin(origin, ALLOWED_ORIGINS)) {
     res.writeHead(403, { "cache-control": "no-store" });
     res.end("Origin not allowed");
     return;
@@ -97,7 +97,7 @@ const server = createServer((req, res) => {
 const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_CONTROL_BYTES, perMessageDeflate: false });
 server.on("upgrade", (req, socket, head) => {
   const origin = req.headers.origin;
-  if (req.url !== "/local-signal" || !origin || !ALLOWED_ORIGINS.has(origin)) {
+  if (req.url !== "/local-signal" || !isAllowedOrigin(origin, ALLOWED_ORIGINS)) {
     socket.write("HTTP/1.1 403 Forbidden\r\n\r\n");
     socket.destroy();
     return;

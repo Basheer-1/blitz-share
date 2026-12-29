@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, feat/local-wifi-sharing, fix/webrtc-connection-reliability]
+    branches: [main, feat/local-wifi-sharing, feat/distributed-lan-board, fix/webrtc-connection-reliability]
   pull_request:
-    branches: [main, fix/webrtc-connection-reliability]
+    branches: [main, feat/local-wifi-sharing, fix/webrtc-connection-reliability]
 
 jobs:
   verify:
@@ -26,7 +26,7 @@ jobs:
           node -e 'const r = JSON.parse(require("node:fs").readFileSync("/tmp/npm-audit.json", "utf8")); console.log("Vulnerability totals:", JSON.stringify(r.metadata?.vulnerabilities ?? {})); for (const [name, item] of Object.entries(r.vulnerabilities ?? {})) console.log(name, item.severity, "range:", item.range, "fix:", JSON.stringify(item.fixAvailable), "via:", JSON.stringify(item.via.map(v => typeof v === "string" ? v : v.title)));'
       - name: Typecheck workspaces
         run: npm run typecheck
-      - name: Test signaling room reservations
+      - name: Test signaling room and distributed board protocols
         run: npm run test:signaling
       - name: Lint web application
         run: npm run lint --workspace @blitz-share/web

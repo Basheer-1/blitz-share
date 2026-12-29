@@ -277,18 +277,19 @@ export class P2PSession {
 
     if (!options.signalTransport) {
       if (!options.signalingUrl) throw new Error("A signaling URL or local signaling transport is required.");
-      this.socket = new WebSocket(options.signalingUrl);
-      this.socket.onopen = () => {
+      const socket = new WebSocket(options.signalingUrl);
+      this.socket = socket;
+      socket.onopen = () => {
         this.options.onStatus("Joining secure signaling room…");
-        this.socket?.send(JSON.stringify({ type: "join", roomId: options.roomId, role: options.role, reconnectToken: options.reconnectToken,
+        socket.send(JSON.stringify({ type: "join", roomId: options.roomId, role: options.role, reconnectToken: options.reconnectToken,
           ...(options.role === "sender" ? { receiverReconnectToken: options.receiverReconnectToken } : {}) }));
         this.heartbeatTimer = window.setInterval(() => {
-          if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify({ type: "heartbeat" }));
+          if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "heartbeat" }));
         }, 30_000);
       };
-      this.socket.onmessage = (event) => { void this.handleSignal(event.data); };
-      this.socket.onerror = () => this.options.onError("Could not reach the signaling server. Check its URL and availability.");
-      this.socket.onclose = (event) => {
+      socket.onmessage = (event) => { void this.handleSignal(event.data); };
+      socket.onerror = () => this.options.onError("Could not reach the signaling server. Check its URL and availability.");
+      socket.onclose = (event) => {
         if (this.heartbeatTimer !== null) window.clearInterval(this.heartbeatTimer);
         this.heartbeatTimer = null;
         if (!this.closed) {

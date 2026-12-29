@@ -1,0 +1,49 @@
+# Local Wi-Fi mode
+
+## Goal
+
+Add a second, independent transfer mode alongside Internet Sharing. Local Wi-Fi mode is intended for people whose devices are already connected to the same LAN. It must not use the public room-code signaling service, TURN, or cloud file storage.
+
+## User experience
+
+1. One computer starts the temporary Blitz Share Local Host.
+2. The host displays its LAN URL and a QR code for opening that URL (this is a link to the local website, not a transfer room or device-discovery prompt).
+3. Every participant opens that same local website and chooses a display name.
+4. Participants appear in a local participant list. No room code is created or entered.
+5. A sender selects one or more recipients (or an explicitly chosen broadcast action), chooses files, and sends.
+6. The receiver accepts or declines. Transfer progress and completion are visible to both sides.
+7. The host can stop local sharing; the local session and temporary signaling state are cleared.
+
+## Network architecture
+
+- The temporary host runs a small Node.js LAN service and serves the browser application from the LAN origin. Participants do not install software; only the host operator runs the helper.
+- The host service provides LAN-only participant presence and WebRTC signaling addressed by ephemeral peer IDs. It is not a public internet room service.
+- File bytes should travel over a direct browser-to-browser WebRTC DataChannel whenever the LAN and browser permit it. The local host must not receive, persist, or relay file contents in the normal path.
+- Use a bounded transfer scheduler on each peer, DataChannel backpressure, chunked streaming, cancellation, integrity verification, and resumable checkpoints. Do not add arbitrary user-count, file-count, or file-size caps in application policy.
+- If a direct connection cannot be established, report that clearly. Do not silently upload files to Vercel, Render, TURN, or another cloud service. A future optional LAN-host relay would need to be separately disclosed and explicitly enabled.
+
+## Important browser and LAN constraints
+
+- A browser-only page hosted on Vercel cannot bind a listener on a user's Wi-Fi network or accept inbound LAN connections.
+- A host helper is therefore required to provide the local web origin and signaling endpoint.
+- Local-network client isolation, guest Wi-Fi, VLANs, firewall rules, router multicast policies, and access-point capacity can prevent devices from reaching one another. Fifty connected clients is a target for load testing, not a guarantee for every router.
+- Browser security requirements for WebRTC, Web Crypto, and private-network access differ across browsers and local origins. The host-origin security model must be validated on current Chrome, Edge, Firefox, Safari, and Brave (desktop and Android) before release. Do not weaken cryptography or tell users to disable browser protections to make the mode work.
+- The LAN URL is an access capability: anyone on a reachable network who knows it may attempt to join. The host must display a short-lived join approval/host approval control and use unpredictable session and peer capabilities. Do not treat a display name as authentication.
+
+## Security and reliability requirements
+
+- Keep Internet Sharing and Local Wi-Fi as separate transports and state machines. Switching modes must close only the active mode and must never leak room tokens, local peer IDs, or transfer keys between modes.
+- Use ephemeral peer IDs and short-lived host session capabilities. Validate origin/host, message schemas, payload sizes, and signaling rates.
+- WebRTC DTLS protects the DataChannel. Preserve the existing application-layer AES-GCM and integrity verification where the secure browser APIs are available.
+- Never persist received files on the host in direct mode. Use browser-side disk-backed receiving and verified resume where supported.
+- A disconnect must be recoverable without restarting the entire application where possible. Queue transfers fairly so one sender cannot starve the other participants.
+- Report natural limits honestly: throughput depends on the slowest Wi-Fi link, access point, host CPU, browser memory/storage, and simultaneous transfers. "No artificial caps" does not mean unlimited physical capacity.
+
+## Release gates
+
+- Automated tests for presence, join approval, peer authorization, signaling isolation, disconnect cleanup, transfer queue fairness, and malformed messages.
+- Typecheck, lint, production build, dependency audit, and protocol tests.
+- Real-device tests with at least 2, 10, 25, and 50 participants across desktop and mobile browsers.
+- Verify that file payloads never reach the local host service or any cloud service in direct mode.
+- Test on a router with client isolation enabled and document the expected, actionable failure message.
+- Do not merge to the default branch or deploy as production until these gates pass.

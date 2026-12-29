@@ -13,17 +13,10 @@ import {
 import { BoardPeerManager } from "@/lib/board-peer-manager";
 import {
   clearBoardData, deleteStoredBoardFile, getStoredBoardFile, listBoardCatalogue, listBoardTombstones,
-  storeBoardCatalogue, storeBoardFile, storeBoardTombstones,
+  listStoredBoardFiles, storeBoardCatalogue, storeBoardFile, storeBoardTombstones,
   storeReceivedBoardFile
 } from "@/lib/board-storage";
 import type { IncomingFileOffer, ReceivedFile } from "@/lib/p2p";
-
-type PendingOffer = {
-  id: string;
-  peerName: string;
-  offer: IncomingFileOffer;
-  resolve: (accepted: boolean) => void;
-};
 
 const formatSize = (bytes: number) => {
   if (bytes < 1024) return `${bytes} B`;
@@ -193,7 +186,6 @@ export default function DistributedBoardPage() {
       case "peer-left":
         if (typeof event.peerId === "string") {
           setPeers((current) => current.filter((item) => item.id !== event.peerId));
-          window.setTimeout(() => { for (const peer of peersRef.current) void replicateToPeer(peer); }, 700);
         }
         break;
       case "file-added":
@@ -397,9 +389,6 @@ export default function DistributedBoardPage() {
               {files.length === 0 ? <div className="mt-5 rounded-xl border border-dashed border-white/10 p-8 text-center text-sm text-slate-500">No files yet. Upload the first file to this board.</div> : (
                 <div className="mt-4 divide-y divide-white/10">
                   {files.map((file) => {
-                    const local = file.replicaPeerIds.includes(peerId);
-                    const onlineCopies = onlineReplicaCount(file);
-                    const source = peers.find((peer) => file.replicaPeerIds.includes(peer.id));
                     return <div key={file.id} className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center">
                       <div className="flex min-w-0 flex-1 items-center gap-3">
                         <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-white/[0.05] text-slate-300"><FileIcon size={18} /></span>

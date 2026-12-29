@@ -69,6 +69,24 @@ function broadcast(board: Board, message: Record<string, unknown>, exceptPeerId?
 function fail(socket: WebSocket, message: string, code = 1008) {
   if (socket.readyState === WebSocket.OPEN) socket.close(code, message.slice(0, 120));
 }
+function isValidSignalPayload(type: "offer" | "answer" | "ice", payload: unknown) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)) return false;
+  const value = payload as Record<string, unknown>;
+  if (type === "offer" || type === "answer") {
+    return hasOnlyKeys(value, ["type", "sdp"]) && value.type === type &&
+      typeof value.sdp === "string" && value.sdp.length > 0 && value.sdp.length <= 40 * 1024;
+  }
+  if (!hasOnlyKeys(value, ["candidate", "sdpMid", "sdpMLineIndex", "usernameFragment"]) ||
+      typeof value.candidate !== "string" || value.candidate.length > 4_096) return false;
+  if (value.sdpMid !== undefined && value.sdpMid !== null &&
+      (typeof value.sdpMid !== "string" || value.sdpMid.length > 256)) return false;
+  if (value.sdpMLineIndex !== undefined && value.sdpMLineIndex !== null &&
+      (!Number.isInteger(value.sdpMLineIndex) || (value.sdpMLineIndex as number) < 0 || (value.sdpMLineIndex as number) > 65_535)) return false;
+  if (value.usernameFragment !== undefined && value.usernameFragment !== null &&
+      (typeof value.usernameFragment !== "string" || value.usernameFragment.length > 256)) return false;
+  return true;
+}
+
 function publicPeer(peer: BoardPeer) {
   return { id: peer.id, name: peer.name, joinedAt: peer.joinedAt, storageBytes: peer.storageBytes };
 }
@@ -278,7 +296,7 @@ export function attachBoardSignaling(server: WebSocketServer) {
         const targetPeerId = data.targetPeerId;
         const payload = data.payload;
         if (typeof targetPeerId !== "string" || !PEER_ID_PATTERN.test(targetPeerId) ||
-            !payload || typeof payload !== "object" || Array.isArray(payload) ||
+            !isValidSignalPayload(data.type, payload) ||
             JSON.stringify(payload).length > MAX_SIGNAL_BYTES) {
           fail(socket, "Invalid peer signaling payload");
           return;

@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { ArrowLeft, Check, Copy, Wifi, X } from "lucide-react";
-import { LocalLobbyClient, type LocalPeer, type LocalPending, type LocalMessage } from "@/lib/local-lobby";
+import { discoverLocalHost, isValidLocalHostAddress, LocalLobbyClient, type LocalPeer, type LocalPending, type LocalMessage, type LocalHostInfo } from "@/lib/local-lobby";
 import { LocalTransferManager, type LocalTransferSessionView } from "@/lib/local-transfer";
 import { saveReceivedFile, type ReceivedFile, type IncomingFileOffer } from "@/lib/p2p";
 
@@ -15,6 +15,9 @@ export default function LocalWifiPage() {
   const pendingOffersRef = useRef<PendingFileConsent[]>([]);
   const [name, setName] = useState("");
   const [joinToken, setJoinToken] = useState("");
+  const [hostAddress, setHostAddress] = useState("");
+  const [hostAddresses, setHostAddresses] = useState<LocalHostInfo["addresses"]>([]);
+  const [hostPort, setHostPort] = useState(4443);
   const [role, setRole] = useState<"idle" | "host" | "participant">("idle");
   const [status, setStatus] = useState("Not connected");
   const [error, setError] = useState("");
@@ -23,7 +26,7 @@ export default function LocalWifiPage() {
   const [inviteUrl, setInviteUrl] = useState("");
   const [copied, setCopied] = useState(false);
   const [localHostReady, setLocalHostReady] = useState(false);
-  const [checkingHost, setCheckingHost] = useState(true);
+  const [checkingHost, setCheckingHost] = useState(false);
   const [transferSessions, setTransferSessions] = useState<LocalTransferSessionView[]>([]);
   const [receivedFiles, setReceivedFiles] = useState<Array<{ id: string; file: ReceivedFile; peerName: string }>>([]);
   const [pendingOffers, setPendingOffers] = useState<PendingFileConsent[]>([]);
@@ -32,12 +35,15 @@ export default function LocalWifiPage() {
   useEffect(() => {
     const params = new URLSearchParams(window.location.hash.slice(1));
     const token = params.get("join");
+    const query = new URLSearchParams(window.location.search);
+    const inviteHost = query.get("host") ?? "";
+    const invitePort = Number(query.get("port") ?? 4443);
     if (token) setJoinToken(token);
-    void fetch("/health", { cache: "no-store" })
-      .then(async (response) => response.ok ? await response.json() as { service?: string } : null)
-      .then((data) => setLocalHostReady(data?.service === "blitz-share-local-host"))
-      .catch(() => setLocalHostReady(false))
-      .finally(() => setCheckingHost(false));
+    if (isValidLocalHostAddress(inviteHost) && inviteHost !== "127.0.0.1") {
+      setHostAddress(inviteHost);
+      setHostPort(Number.isInteger(invitePort) && invitePort > 0 && invitePort <= 65535 ? invitePort : 4443);
+      setLocalHostReady(true);
+    }
     return () => {
       pendingOffersRef.current.forEach((item) => item.resolve(false));
       transferManagerRef.current?.close();
@@ -56,6 +62,8 @@ export default function LocalWifiPage() {
       case "host-ready": {
         const token = String(message.joinToken ?? "");
         const url = new URL(window.location.href);
+        url.searchParams.set("host", hostAddress);
+        url.searchParams.set("port", String(hostPort));
         url.hash = new URLSearchParams({ join: token }).toString();
         setInviteUrl(url.toString());
         setRole("host");
@@ -141,11 +149,28 @@ export default function LocalWifiPage() {
   const startHost = async () => {
     setError("");
     try {
+      let selectedAddress = hostAddress;
+      if (hostAddresses.length === 0) {
+        setCheckingHost(true);
+        const info = await discoverLocalHost();
+        setHostAddresses(info.addresses);
+        setHostPort(info.port);
+        selectedAddress = info.addresses[0].address;
+        setHostAddress(selectedAddress);
+        setLocalHostReady(true);
+        setCheckingHost(false);
+        if (info.addresses.length > 1) {
+          setStatus("Local helper found. Choose the Wi-Fi/LAN interface, then start the host.");
+          return;
+        }
+      }
+      if (!isValidLocalHostAddress(selectedAddress) || selectedAddress === "127.0.0.1") throw new Error("Choose the computer private Wi-Fi/LAN address.");
       const client = new LocalLobbyClient(handleMessage, setStatus);
       clientRef.current = client;
       setupTransferManager(client);
-      await client.startHost(name.trim());
+      await client.startHost(name.trim(), hostPort);
     } catch (cause) {
+      setCheckingHost(false);
       setError(cause instanceof Error ? cause.message : "Could not start the local host.");
       clientRef.current?.close();
       clientRef.current = null;
@@ -158,7 +183,7 @@ export default function LocalWifiPage() {
       const client = new LocalLobbyClient(handleMessage, setStatus);
       clientRef.current = client;
       setupTransferManager(client);
-      await client.join(name.trim(), joinToken.trim());
+      await client.join(name.trim(), joinToken.trim(), hostAddress, hostPort);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not join the local host.");
       clientRef.current?.close();

@@ -262,7 +262,7 @@ export default function Home() {
           Send files at the speed of <span className="text-lime-300">thought.</span>
         </h1>
         <p className="mt-5 max-w-xl text-base leading-7 text-slate-400 sm:text-lg">
-          Files travel directly between browsers, protected by AES-256-GCM and WebRTC encryption. No central file storage.
+          Files travel directly between browsers, protected by AES-256-GCM and WebRTC encryption. On the same Wi-Fi, WebRTC attempts a local direct route; across networks, join with a room code. No central file storage.
         </p>
 
         <div className="mt-10 grid w-full max-w-md grid-cols-2 rounded-2xl border border-white/10 bg-white/[0.035] p-1.5">

@@ -190,7 +190,9 @@ test("restored deletion history prevents stale files from being republished", as
   const boardId = randomUUID().replace(/-/g, "");
   const token = "j".repeat(43);
   const owner = await joinBoard(boardId, token, "Owner");
+  const ownerPeerJoined = waitForMessage(owner.socket);
   const replica = await joinBoard(boardId, token, "Replica");
+  assert.equal((await ownerPeerJoined).type, "peer-joined");
   const fileId = randomUUID();
 
   const ownerAdded = waitForMessage(owner.socket);

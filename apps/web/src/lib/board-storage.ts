@@ -65,7 +65,7 @@ async function readMetadata(directory: DirectoryHandle, fileId: string): Promise
   return record as StoredBoardFile;
 }
 
-export async function storeBoardFile(boardId: string, file: File): Promise<StoredBoardFile> {
+export async function storeBoardFile(boardId: string, file: File, fileId = crypto.randomUUID()): Promise<StoredBoardFile> {
   if (!(file instanceof File)) throw new Error("Choose a valid file.");
   if (!file.name || file.name.length > 255) throw new Error("File name must be between 1 and 255 characters.");
   const directory = await getBoardDirectory(boardId);
@@ -98,6 +98,31 @@ export async function storeBoardFile(boardId: string, file: File): Promise<Store
   await metadataWriter.write(new TextEncoder().encode(JSON.stringify(record)));
   await metadataWriter.close();
   return record;
+}
+
+
+export async function storeReceivedBoardFile(
+  boardId: string,
+  received: { name: string; mimeType: string; storageName: string; checkpointName: string; boardFileId?: string; handle: { getFile(): Promise<File> } },
+  expectedSha256: string
+): Promise<StoredBoardFile> {
+  if (!received.boardFileId || !UUID_PATTERN.test(received.boardFileId) || !HASH_PATTERN.test(expectedSha256)) {
+    throw new Error("The incoming board file is missing its verified identity.");
+  }
+  const source = await received.handle.getFile();
+  const normalized = new File([source], received.name, { type: received.mimeType });
+  const stored = await storeBoardFile(boardId, normalized, received.boardFileId);
+  if (stored.sha256 !== expectedSha256.toLowerCase()) {
+    await deleteStoredBoardFile(boardId, stored.id).catch(() => undefined);
+    throw new Error("The received file does not match the board's published content manifest.");
+  }
+  const storage = navigator.storage as StorageManager & { getDirectory?: () => Promise<unknown> };
+  if (storage.getDirectory) {
+    const root = await storage.getDirectory() as DirectoryHandle;
+    await root.removeEntry(received.storageName).catch(() => undefined);
+    await root.removeEntry(received.checkpointName).catch(() => undefined);
+  }
+  return stored;
 }
 
 export async function getStoredBoardFile(boardId: string, fileId: string): Promise<{ record: StoredBoardFile; file: File }> {

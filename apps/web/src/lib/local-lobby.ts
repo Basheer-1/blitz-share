@@ -3,6 +3,42 @@
 export type LocalPeer = { id: string; name: string; kind?: "host" | "participant" };
 export type LocalPending = { id: string; name: string; requestedAt: number };
 export type LocalMessage = Record<string, unknown>;
+export type LocalHostInfo = { port: number; addresses: Array<{ interface: string; address: string }> };
+
+const DEFAULT_PORT = 4443;
+const PRIVATE_IPV4 = /^(?:10\\.(?:\\d{1,3}\\.){2}\\d{1,3}|192\\.168\\.(?:\\d{1,3}\\.)\\d{1,3}|172\\.(?:1[6-9]|2\\d|3[01])\\.(?:\\d{1,3}\\.)\\d{1,3})$/;
+
+export function isValidLocalHostAddress(address: string) {
+  return address === "127.0.0.1" || PRIVATE_IPV4.test(address);
+}
+
+export async function discoverLocalHost(): Promise<LocalHostInfo> {
+  if (!window.isSecureContext) {
+    throw new Error("Open Blitz Share from its HTTPS website before connecting to your local host.");
+  }
+  const request = new Request(`http://127.0.0.1:${DEFAULT_PORT}/health`, {
+    method: "GET",
+    mode: "cors",
+    cache: "no-store",
+    targetAddressSpace: "loopback"
+  } as RequestInit);
+  let response: Response;
+  try {
+    response = await fetch(request);
+  } catch {
+    throw new Error("Could not reach the local helper. Start Blitz Share Local Host on this computer, then allow Local Network access when your browser asks.");
+  }
+  if (!response.ok) throw new Error(`Local helper returned HTTP ${response.status}.`);
+  const data = await response.json() as Partial<LocalHostInfo> & { service?: string };
+  if (data.service !== "blitz-share-local-host" || !Array.isArray(data.addresses)) {
+    throw new Error("The service on this computer is not a compatible Blitz Share Local Host.");
+  }
+  const addresses = data.addresses.filter((item): item is { interface: string; address: string } =>
+    Boolean(item && typeof item.interface === "string" && typeof item.address === "string" && PRIVATE_IPV4.test(item.address))
+  );
+  if (addresses.length === 0) throw new Error("No private IPv4 Wi-Fi/LAN address was found. Check that this computer is connected to the same Wi-Fi.");
+  return { port: Number(data.port) || DEFAULT_PORT, addresses };
+}
 
 export class LocalLobbyClient {
   private socket: WebSocket | null = null;
@@ -10,21 +46,25 @@ export class LocalLobbyClient {
   private heartbeat: number | null = null;
   constructor(private readonly onMessage: (message: LocalMessage) => void, private readonly onStatus: (status: string) => void) {}
 
-  private connect(): Promise<WebSocket> {
-    if (window.location.protocol !== "https:") {
-      return Promise.reject(new Error("Local Wi-Fi mode requires a trusted HTTPS local website. Plain HTTP is not supported."));
+  private connect(hostAddress: string, port = DEFAULT_PORT): Promise<WebSocket> {
+    if (!window.isSecureContext) {
+      return Promise.reject(new Error("Local Wi-Fi mode must be opened from the HTTPS Blitz Share website."));
     }
-    const url = new URL("/local-signal", window.location.href);
-    url.protocol = "wss:";
-    const socket = new WebSocket(url.toString());
+    if (!isValidLocalHostAddress(hostAddress)) {
+      return Promise.reject(new Error("The invitation does not contain a valid private LAN address."));
+    }
+    const socket = new WebSocket(`ws://${hostAddress}:${port}/local-signal`);
     this.socket = socket;
     return new Promise((resolve, reject) => {
+      let settled = false;
       const timeout = window.setTimeout(() => {
         socket.close();
-        reject(new Error("Local host did not respond. Check that you opened the local host URL on the same Wi-Fi."));
+        if (!settled) reject(new Error("The local host did not respond. Check the Wi-Fi, host address, firewall, and Local Network permission."));
+        settled = true;
       }, 12_000);
       socket.onopen = () => {
         window.clearTimeout(timeout);
+        settled = true;
         this.heartbeat = window.setInterval(() => {
           if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "heartbeat" }));
         }, 20_000);
@@ -32,7 +72,8 @@ export class LocalLobbyClient {
       };
       socket.onerror = () => {
         window.clearTimeout(timeout);
-        reject(new Error("Could not reach the local host. Check the Wi-Fi connection and local HTTPS certificate."));
+        if (!settled) reject(new Error("Could not reach the local host. Allow Local Network access for Blitz Share and check that both devices use the same Wi-Fi."));
+        settled = true;
       };
       socket.onmessage = (event) => {
         try {
@@ -50,15 +91,15 @@ export class LocalLobbyClient {
     });
   }
 
-  async startHost(name: string) {
-    const socket = await this.connect();
+  async startHost(name: string, port = DEFAULT_PORT) {
+    const socket = await this.connect("127.0.0.1", port);
     socket.send(JSON.stringify({ type: "host-start", name }));
     this.onStatus("Starting local sharing host…");
   }
 
-  async join(name: string, joinToken: string) {
+  async join(name: string, joinToken: string, hostAddress: string, port = DEFAULT_PORT) {
     if (!/^[A-Za-z0-9_-]{32,64}$/.test(joinToken)) throw new Error("This local invitation link is invalid or incomplete.");
-    const socket = await this.connect();
+    const socket = await this.connect(hostAddress, port);
     socket.send(JSON.stringify({ type: "join", name, joinToken }));
     this.onStatus("Requesting to join the local host…");
   }

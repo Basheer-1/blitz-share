@@ -29,3 +29,4 @@ Browser APIs do not provide unrestricted LAN device discovery. A browser-only we
 ## Current implementation
 
 The web app supports short room-code creation/joining, legacy invite-link restoration, sender-side queued file sending, DataChannel key exchange, chunked encrypted transfer, integrity verification, disk-backed receiving, and verified resume. Signaling forwards connection metadata only; it does not store or relay file contents.
+\n\n## Separate transfer modes\n\nInternet Sharing continues to use the public room-code signaling service and optional TURN fallback. Local Wi-Fi Sharing is a separate transport: a temporary LAN host serves the local app and coordinates peer presence/signaling without room codes. File payloads must remain on direct browser-to-browser WebRTC DataChannels and must not pass through the host or cloud. The local-mode design and browser/LAN constraints are specified in [LOCAL-NETWORK.md](./LOCAL-NETWORK.md).\n

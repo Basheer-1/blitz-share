@@ -18,7 +18,8 @@ const MAX_MESSAGE_BYTES = 64 * 1024;
 const MAX_SIGNAL_BYTES = 48 * 1024;
 const PEER_TTL_MS = 75_000;
 const BOARD_TTL_MS = 24 * 60 * 60 * 1000;
-const DROP_IDLE_TTL_MS = 10 * 60 * 1000;
+const DROP_IDLE_TTL_MS = Number(process.env.DROP_IDLE_TTL_MS ?? 10 * 60 * 1000);
+const CLEANUP_INTERVAL_MS = Number(process.env.BOARD_CLEANUP_INTERVAL_MS ?? 15_000);
 const DROP_EPOCH = randomUUID();
 
 type FileRecord = {
@@ -594,7 +595,7 @@ export function attachBoardSignaling(server: WebSocketServer) {
       if (board.dropMode && board.peers.size === 0 && board.files.size === 0 && now - board.lastActivityAt > BOARD_TTL_MS) boards.delete(boardId);
       else if (!board.dropMode && now - board.touchedAt > BOARD_TTL_MS) boards.delete(boardId);
     }
-  }, 15_000);
+  }, CLEANUP_INTERVAL_MS);
   cleanupTimer.unref();
   server.once("close", () => clearInterval(cleanupTimer));
 }

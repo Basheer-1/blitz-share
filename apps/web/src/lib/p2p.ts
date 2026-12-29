@@ -674,7 +674,8 @@ export class P2PSession {
             name: message.name,
             size: message.size as number,
             mimeType: typeof message.mimeType === "string" ? message.mimeType : "application/octet-stream",
-            received: 0, hashChain: new Uint8Array(32), storageName, checkpointName, chunksSinceCheckpoint: 0, handle
+            received: 0, hashChain: new Uint8Array(32), storageName, checkpointName, chunksSinceCheckpoint: 0, handle,
+            ...(typeof message.fileId === "string" ? { boardFileId: message.fileId } : {})
           };
           await this.commitReceiveCheckpoint(this.incoming);
           this.options.onProgress({ fileName: this.incoming.name, sent: 0, total: this.incoming.size, direction: "receiving" });

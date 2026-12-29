@@ -172,6 +172,14 @@ export default function DistributedBoardPage() {
             clientRef.current?.restoreTombstones(durableTombstones);
             const deleted = new Set(durableTombstones.map((item) => item.fileId));
             const localFiles = await listStoredBoardFiles(boardId);
+            const localFileIds = new Set(localFiles.map((file) => file.id));
+            const localPeerId = getPersistentPeerId();
+            for (const remote of joinedFiles) {
+              if (!deleted.has(remote.id) && remote.replicaPeerIds.includes(localPeerId) &&
+                  !localFileIds.has(remote.id)) {
+                clientRef.current?.withdrawReplica(remote.id);
+              }
+            }
             for (const local of localFiles) {
               if (deleted.has(local.id)) {
                 await deleteStoredBoardFile(boardId, local.id).catch(() => undefined);

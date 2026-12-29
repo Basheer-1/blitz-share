@@ -34,6 +34,7 @@ const CHUNK_SIZE = 1024 * 1024;
 const BOARD_ID_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const HASH_PATTERN = /^[a-f0-9]{64}$/i;
+const MAX_BOARD_VERSION = 1_000_000_000_000;
 
 async function getBoardDirectory(boardId: string): Promise<DirectoryHandle> {
   if (!BOARD_ID_PATTERN.test(boardId)) throw new Error("Invalid board identifier.");
@@ -253,7 +254,7 @@ function isValidTombstone(value: unknown): value is StoredBoardTombstone {
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
   const item = value as Partial<StoredBoardTombstone>;
   return typeof item.fileId === "string" && UUID_PATTERN.test(item.fileId) &&
-    Number.isSafeInteger(item.version) && (item.version ?? 0) > 0 &&
+    Number.isSafeInteger(item.version) && (item.version ?? 0) > 0 && (item.version ?? MAX_BOARD_VERSION + 1) <= MAX_BOARD_VERSION &&
     Number.isSafeInteger(item.deletedAt) && (item.deletedAt ?? 0) > 0 &&
     typeof item.deletedBy === "string" && UUID_PATTERN.test(item.deletedBy);
 }

@@ -13,8 +13,8 @@ import {
 } from "@/lib/distributed-board";
 import { BoardPeerManager } from "@/lib/board-peer-manager";
 import {
-  deleteStoredBoardFile, getStoredBoardFile, listStoredBoardFiles, storeBoardFile,
-  storeReceivedBoardFile
+  deleteStoredBoardFile, getStoredBoardFile, listBoardTombstones, listStoredBoardFiles,
+  storeBoardFile, storeBoardTombstones, storeReceivedBoardFile
 } from "@/lib/board-storage";
 import type { IncomingFileOffer, ReceivedFile } from "@/lib/p2p";
 
@@ -147,15 +147,21 @@ export default function DistributedBoardPage() {
       case "board-joined": {
         const joinedPeers = Array.isArray(event.peers) ? event.peers as BoardPeer[] : [];
         const joinedFiles = Array.isArray(event.files) ? event.files as BoardFileRecord[] : [];
-        const tombstones = Array.isArray(event.tombstones) ? event.tombstones as Array<{ fileId: string }> : [];
+        const tombstones = Array.isArray(event.tombstones)
+          ? event.tombstones as Array<{ fileId: string; version: number; deletedAt: number; deletedBy: string }>
+          : [];
         setPeers(joinedPeers);
         setFiles(joinedFiles);
         peersRef.current = joinedPeers;
         filesRef.current = joinedFiles;
         const boardId = boardIdRef.current;
         if (boardId) {
-          void listStoredBoardFiles(boardId).then(async (localFiles) => {
-            const deleted = new Set(tombstones.map((item) => item.fileId));
+          void (async () => {
+            await storeBoardTombstones(boardId, tombstones);
+            const durableTombstones = await listBoardTombstones(boardId);
+            clientRef.current?.restoreTombstones(durableTombstones);
+            const deleted = new Set(durableTombstones.map((item) => item.fileId));
+            const localFiles = await listStoredBoardFiles(boardId);
             for (const local of localFiles) {
               if (deleted.has(local.id)) {
                 await deleteStoredBoardFile(boardId, local.id).catch(() => undefined);
@@ -165,7 +171,7 @@ export default function DistributedBoardPage() {
               if (!remote) clientRef.current?.publishFile(local);
               else if (!remote.replicaPeerIds.includes(getPersistentPeerId())) clientRef.current?.advertiseReplica(local.id);
             }
-          }).catch((cause) => setError(cause instanceof Error ? cause.message : "Could not inspect local board storage."));
+          })().catch((cause) => setError(cause instanceof Error ? cause.message : "Could not reconcile durable board metadata."));
         }
         setStatus("Connected to shared board");
         break;
@@ -204,10 +210,17 @@ export default function DistributedBoardPage() {
         if (Array.isArray(event.files)) setFiles(event.files as BoardFileRecord[]);
         break;
       case "file-removed": {
-        const tombstone = event.tombstone as { fileId?: string } | undefined;
-        if (tombstone?.fileId) {
+        const tombstone = event.tombstone as { fileId?: string; version?: number; deletedAt?: number; deletedBy?: string } | undefined;
+        if (tombstone?.fileId && typeof tombstone.version === "number" &&
+            typeof tombstone.deletedAt === "number" && typeof tombstone.deletedBy === "string") {
           updateFiles((current) => current.filter((item) => item.id !== tombstone.fileId));
-          if (boardIdRef.current) void deleteStoredBoardFile(boardIdRef.current, tombstone.fileId).catch(() => undefined);
+          const boardId = boardIdRef.current;
+          if (boardId) {
+            void storeBoardTombstones(boardId, [tombstone as {
+              fileId: string; version: number; deletedAt: number; deletedBy: string
+            }]).then(() => deleteStoredBoardFile(boardId, tombstone.fileId!).catch(() => undefined))
+              .catch((cause) => setError(cause instanceof Error ? cause.message : "Could not persist the board deletion."));
+          }
         }
         break;
       }

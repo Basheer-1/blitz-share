@@ -28,7 +28,7 @@ export type BoardEvent = Record<string, unknown>;
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const BOARD_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
 export const ANONYMOUS_DROP_ID = "blitz-share-anonymous-drop";
-const ANONYMOUS_DROP_TOKEN = "blitz-share-anonymous-drop-token-000000000000000000";
+export const ANONYMOUS_DROP_TOKEN = "anonymous-drop-key-000000000000000000000000";
 
 function toBase64Url(bytes: Uint8Array) {
   let binary = "";

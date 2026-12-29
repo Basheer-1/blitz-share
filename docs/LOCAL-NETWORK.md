@@ -40,7 +40,7 @@ The link is a board discovery/bootstrap mechanism, not a host invitation. A brow
 - A stable random peer ID is kept in browser local storage.
 - Uploads check available browser quota and request persistent storage when supported.
 - Files are split into 1 MiB storage chunks. Each chunk is SHA-256 verified, and the manifest hash is checked before a replica is re-advertised or served.
-- Aim for two independent verified replicas when enough peers and storage are available. Current replication is best-effort and needs more repair/acknowledgement work.
+- Aim for two independent verified replicas when enough peers and storage are available. The sender waits for a server-visible acknowledgement after the receiving browser verifies and stores the copy. Re-attempts are triggered by transfer failures and peer churn; full repair after storage eviction and quota changes remains open.
 - Browser quotas, private browsing, user-cleared site data, storage eviction, tab suspension, and device shutdown can make a replica unavailable or remove it.
 - A peer generally needs its board tab open and active enough to serve data. Do not claim guaranteed background hosting.
 - If all peers holding a file are offline, that file is temporarily unavailable.

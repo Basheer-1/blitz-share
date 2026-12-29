@@ -12,6 +12,18 @@ Replace the one-host Local Wi-Fi flow with a shared board in which every partici
 
 The first implementation is wired into the `/local` route. The sections below describe the intended design and its current implementation boundary; this is not yet production-ready or validated on real devices.
 
+## Current implementation checkpoint
+
+- The `/local` page uses equal-peer board membership and a shared invitation link; there is no permanent host or sender/receiver role.
+- The coordinator keeps the live file catalogue, presence, and tombstones in memory. File contents remain in browser OPFS and are transferred directly over WebRTC.
+- Every browser persists received deletion tombstones in IndexedDB. On reconnect, it merges the server's deletion history with its local history and restores the merged set before re-advertising local files.
+- Second-copy placement asks the receiving user for consent. The sender waits until the receiver verifies and stores the file and the coordinator advertises that replica before counting it as a confirmed copy.
+- Failed transfer attempts can be retried, and peer departures trigger another placement pass. Repair after silent OPFS eviction, quota changes, and extended offline periods still needs work.
+- A coordinator restart loses its live catalogue, but returning peers can rebuild it from verified OPFS manifests and restore deletion history. If every device holding a deletion record loses its browser data before reconnecting, there is no central durable copy.
+- CI validates the signaling protocol, typechecking, lint, and builds. Same-Wi-Fi WebRTC, mobile/browser lifecycle, and 2/10/25/50-peer behavior are not yet validated on real devices.
+
+This milestone is a durability improvement, not a production-readiness claim.
+
 ## Important browser-platform constraints
 
 A normal HTTPS website cannot:

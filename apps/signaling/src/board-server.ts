@@ -186,6 +186,7 @@ export function attachBoardSignaling(server: WebSocketServer) {
       board.touchedAt = now;
 
       if (data.type === "heartbeat") {
+        if (!hasOnlyKeys(data, ["type", "storageBytes"])) { fail(socket, "Invalid heartbeat payload"); return; }
         if (typeof data.storageBytes === "number" && Number.isSafeInteger(data.storageBytes) && data.storageBytes >= 0) {
           peer.storageBytes = data.storageBytes;
         }
@@ -194,6 +195,7 @@ export function attachBoardSignaling(server: WebSocketServer) {
       }
 
       if (data.type === "publish-file") {
+        if (!hasOnlyKeys(data, ["type", "fileId", "name", "size", "mimeType", "sha256"])) { fail(socket, "File payloads are not accepted"); return; }
         const id = data.fileId;
         const name = data.name;
         const size = data.size;
@@ -231,6 +233,7 @@ export function attachBoardSignaling(server: WebSocketServer) {
       }
 
       if (data.type === "replica-ready" || data.type === "replica-lost") {
+        if (!hasOnlyKeys(data, ["type", "fileId"])) { fail(socket, "Invalid replica payload"); return; }
         const fileId = data.fileId;
         if (typeof fileId !== "string" || !FILE_ID_PATTERN.test(fileId)) { fail(socket, "Invalid file ID"); return; }
         if (board.tombstones.has(fileId)) { send(socket, { type: "replica-rejected", fileId, reason: "deleted" }); return; }
@@ -244,6 +247,7 @@ export function attachBoardSignaling(server: WebSocketServer) {
       }
 
       if (data.type === "remove-file") {
+        if (!hasOnlyKeys(data, ["type", "fileId"])) { fail(socket, "Invalid deletion payload"); return; }
         const fileId = data.fileId;
         if (typeof fileId !== "string" || !FILE_ID_PATTERN.test(fileId)) { fail(socket, "Invalid file ID"); return; }
         if (board.tombstones.has(fileId)) { send(socket, { type: "file-removed", tombstone: board.tombstones.get(fileId) }); return; }

@@ -162,7 +162,7 @@ export default function DistributedBoardPage() {
             clientRef.current?.publishFiles(filesToPublish);
           })().catch((cause) => setError(cause instanceof Error ? cause.message : "Could not reconcile durable board metadata."));
         }
-        setStatus("Connected to shared board");
+        setStatus("Connected to local drop");
         break;
       }
       case "drop-cleared": {
@@ -257,7 +257,7 @@ export default function DistributedBoardPage() {
 
   const connect = async () => {
     setError("");
-    setStatus("Connecting to shared board…");
+    setStatus("Connecting to local drop…");
     const client = new DistributedBoardClient({
       boardId: ANONYMOUS_DROP_ID,
       boardToken: ANONYMOUS_DROP_TOKEN,

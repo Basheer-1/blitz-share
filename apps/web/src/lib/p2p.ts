@@ -138,6 +138,7 @@ export type SessionOptions = {
   onProgress: (progress: TransferProgress | null) => void;
   onReceived: (file: ReceivedFile) => void;
   onIncomingOffer?: (offer: IncomingFileOffer) => Promise<boolean>;
+  onControlMessage?: (message: Record<string, unknown>) => void | Promise<void>;
   onResumeOffers: (offers: ResumeOffer[]) => void;
   onError: (message: string) => void;
 };
@@ -523,7 +524,11 @@ export class P2PSession {
       try {
         const message = JSON.parse(data) as { type: string; transferId?: string; fileId?: string; name?: string; size?: number; mimeType?: string; sha256Chain?: string; offset?: number; hashChain?: string; checkpoints?: unknown; key?: string; payload?: unknown };
         messageType = message.type;
-        if (message.type === "board-control" && isRecord(message.payload)) {\n          await this.options.onControlMessage?.(message.payload);\n          return;\n        }\n        if (message.type === "session-key" && this.options.role === "receiver" && typeof message.key === "string") {
+        if (message.type === "board-control" && isRecord(message.payload)) {
+          await this.options.onControlMessage?.(message.payload);
+          return;
+        }
+        if (message.type === "session-key" && this.options.role === "receiver" && typeof message.key === "string") {
           this.options.encryptionKey = await importTransferKey(message.key);
           this.markTransferReady();
           this.channel?.send(JSON.stringify({ type: "session-key-ready" }));
@@ -608,7 +613,7 @@ export class P2PSession {
           return;
         }
         if (message.type === "file-accept" || message.type === "file-reject") {
-          if (this.options.role === "sender" && this.pendingFileOffer &&
+          if (this.pendingFileOffer &&
               message.transferId === this.pendingFileOffer.transferId) {
             const pending = this.pendingFileOffer;
             this.pendingFileOffer = null;
@@ -616,8 +621,9 @@ export class P2PSession {
           }
           return;
         }
-        if (message.type === "file-offer" && this.options.role === "receiver") {
+        if (message.type === "file-offer") {
           if (typeof message.transferId !== "string" || !UUID_PATTERN.test(message.transferId) ||
+              (message.fileId !== undefined && (typeof message.fileId !== "string" || !UUID_PATTERN.test(message.fileId))) ||
               typeof message.name !== "string" || !message.name.trim() || message.name.length > 255 ||
               !Number.isSafeInteger(message.size) || (message.size ?? -1) < 0 ||
               (message.mimeType !== undefined && (typeof message.mimeType !== "string" || message.mimeType.length > 255))) {
@@ -628,7 +634,8 @@ export class P2PSession {
             transferId: message.transferId,
             name: message.name,
             size: message.size as number,
-            mimeType: typeof message.mimeType === "string" ? message.mimeType : "application/octet-stream"
+            mimeType: typeof message.mimeType === "string" ? message.mimeType : "application/octet-stream",
+            ...(typeof message.fileId === "string" ? { fileId: message.fileId } : {})
           };
           const accepted = this.options.onIncomingOffer ? await this.options.onIncomingOffer(offer) : true;
           if (this.channel?.readyState === "open") {
@@ -645,7 +652,8 @@ export class P2PSession {
           this.options.onStatus("Transfer cancelled by sender");
           return;
         }
-        if (message.type === "file-start" && typeof message.name === "string" && message.name.length > 0 && message.name.length <= 255 &&\n            (message.fileId === undefined || (typeof message.fileId === "string" && UUID_PATTERN.test(message.fileId))) &&
+        if (message.type === "file-start" && typeof message.name === "string" && message.name.length > 0 && message.name.length <= 255 &&
+            (message.fileId === undefined || (typeof message.fileId === "string" && UUID_PATTERN.test(message.fileId))) &&
             typeof message.transferId === "string" && UUID_PATTERN.test(message.transferId) &&
             Number.isSafeInteger(message.size) && (message.size ?? -1) >= 0 &&
             (message.mimeType === undefined || (typeof message.mimeType === "string" && message.mimeType.length <= 255))) {

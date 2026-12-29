@@ -17,6 +17,7 @@ const MAX_MESSAGE_BYTES = 64 * 1024;
 const MAX_SIGNAL_BYTES = 48 * 1024;
 const PEER_TTL_MS = 75_000;
 const BOARD_TTL_MS = 24 * 60 * 60 * 1000;
+const DROP_IDLE_TTL_MS = 10 * 60 * 1000;
 
 type FileRecord = {
   id: string;
@@ -47,6 +48,9 @@ type Board = {
   tombstones: Map<string, Tombstone>;
   version: number;
   touchedAt: number;
+  dropMode: boolean;
+  lastActivityAt: number;
+  generation: number;
 };
 type BoardClient = { boardId: string; peerId: string };
 
@@ -55,6 +59,16 @@ const clients = new WeakMap<WebSocket, BoardClient>();
 
 function hasOnlyKeys(value: Record<string, unknown>, allowed: string[]) {
   return Object.keys(value).every((key) => allowed.includes(key));
+}
+function dropCredentials(request: IncomingMessage) {
+  const forwarded = request.headers["x-forwarded-for"];
+  const raw = typeof forwarded === "string" ? forwarded.split(",")[0].trim() : request.socket.remoteAddress ?? "";
+  const ip = raw.startsWith("::ffff:") ? raw.slice(7) : raw;
+  if (!ip || ip === "::1" || ip === "127.0.0.1") throw new Error("Could not determine the public network address.");
+  return {
+    boardId: createHash("sha256").update(`blitz-share-drop-board:${ip}`).digest("base64url"),
+    boardToken: createHash("sha256").update(`blitz-share-drop-token:${ip}`).digest("base64url")
+  };
 }
 function tokenHash(token: string) {
   return createHash("sha256").update(token).digest("hex");
@@ -100,7 +114,7 @@ function publicFile(file: FileRecord) {
 }
 
 export function attachBoardSignaling(server: WebSocketServer) {
-  server.on("connection", (socket: WebSocket, _request: IncomingMessage) => {
+  server.on("connection", (socket: WebSocket, request: IncomingMessage) => {
     let joined = false;
     let messageCount = 0;
     let windowStarted = Date.now();
@@ -118,6 +132,7 @@ export function attachBoardSignaling(server: WebSocketServer) {
         board.peers.delete(client.peerId);
         for (const file of board.files.values()) file.replicas.delete(client.peerId);
         board.touchedAt = Date.now();
+        if (board.dropMode && board.peers.size === 0) board.lastActivityAt = Date.now();
         broadcast(board, { type: "peer-left", peerId: client.peerId });
         broadcast(board, { type: "catalogue-snapshot", files: [...board.files.values()].map(publicFile) });
       }
@@ -143,6 +158,20 @@ export function attachBoardSignaling(server: WebSocketServer) {
         return;
       }
 
+      if (data.type === "join-drop") {
+        if (joined || !hasOnlyKeys(data, ["type", "peerId", "storageBytes"])) { fail(socket, "Invalid anonymous drop join"); return; }
+        const peerId = data.peerId;
+        const storageBytes = data.storageBytes;
+        if (typeof peerId !== "string" || !PEER_ID_PATTERN.test(peerId) ||
+            typeof storageBytes !== "number" || !Number.isSafeInteger(storageBytes) || storageBytes < 0) {
+          fail(socket, "Invalid anonymous drop join"); return;
+        }
+        let credentials: { boardId: string; boardToken: string };
+        try { credentials = dropCredentials(request); }
+        catch { fail(socket, "Could not identify this network"); return; }
+        data = { type: "join-board", ...credentials, peerId, name: "Device", storageBytes, dropMode: true };
+      }
+
       if (data.type === "join-board") {
         if (joined) { fail(socket, "Already joined a board"); return; }
         const boardId = data.boardId;
@@ -150,7 +179,8 @@ export function attachBoardSignaling(server: WebSocketServer) {
         const peerId = data.peerId;
         const name = data.name;
         const storageBytes = data.storageBytes;
-        if (!hasOnlyKeys(data, ["type", "boardId", "boardToken", "peerId", "name", "storageBytes"]) ||
+        if (!hasOnlyKeys(data, ["type", "boardId", "boardToken", "peerId", "name", "storageBytes", "dropMode"]) ||
+            (data.dropMode !== undefined && typeof data.dropMode !== "boolean") ||
             typeof boardId !== "string" || !BOARD_ID_PATTERN.test(boardId) ||
             typeof boardToken !== "string" || !TOKEN_PATTERN.test(boardToken) ||
             typeof peerId !== "string" || !PEER_ID_PATTERN.test(peerId) ||
@@ -166,7 +196,8 @@ export function attachBoardSignaling(server: WebSocketServer) {
           if (boards.size >= MAX_BOARDS) { fail(socket, "Board service is busy", 1013); return; }
           board = {
             id: boardId, tokenHash: digest, peers: new Map(), files: new Map(),
-            tombstones: new Map(), version: 0, touchedAt: now
+            tombstones: new Map(), version: 0, touchedAt: now,
+            dropMode: data.dropMode === true, lastActivityAt: now, generation: 0
           };
           boards.set(boardId, board);
         } else if (board.tokenHash !== digest) {
@@ -190,7 +221,9 @@ export function attachBoardSignaling(server: WebSocketServer) {
           peers: [...board.peers.values()].filter((item) => item.id !== peerId).map(publicPeer),
           files: [...board.files.values()].map(publicFile),
           tombstones: [...board.tombstones.values()],
-          version: board.version
+          version: board.version,
+          dropMode: board.dropMode,
+          generation: board.generation
         });
         broadcast(board, { type: "peer-joined", peer: publicPeer(peer) }, peerId);
         return;
@@ -212,6 +245,14 @@ export function attachBoardSignaling(server: WebSocketServer) {
         send(socket, { type: "heartbeat-ack", serverTime: now });
         return;
       }
+
+      if (data.type === "activity") {
+        if (!board.dropMode || !hasOnlyKeys(data, ["type"])) { fail(socket, "Invalid activity message"); return; }
+        board.lastActivityAt = now;
+        send(socket, { type: "activity-ack", serverTime: now });
+        return;
+      }
+      if (data.type !== "heartbeat") board.lastActivityAt = now;
 
       if (data.type === "restore-tombstones") {
         if (!hasOnlyKeys(data, ["type", "tombstones"]) ||
@@ -522,7 +563,16 @@ export function attachBoardSignaling(server: WebSocketServer) {
           broadcast(board, { type: "catalogue-snapshot", files: [...board.files.values()].map(publicFile) });
         }
       }
-      if (now - board.touchedAt > BOARD_TTL_MS) boards.delete(boardId);
+      if (board.dropMode && board.files.size > 0 && now - board.lastActivityAt >= DROP_IDLE_TTL_MS) {
+        board.files.clear();
+        board.tombstones.clear();
+        board.version += 1;
+        board.generation += 1;
+        board.lastActivityAt = now;
+        broadcast(board, { type: "drop-cleared", generation: board.generation, reason: "inactive" });
+      }
+      if (board.dropMode && board.peers.size === 0 && board.files.size === 0 && now - board.lastActivityAt > BOARD_TTL_MS) boards.delete(boardId);
+      else if (!board.dropMode && now - board.touchedAt > BOARD_TTL_MS) boards.delete(boardId);
     }
   }, 15_000);
   cleanupTimer.unref();

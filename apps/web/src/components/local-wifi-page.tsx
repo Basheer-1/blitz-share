@@ -41,7 +41,7 @@ export default function LocalWifiPage() {
     switch (message.type) {
       case "signal": {
         const fromId = String(message.fromId ?? "");
-        const fromName = peers.find((peer) => peer.id === fromId)?.name ?? "Local device";
+        const fromName = String(message.fromName ?? peers.find((peer) => peer.id === fromId)?.name ?? "Local device");
         transferManagerRef.current?.handleSignal(fromId, fromName, message.payload);
         break;
       }

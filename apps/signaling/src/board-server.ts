@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import type { IncomingMessage } from "node:http";
+import { isIP } from "node:net";
 import { WebSocket, WebSocketServer } from "ws";
 
 const BOARD_ID_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
@@ -65,10 +66,19 @@ function dropCredentials(request: IncomingMessage) {
   const forwarded = request.headers["x-forwarded-for"];
   const raw = typeof forwarded === "string" ? forwarded.split(",")[0].trim() : request.socket.remoteAddress ?? "";
   const ip = raw.startsWith("::ffff:") ? raw.slice(7) : raw;
-  if (!ip || ip === "::1" || ip === "127.0.0.1") throw new Error("Could not determine the public network address.");
+  const ipType = isIP(ip);
+  if (!ipType) throw new Error("Could not determine the public network address.");
+  let networkKey = ip;
+  if (ipType === 6) {
+    const halves = ip.split("::");
+    const left = halves[0] ? halves[0].split(":") : [];
+    const right = halves[1] ? halves[1].split(":") : [];
+    const groups = [...left, ...Array(Math.max(0, 8 - left.length - right.length)).fill("0"), ...right];
+    networkKey = groups.slice(0, 4).map((group) => group.padStart(4, "0")).join(":");
+  }
   return {
-    boardId: createHash("sha256").update(`blitz-share-drop-board:${ip}`).digest("base64url"),
-    boardToken: createHash("sha256").update(`blitz-share-drop-token:${ip}`).digest("base64url")
+    boardId: createHash("sha256").update(`blitz-share-drop-board:${networkKey}`).digest("base64url"),
+    boardToken: createHash("sha256").update(`blitz-share-drop-token:${networkKey}`).digest("base64url")
   };
 }
 function tokenHash(token: string) {

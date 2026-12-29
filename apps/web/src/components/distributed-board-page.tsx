@@ -13,8 +13,9 @@ import {
 } from "@/lib/distributed-board";
 import { BoardPeerManager } from "@/lib/board-peer-manager";
 import {
-  deleteStoredBoardFile, getStoredBoardFile, listBoardTombstones, listStoredBoardFiles,
-  storeBoardFile, storeBoardTombstones, storeReceivedBoardFile
+  deleteStoredBoardFile, getStoredBoardFile, listBoardCatalogue, listBoardTombstones,
+  listStoredBoardFiles, storeBoardCatalogue, storeBoardFile, storeBoardTombstones,
+  storeReceivedBoardFile
 } from "@/lib/board-storage";
 import type { IncomingFileOffer, ReceivedFile } from "@/lib/p2p";
 
@@ -168,15 +169,29 @@ export default function DistributedBoardPage() {
         if (boardId) {
           void (async () => {
             await storeBoardTombstones(boardId, tombstones);
+            await storeBoardCatalogue(boardId, joinedFiles);
             const durableTombstones = await listBoardTombstones(boardId);
+            const durableCatalogue = await listBoardCatalogue(boardId);
             clientRef.current?.restoreTombstones(durableTombstones);
             const deleted = new Set(durableTombstones.map((item) => item.fileId));
+            const mergedCatalogue = new Map<string, BoardFileRecord>();
+            for (const file of [...joinedFiles, ...durableCatalogue]) {
+              if (deleted.has(file.id)) continue;
+              const existing = mergedCatalogue.get(file.id);
+              if (!existing || file.version >= existing.version) mergedCatalogue.set(file.id, file);
+            }
+            const localPeerId = getPersistentPeerId();
+            const restoredFiles = [...mergedCatalogue.values()].map((file) => ({
+              ...file,
+              replicaPeerIds: file.replicaPeerIds.filter((id) =>
+                id === localPeerId || joinedPeers.some((peer) => peer.id === id))
+            }));
+            updateFiles(() => restoredFiles);
+            clientRef.current?.restoreCatalogue(restoredFiles);
             const localFiles = await listStoredBoardFiles(boardId);
             const localFileIds = new Set(localFiles.map((file) => file.id));
-            const localPeerId = getPersistentPeerId();
-            for (const remote of joinedFiles) {
-              if (!deleted.has(remote.id) && remote.replicaPeerIds.includes(localPeerId) &&
-                  !localFileIds.has(remote.id)) {
+            for (const remote of restoredFiles) {
+              if (remote.replicaPeerIds.includes(localPeerId) && !localFileIds.has(remote.id)) {
                 clientRef.current?.withdrawReplica(remote.id);
               }
             }
@@ -185,9 +200,9 @@ export default function DistributedBoardPage() {
                 await deleteStoredBoardFile(boardId, local.id).catch(() => undefined);
                 continue;
               }
-              const remote = joinedFiles.find((item) => item.id === local.id);
+              const remote = restoredFiles.find((item) => item.id === local.id);
               if (!remote) clientRef.current?.publishFile(local);
-              else if (!remote.replicaPeerIds.includes(getPersistentPeerId())) clientRef.current?.advertiseReplica(local.id);
+              else if (!remote.replicaPeerIds.includes(localPeerId)) clientRef.current?.advertiseReplica(local.id);
             }
           })().catch((cause) => setError(cause instanceof Error ? cause.message : "Could not reconcile durable board metadata."));
         }
@@ -219,19 +234,33 @@ export default function DistributedBoardPage() {
           updateFiles((current) => current.some((item) => item.id === file.id)
             ? current.map((item) => item.id === file.id ? file : item)
             : [...current, file]);
+          const boardId = boardIdRef.current;
+          if (boardId) void storeBoardCatalogue(boardId, [file]).catch((cause) =>
+            setError(cause instanceof Error ? cause.message : "Could not persist board catalogue metadata."));
           window.setTimeout(() => { for (const peer of peersRef.current) void replicateToPeer(peer); }, 900);
         }
         break;
       }
       case "file-published": {
         const file = event.file as BoardFileRecord | undefined;
-        if (file?.id) updateFiles((current) => current.some((item) => item.id === file.id)
-          ? current.map((item) => item.id === file.id ? file : item)
-          : [...current, file]);
+        if (file?.id) {
+          updateFiles((current) => current.some((item) => item.id === file.id)
+            ? current.map((item) => item.id === file.id ? file : item)
+            : [...current, file]);
+          const boardId = boardIdRef.current;
+          if (boardId) void storeBoardCatalogue(boardId, [file]).catch((cause) =>
+            setError(cause instanceof Error ? cause.message : "Could not persist board catalogue metadata."));
+        }
         break;
       }
       case "catalogue-snapshot":
-        if (Array.isArray(event.files)) setFiles(event.files as BoardFileRecord[]);
+        if (Array.isArray(event.files)) {
+          const snapshot = event.files as BoardFileRecord[];
+          setFiles(snapshot);
+          const boardId = boardIdRef.current;
+          if (boardId) void storeBoardCatalogue(boardId, snapshot).catch((cause) =>
+            setError(cause instanceof Error ? cause.message : "Could not persist board catalogue metadata."));
+        }
         break;
       case "file-removed": {
         const tombstone = event.tombstone as { fileId?: string; version?: number; deletedAt?: number; deletedBy?: string } | undefined;

@@ -217,7 +217,7 @@ export class DistributedBoardClient {
   advertiseReplica(fileId: string) { this.send({ type: "replica-ready", fileId }); }
   withdrawReplica(fileId: string) { this.send({ type: "replica-lost", fileId }); }
   removeFile(fileId: string) { this.send({ type: "remove-file", fileId }); }
-  signal(type: "offer" | "answer" | "ice", targetPeerId: string, payload: unknown) {
+  requestConnection(targetPeerId: string) { this.send({ type: "connect-request", targetPeerId }); }\n  signal(type: "offer" | "answer" | "ice", targetPeerId: string, payload: unknown) {
     this.send({ type, targetPeerId, payload });
   }
   close() {

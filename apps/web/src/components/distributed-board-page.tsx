@@ -40,6 +40,7 @@ export default function DistributedBoardPage() {
   const peersRef = useRef<BoardPeer[]>([]);
   const expectedRequestsRef = useRef(new Set<string>());
   const replicationAttemptsRef = useRef(new Set<string>());
+  const replicationInFlightRef = useRef(new Set<string>());
   const [invitation, setInvitation] = useState<ReturnType<typeof readBoardInvitation>>(null);
   const [inviteUrl, setInviteUrl] = useState("");
   const [name, setName] = useState("");
@@ -88,6 +89,7 @@ export default function DistributedBoardPage() {
       await storeReceivedBoardFile(boardId, received, expected.sha256);
       clientRef.current?.advertiseReplica(fileId);
       setStatus(`Verified and stored ${received.name}`);
+      window.setTimeout(() => { for (const peer of peersRef.current) void replicateToPeer(peer); }, 1_200);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not store the received board file.");
     } finally {
@@ -105,6 +107,34 @@ export default function DistributedBoardPage() {
     return new Promise<boolean>((resolve) => {
       setPendingOffer({ id: crypto.randomUUID(), peerName, offer, resolve });
     });
+  };
+
+  const replicateToPeer = async (peer: BoardPeer) => {
+    const boardId = boardIdRef.current;
+    if (!boardId || peer.id === getPersistentPeerId() || !managerRef.current) return;
+    try {
+      const localFiles = await listStoredBoardFiles(boardId);
+      for (const local of localFiles) {
+        const published = filesRef.current.find((file) => file.id === local.id);
+        if (!published || published.replicaPeerIds.length >= 2 ||
+            published.replicaPeerIds.includes(peer.id) || peer.storageBytes < local.size ||
+            replicationInFlightRef.current.has(local.id)) continue;
+        const attemptKey = `${local.id}:${peer.id}`;
+        if (replicationAttemptsRef.current.has(attemptKey)) continue;
+        replicationAttemptsRef.current.add(attemptKey);
+        replicationInFlightRef.current.add(local.id);
+        try {
+          const stored = await getStoredBoardFile(boardId, local.id);
+          await managerRef.current?.sendFile(peer.id, peer.name, stored.file, local.id);
+        } catch (cause) {
+          setError(cause instanceof Error ? cause.message : `Could not replicate ${local.name}.`);
+        } finally {
+          replicationInFlightRef.current.delete(local.id);
+        }
+      }
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not inspect local replicas.");
+    }
   };
 
   const handleBoardEvent = (event: BoardEvent) => {
@@ -141,6 +171,7 @@ export default function DistributedBoardPage() {
         if (peer?.id) {
           setPeers((current) => current.some((item) => item.id === peer.id) ? current : [...current, peer]);
           setStatus(`${peer.name} joined the board`);
+          window.setTimeout(() => { void replicateToPeer(peer); }, 700);
         }
         break;
       }
@@ -150,9 +181,12 @@ export default function DistributedBoardPage() {
       case "file-added":
       case "file-updated": {
         const file = event.file as BoardFileRecord | undefined;
-        if (file?.id) updateFiles((current) => current.some((item) => item.id === file.id)
-          ? current.map((item) => item.id === file.id ? file : item)
-          : [...current, file]);
+        if (file?.id) {
+          updateFiles((current) => current.some((item) => item.id === file.id)
+            ? current.map((item) => item.id === file.id ? file : item)
+            : [...current, file]);
+          window.setTimeout(() => { for (const peer of peersRef.current) void replicateToPeer(peer); }, 900);
+        }
         break;
       }
       case "file-published": {

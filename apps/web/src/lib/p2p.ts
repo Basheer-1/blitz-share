@@ -684,6 +684,7 @@ export class P2PSession {
             this.incoming = null;
             this.options.onProgress(null);
             this.options.onStatus("Received and verified " + file.name);
+            void this.advertiseResumeCheckpoints();
           }
         } else {
           this.options.onError("Received an invalid transfer message.");

@@ -380,7 +380,7 @@ export default function DistributedBoardPage() {
           <div className="mt-8 rounded-3xl border border-white/10 bg-white/[0.025] p-8 text-center text-sm text-slate-400">Connecting to your local network drop…</div>
         ) : (
           <div className="mt-8 space-y-5">
-            <div className="rounded-2xl border border-white/10 bg-white/[0.025] p-5">
+            <div className="rounded-2xl border border-dashed border-white/15 bg-white/[0.025] p-5" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); void uploadFiles(Array.from(event.dataTransfer.files)); }}>
               <div className="flex items-center justify-between gap-3"><div><h2 className="font-semibold">Shared drop</h2><p className="mt-1 text-xs text-slate-500">Anyone on this network can add, download, or remove files.</p></div>
                 <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-lime-300 px-4 py-2.5 text-xs font-semibold text-slate-950">
                   <FilePlus2 size={15} /> Upload files

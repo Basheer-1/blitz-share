@@ -155,3 +155,32 @@ test("file payload fields and binary WebSocket frames are rejected", async () =>
   const [binaryCode] = await binaryClosed;
   assert.equal(binaryCode, 1008);
 });
+
+test("peer signaling is addressed and rejects non-SDP payload fields", async () => {
+  const boardId = randomUUID().replace(/-/g, "");
+  const token = "h".repeat(43);
+  const first = await joinBoard(boardId, token, "First");
+  const second = await joinBoard(boardId, token, "Second");
+  const firstPeerId = String(first.response.peerId);
+  const secondPeerId = String(second.response.peerId);
+
+  const routed = waitForMessage(second.socket);
+  first.socket.send(JSON.stringify({
+    type: "offer",
+    targetPeerId: secondPeerId,
+    payload: { type: "offer", sdp: "v=0\\r\\no=- 0 0 IN IP4 127.0.0.1\\r\\n" }
+  }));
+  const received = await routed;
+  assert.equal(received.type, "offer");
+  assert.equal(received.fromPeerId, firstPeerId);
+
+  const closed = once(first.socket, "close");
+  first.socket.send(JSON.stringify({
+    type: "offer",
+    targetPeerId: secondPeerId,
+    payload: { type: "offer", sdp: "v=0", fileBytes: "not-signaling-data" }
+  }));
+  const [code] = await closed;
+  assert.equal(code, 1008);
+  second.socket.close();
+});

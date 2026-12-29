@@ -25,7 +25,7 @@ Blitz Share is a browser-based file transfer project built around WebRTC DataCha
 - Bounded signaling-room rejoin within a five-minute grace period, provided the signaling process retains its in-memory room state.
 - Automatic bounded ICE restart attempts for transient peer-connection failures.
 
-## Remaining before v1
+## Transfer modes\n\n- **Internet Sharing:** the existing room-code + public signaling + WebRTC/TURN path for devices on different networks.\n- **Local Wi-Fi Sharing:** planned as a separate LAN-hosted mode with no room codes, no cloud signaling, and direct browser-to-browser file transfer on the local network. See [Local Wi-Fi mode](./docs/LOCAL-NETWORK.md). The temporary host is for local website delivery and signaling only; it must not receive file payloads in the normal direct path.\n\n## Remaining before v1
 
 - TURN configuration and deployment hardening.
 - Automated cryptographic and browser-level resume tests.

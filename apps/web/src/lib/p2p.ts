@@ -1,11 +1,11 @@
 "use client";
 
 type Role = "sender" | "receiver";
-type TransferProgress = { fileName: string; sent: number; total: number; direction: "sending" | "receiving" };
+export type TransferProgress = { fileName: string; sent: number; total: number; direction: "sending" | "receiving" };
 type LocalWritable = { write(data: BufferSource): Promise<void>; seek(position: number): Promise<void>; truncate(size: number): Promise<void>; close(): Promise<void>; abort(): Promise<void> };
 type LocalFileHandle = { kind: "file"; createWritable(options?: { keepExistingData?: boolean }): Promise<LocalWritable>; getFile(): Promise<File> };
 type LocalDirectoryHandle = { getFileHandle(name: string, options: { create: boolean }): Promise<LocalFileHandle>; removeEntry(name: string): Promise<void>; entries(): AsyncIterable<[string, LocalFileHandle]> };
-type ReceivedFile = { name: string; size: number; mimeType: string; handle: LocalFileHandle; storageName: string; checkpointName: string };
+export type ReceivedFile = { name: string; size: number; mimeType: string; handle: LocalFileHandle; storageName: string; checkpointName: string };
 
 export type ResumeOffer = { transferId: string; name: string; size: number; mimeType: string; committedOffset: number; hashChain: string; updatedAt: number };
 
@@ -123,7 +123,7 @@ export async function deleteReceiveCheckpoint(checkpoint: ReceiveCheckpoint): Pr
   await directory.removeEntry(`blitz-share-${stored.transferId}.json`).catch(() => undefined);
 }
 
-type SessionOptions = {
+export type SessionOptions = {
   roomId: string;
   role: Role;
   reconnectToken: string;

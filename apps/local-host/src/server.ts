@@ -186,7 +186,7 @@ wss.on("connection", (socket) => {
       if (serialized.length > MAX_SIGNAL_BYTES) { socket.close(1009, "Signal too large"); return; }
       const target = targetId === session.host.id ? session.host : session.participants.get(targetId);
       if (!target || target.id === client.id) { socket.close(1008, "Peer is not in this local session"); return; }
-      send(target, { type: "signal", fromId: client.id, payload });
+      send(target, { type: "signal", fromId: client.id, fromName: client.name, payload });
       return;
     }
     socket.close(1008, "Unsupported local control message");

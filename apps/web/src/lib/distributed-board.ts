@@ -212,8 +212,8 @@ export class DistributedBoardClient {
   }
 
   restoreTombstones(tombstones: Array<{ fileId: string; version: number; deletedAt: number; deletedBy: string }>) {
-    for (let offset = 0; offset < tombstones.length; offset += 100) {
-      this.send({ type: "restore-tombstones", tombstones: tombstones.slice(offset, offset + 100) });
+    for (let offset = 0; offset < tombstones.length; offset += 200) {
+      this.send({ type: "restore-tombstones", tombstones: tombstones.slice(offset, offset + 200) });
     }
   }
   restoreCatalogue(files: BoardFileRecord[]) {
@@ -223,8 +223,16 @@ export class DistributedBoardClient {
       this.send({ type: "restore-catalogue", files: batch });
     }
   }
+  publishFiles(files: Array<{ id: string; name: string; size: number; mimeType: string; sha256: string }>) {
+    for (let offset = 0; offset < files.length; offset += 100) {
+      const batch = files.slice(offset, offset + 100).map((file) => ({
+        fileId: file.id, name: file.name, size: file.size, mimeType: file.mimeType, sha256: file.sha256
+      }));
+      this.send({ type: "publish-files", files: batch });
+    }
+  }
   publishFile(file: { id: string; name: string; size: number; mimeType: string; sha256: string }) {
-    this.send({ type: "publish-file", fileId: file.id, name: file.name, size: file.size, mimeType: file.mimeType, sha256: file.sha256 });
+    this.publishFiles([file]);
   }
   advertiseReplica(fileId: string) { this.send({ type: "replica-ready", fileId }); }
   withdrawReplica(fileId: string) { this.send({ type: "replica-lost", fileId }); }

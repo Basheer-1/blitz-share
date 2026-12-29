@@ -78,11 +78,14 @@ export async function storeBoardFile(boardId: string, file: File, fileId = crypt
   }
   if (navigator.storage.persist) await navigator.storage.persist().catch(() => false);
   const directory = await getBoardDirectory(boardId);
-  try {
-    await directory.getFileHandle(`${fileId}.json`, { create: false });
-    throw new Error("This board file is already stored on your device.");
-  } catch (error) {
-    if (error instanceof Error && error.message === "This board file is already stored on your device.") throw error;
+  for (const suffix of [".json", ".data"]) {
+    try {
+      await directory.getFileHandle(`${fileId}${suffix}`, { create: false });
+      throw new Error("This board file already has local data. Refusing to overwrite it.");
+    } catch (error) {
+      if (error instanceof Error && error.message === "This board file already has local data. Refusing to overwrite it.") throw error;
+      if (!(error instanceof DOMException && error.name === "NotFoundError")) throw error;
+    }
   }
   const id = fileId;
   const dataHandle = await directory.getFileHandle(`${id}.data`, { create: true });
@@ -186,7 +189,7 @@ export async function listStoredBoardFiles(boardId: string): Promise<StoredBoard
     if (!name.endsWith(".json") || handle.kind !== "file") continue;
     const fileId = name.slice(0, -5);
     try {
-      const record = await readMetadata(directory, fileId);
+      const record = await readMetadata(directory, fileId, boardId);
       const dataHandle = await directory.getFileHandle(`${fileId}.data`, { create: false });
       const data = await dataHandle.getFile();
       if (data.size !== record.size) continue;

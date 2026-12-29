@@ -37,6 +37,36 @@ test("two equal peers share, replicate, download, and remove a file", async ({ b
     await expect(owner.getByText("2 online copies")).toBeVisible({ timeout: 60_000 });
     await expect(member.getByText("2 online copies")).toBeVisible({ timeout: 60_000 });
 
+    // Simulate a damaged OPFS replica. A download request must withdraw it and repair it from the owner.
+    const boardId = new URL(invitation).searchParams.get("board");
+    expect(boardId).toBeTruthy();
+    const fileId = await member.evaluate(async (id) => {
+      const root = await navigator.storage.getDirectory();
+      const directory = await root.getDirectoryHandle(`blitz-share-board-${id}`, { create: false });
+      for await (const [entry] of directory.entries()) {
+        if (entry.endsWith(".json")) return entry.slice(0, -5);
+      }
+      return null;
+    }, boardId as string);
+    expect(fileId).toBeTruthy();
+    await member.evaluate(async ({ id, file }) => {
+      const root = await navigator.storage.getDirectory();
+      const directory = await root.getDirectoryHandle(`blitz-share-board-${id}`, { create: false });
+      const handle = await directory.getFileHandle(`${file}.data`, { create: false });
+      const writable = await handle.createWritable();
+      await writable.write(new TextEncoder().encode("corrupt"));
+      await writable.close();
+    }, { id: boardId as string, file: fileId as string });
+
+    await member.getByRole("button", { name: "Download shared-test.txt" }).click();
+    await expect.poll(() => member.evaluate(async ({ id, file }) => {
+      const root = await navigator.storage.getDirectory();
+      const directory = await root.getDirectoryHandle(`blitz-share-board-${id}`, { create: false });
+      const handle = await directory.getFileHandle(`${file}.data`, { create: false });
+      return (await handle.getFile()).size;
+    }, { id: boardId as string, file: fileId as string })).toBe(Buffer.byteLength(content));
+    await expect(member.getByText("2 online copies")).toBeVisible({ timeout: 60_000 });
+
     const downloadPromise = member.waitForEvent("download");
     await member.getByRole("button", { name: "Download shared-test.txt" }).click();
     const download = await downloadPromise;

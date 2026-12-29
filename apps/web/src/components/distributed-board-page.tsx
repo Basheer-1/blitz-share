@@ -77,7 +77,9 @@ export default function DistributedBoardPage() {
       const anchor = document.createElement("a");
       anchor.href = downloadUrl;
       anchor.download = saved.record.name;
+      document.body.appendChild(anchor);
       anchor.click();
+      anchor.remove();
       window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 60_000);
       setStatus(`Downloaded ${received.name}`);
     } catch (cause) {

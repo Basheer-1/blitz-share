@@ -56,8 +56,9 @@ export default function Home() {
   const [checkpointBusy, setCheckpointBusy] = useState(false);
   const [resumeOffers, setResumeOffers] = useState<ResumeOffer[]>([]);
   const [resumeBusy, setResumeBusy] = useState(false);
+  const [sendBusy, setSendBusy] = useState(false);
 
-  const startSession = useCallback((role: "sender" | "receiver", id: string, key: CryptoKey, reconnectToken: string, receiverReconnectToken?: string) => {
+  const startSession = useCallback((role: "sender" | "receiver", id: string, key: CryptoKey | null, reconnectToken: string, receiverReconnectToken?: string, transferKeyValue?: string) => {
     sessionRef.current?.close();
     setError("");
     setProgress(null);
@@ -70,6 +71,7 @@ export default function Home() {
         receiverReconnectToken,
         signalingUrl: getSignalingUrl(),
         encryptionKey: key,
+        transferKeyValue,
         onStatus: setStatus,
         onProgress: setProgress,
         onError: setError,
@@ -87,42 +89,40 @@ export default function Home() {
   useEffect(() => {
     let active = true;
     const params = new URLSearchParams(window.location.search);
-    const incomingRoom = params.get("room");
+    const incomingRoom = params.get("room")?.toUpperCase();
     const fragment = new URLSearchParams(window.location.hash.slice(1));
     const incomingKey = fragment.get("key");
     if (incomingRoom) {
       setRoomId(incomingRoom);
       const senderToken = params.get("owner") === "1" ? localStorage.getItem(`blitz-share-sender:${incomingRoom}`) : null;
-      const receiverInviteToken = params.get("owner") === "1" ? localStorage.getItem(`blitz-share-invite:${incomingRoom}`) : null;
-      const receiverToken = fragment.get("peer");
+      const receiverToken = localStorage.getItem(`blitz-share-receiver:${incomingRoom}`) || fragment.get("peer");
+      const storedKey = localStorage.getItem(`blitz-share-key:${incomingRoom}`);
       if (senderToken) {
         setMode("send");
-        const restoredShareUrl = new URL(window.location.href);
-        restoredShareUrl.searchParams.delete("owner");
-        setShareLink(restoredShareUrl.toString());
-        if (incomingKey) {
-          void importTransferKey(incomingKey).then((key) => {
+        const keyValue = incomingKey || storedKey;
+        if (keyValue) {
+          void importTransferKey(keyValue).then((key) => {
             if (!active) return;
             setEncryptionKey(key);
-            if (!receiverInviteToken) throw new Error("The original receiver invitation is missing from this browser.");
-            startSession("sender", incomingRoom, key, senderToken, receiverInviteToken);
+            startSession("sender", incomingRoom, key, senderToken, undefined, keyValue);
           }).catch((cause: unknown) => {
-            setError(cause instanceof Error ? cause.message : "The share link key is invalid.");
+            setError(cause instanceof Error ? cause.message : "The room security key is invalid.");
           });
-        } else setError("This link has no encryption key. Reopen the original share link.");
+        } else setError("The original room key is missing. Create a new room.");
+      } else if (receiverToken && incomingKey) {
+        setMode("receive");
+        void importTransferKey(incomingKey).then((key) => {
+          if (!active) return;
+          setEncryptionKey(key);
+          startSession("receiver", incomingRoom, key, receiverToken);
+        }).catch((cause: unknown) => {
+          setError(cause instanceof Error ? cause.message : "The room security key is invalid.");
+        });
+      } else if (receiverToken) {
+        setMode("receive");
+        startSession("receiver", incomingRoom, null, receiverToken);
       } else {
         setMode("receive");
-        if (incomingKey && receiverToken && /^[A-Za-z0-9_-]{43}$/.test(receiverToken)) {
-          void importTransferKey(incomingKey).then((key) => {
-            if (!active) return;
-            setEncryptionKey(key);
-            startSession("receiver", incomingRoom, key, receiverToken);
-          }).catch((cause: unknown) => {
-            setError(cause instanceof Error ? cause.message : "The share link key is invalid.");
-          });
-        } else {
-          setError("This link is missing its encryption key or reconnect capability. Ask the sender for the complete link.");
-        }
       }
     }
     return () => {
@@ -159,79 +159,65 @@ export default function Home() {
     if (incoming) setFiles((current) => [...current, ...Array.from(incoming)]);
   };
 
-  const createShare = async () => {
+  const createRoom = async () => {
     try {
+      sessionRef.current?.close();
       const id = createRoomId();
       const { encryptionKey: key, fragmentValue } = await createTransferKey();
       const senderToken = createReconnectToken();
-      const receiverToken = createReconnectToken();
       localStorage.setItem(`blitz-share-sender:${id}`, senderToken);
-      localStorage.setItem(`blitz-share-invite:${id}`, receiverToken);
+      localStorage.setItem(`blitz-share-key:${id}`, fragmentValue);
       const url = new URL(window.location.href);
       url.search = "";
+      url.hash = "";
       url.searchParams.set("room", id);
-      url.hash = new URLSearchParams({ key: fragmentValue, peer: receiverToken }).toString();
+      url.searchParams.set("owner", "1");
+      window.history.replaceState({}, "", url.toString());
       setRoomId(id);
       setEncryptionKey(key);
-      setShareLink(url.toString());
-      const ownerUrl = new URL(url);
-      ownerUrl.searchParams.set("owner", "1");
-      window.history.replaceState({}, "", ownerUrl.toString());
-      startSession("sender", id, key, senderToken, receiverToken);
-      try {
-        await navigator.clipboard.writeText(url.toString());
-        setCopied(true);
-        window.setTimeout(() => setCopied(false), 2500);
-      } catch {
-        setCopied(false);
-      }
+      setShareLink("");
+      setError("");
+      startSession("sender", id, key, senderToken, undefined, fragmentValue);
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not create a secure share link.");
+      setError(cause instanceof Error ? cause.message : "Could not create a secure room.");
     }
   };
 
   const joinRoom = async () => {
-    const candidate = roomId.trim();
-    if (!/^[a-f0-9]{32}$/i.test(candidate)) {
-      setError("This share room ID is invalid. Open the complete link from the sender.");
+    const candidate = roomId.trim().toUpperCase();
+    if (!/^[A-HJ-NP-Z2-9]{10}$/.test(candidate)) {
+      setError("Enter the 10-character room code shown on the sender's device.");
       return;
     }
-    const reconnectToken = new URLSearchParams(window.location.hash.slice(1)).get("peer");
-    if (!reconnectToken || !/^[A-Za-z0-9_-]{43}$/.test(reconnectToken)) {
-      setError("The complete share link is required, including its reconnect capability.");
-      return;
-    }
-    let key = encryptionKey;
-    if (!key) {
-      const fragment = new URLSearchParams(window.location.hash.slice(1));
-      const keyValue = fragment.get("key");
-      if (keyValue) {
-        try {
-          key = await importTransferKey(keyValue);
-          setEncryptionKey(key);
-        } catch (cause) {
-          setError(cause instanceof Error ? cause.message : "The share link key is invalid.");
-          return;
-        }
-      }
-    }
-    if (!key) {
-      setError("A room ID alone is not enough. Open the complete share link so the encryption key stays private.");
-      return;
-    }
-    startSession("receiver", candidate, key, reconnectToken);
+    const reconnectToken = createReconnectToken();
+    localStorage.setItem(`blitz-share-receiver:${candidate}`, reconnectToken);
+    const url = new URL(window.location.href);
+    url.search = "";
+    url.hash = "";
+    url.searchParams.set("room", candidate);
+    window.history.replaceState({}, "", url.toString());
+    setRoomId(candidate);
+    setEncryptionKey(null);
+    setError("");
+    startSession("receiver", candidate, null, reconnectToken);
   };
 
   const sendFiles = async () => {
-    if (!files.length) {
-      setError("Choose at least one file first.");
+    if (!files.length || sendBusy) {
+      if (!files.length) setError("Choose at least one file first.");
       return;
     }
+    setSendBusy(true);
     setError("");
     try {
-      await sessionRef.current?.sendFiles(files);
+      if (!sessionRef.current) await createRoom();
+      const session = sessionRef.current;
+      if (!session) throw new Error("Could not start the secure room.");
+      await session.sendFiles(files);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "File transfer failed.");
+    } finally {
+      setSendBusy(false);
     }
   };
 
@@ -312,10 +298,10 @@ export default function Home() {
                     <span className="ml-3 shrink-0 text-xs text-slate-500">{formatSize(file.size)}</span>
                   </div>
                 ))}
-                <button onClick={sendFiles} disabled={!status.includes("ready to transfer")} className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-lime-300 px-5 py-3 text-sm font-semibold text-slate-950 transition hover:bg-lime-200 disabled:cursor-not-allowed disabled:opacity-40">
-                  <Upload size={16} /> Send {files.length} file{files.length === 1 ? "" : "s"}
+                <button onClick={sendFiles} disabled={sendBusy} className="mt-3 flex w-full items-center justify-center gap-2 rounded-xl bg-lime-300 px-5 py-3 text-sm font-semibold text-slate-950 transition hover:bg-lime-200 disabled:cursor-wait disabled:opacity-50">
+                  <Upload size={16} /> {sendBusy ? "Waiting / sending…" : `Send ${files.length} file${files.length === 1 ? "" : "s"}`}
                 </button>
-                <p className="text-center text-xs text-slate-500">The send button activates when the receiver is connected.</p>
+                <p className="text-center text-xs text-slate-500">You can queue the transfer now. It starts automatically when the receiver joins.</p>
               </div>
             )}
             {resumeOffers.length > 0 && (
@@ -337,25 +323,26 @@ export default function Home() {
                 })}
               </div>
             )}
-            {shareLink ? (
+            {roomId && mode === "send" ? (
               <div className="mt-6 rounded-2xl border border-lime-300/20 bg-lime-300/[0.06] p-4 text-left">
-                <p className="text-sm font-medium text-lime-100">Share this link with the receiver</p>
-                <p className="mt-2 break-all text-xs leading-5 text-slate-400">{shareLink}</p>
-                <button onClick={() => { void navigator.clipboard.writeText(shareLink); setCopied(true); }} className="mt-3 flex items-center gap-2 rounded-lg border border-lime-300/20 px-3 py-2 text-xs font-medium text-lime-200">
-                  <Copy size={14} /> {copied ? "Copied" : "Copy link"}
+                <p className="text-sm font-medium text-lime-100">Room code</p>
+                <p className="mt-2 text-center font-mono text-3xl font-bold tracking-[0.22em] text-white">{roomId}</p>
+                <button onClick={() => { void navigator.clipboard.writeText(roomId); setCopied(true); window.setTimeout(() => setCopied(false), 2000); }} className="mt-3 flex items-center gap-2 rounded-lg border border-lime-300/20 px-3 py-2 text-xs font-medium text-lime-200">
+                  <Copy size={14} /> {copied ? "Copied" : "Copy room code"}
                 </button>
+                <p className="mt-2 text-xs leading-5 text-slate-500">Give this code to the receiver. The file itself travels directly between devices; the signaling server only helps them connect.</p>
               </div>
             ) : (
-              <button onClick={createShare} className="mt-6 w-full rounded-xl border border-lime-300/30 bg-lime-300/10 px-5 py-3 text-sm font-semibold text-lime-200 transition hover:bg-lime-300/15">Create share link</button>
+              <button onClick={createRoom} className="mt-6 w-full rounded-xl border border-lime-300/30 bg-lime-300/10 px-5 py-3 text-sm font-semibold text-lime-200 transition hover:bg-lime-300/15">Create room code</button>
             )}
           </div>
         ) : (
           <div className="mt-5 w-full rounded-3xl border border-white/10 bg-white/[0.025] p-8 sm:p-10">
             <div className="mx-auto grid size-16 place-items-center rounded-2xl border border-white/10 bg-white/5 text-slate-300"><Link2 size={27} /></div>
-            <h2 className="mt-5 text-lg font-semibold">Join a transfer</h2>
-            <p className="mt-2 text-sm text-slate-500">Open the complete share link from the sender. The encryption key is carried privately in the link fragment.</p>
-            <input value={roomId} onChange={(event) => setRoomId(event.target.value)} placeholder="Paste room ID" className="mt-6 w-full rounded-xl border border-white/10 bg-black/30 px-4 py-3 text-center text-sm text-white outline-none placeholder:text-slate-600 focus:border-lime-300/50" />
-            <button onClick={joinRoom} className="mt-4 w-full rounded-xl bg-lime-300 px-5 py-3 text-sm font-semibold text-slate-950 transition hover:bg-lime-200">Join room</button>
+            <h2 className="mt-5 text-lg font-semibold">Join with a room code</h2>
+            <p className="mt-2 text-sm text-slate-500">Enter the short code shown on the sender&apos;s screen. The encryption key is exchanged only after the secure peer connection opens.</p>
+            <input value={roomId} onChange={(event) => setRoomId(event.target.value.toUpperCase())} maxLength={10} placeholder="10-character room code" autoCapitalize="characters" className="mt-6 w-full rounded-xl border border-white/10 bg-black/30 px-4 py-3 text-center font-mono text-lg tracking-[0.18em] text-white uppercase outline-none placeholder:font-sans placeholder:tracking-normal placeholder:text-slate-600 focus:border-lime-300/50" />
+            <button onClick={joinRoom} disabled={!/^[A-HJ-NP-Z2-9]{10}$/.test(roomId.trim().toUpperCase())} className="mt-4 w-full rounded-xl bg-lime-300 px-5 py-3 text-sm font-semibold text-slate-950 transition hover:bg-lime-200 disabled:cursor-not-allowed disabled:opacity-40">Join room</button>
           </div>
         )}
 

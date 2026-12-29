@@ -10,12 +10,12 @@ This roadmap is directional; features are not complete until implemented and tes
 - [x] OPFS disk-backed receiving, checkpoints, and source-verified resume.
 - [x] Internet Sharing room-code flow and optional TURN fallback.
 - [x] Legacy Local Wi-Fi host/helper prototype (not the target product experience).
-- [ ] Distributed LAN Board signaling namespace and shared-link bootstrap.
-- [ ] Equal-peer presence, heartbeat leases, and live shared catalogue.
-- [ ] Direct same-Wi-Fi WebRTC transport without cloud file relay.
-- [ ] OPFS/IndexedDB durable file store and per-peer storage/quota accounting.
-- [ ] Verified multi-peer replication, replica placement, and repair.
-- [ ] Versioned catalogue reconciliation and replicated deletion tombstones.
+- [x] Distributed LAN Board signaling namespace and shared-link bootstrap (initial in-memory implementation).
+- [x] Equal-peer presence leases, peer roster, and live shared file catalogue.
+- [x] Selective local-only WebRTC peer transport and bidirectional file requests (real-device LAN validation remains open).
+- [x] OPFS browser-local file store, quota checks, and SHA-256 chunk-manifest verification.
+- [ ] Reliable multi-peer replica placement, acknowledgements, and repair after storage eviction/disconnect.
+- [x] Versioned catalogue updates and deletion tombstones (currently in-memory; durable persistence remains open).
 - [ ] Browser permission/compatibility testing on Chrome desktop/Android, Brave, Edge, Firefox, and Safari.
 - [ ] Real-device LAN transfer, peer churn, storage eviction, and offline/online recovery tests.
 - [ ] Load tests with 2, 10, 25, and 50 participants.
@@ -39,8 +39,8 @@ AES-256-GCM chunk encryption, SHA-256 integrity checks, durable receiver checkpo
 ### v0.5 — Legacy Local Wi-Fi prototype
 A host/helper-based local prototype exists on the feature branch. It is not the target UX and should not be merged or deployed as the final Local Wi-Fi experience.
 
-### v0.6 — Distributed LAN Board design
-Architecture proposal documents equal peers, board-link bootstrap, website-based coordination, direct WebRTC payload transfer, browser-local replicas, catalogue reconciliation, and honest availability limits. Implementation has not started.
+### v0.6 — Distributed LAN Board foundation
+Implemented the `/local` shared-board UI, board invitation links, equal-peer signaling namespace, presence/catalogue/tombstones, OPFS local storage, integrity manifests, peer-specific key derivation, and selective direct WebRTC file transfer. Signaling metadata is currently in-memory; robust replication repair, durable catalogue storage, browser automation, and real-device validation remain open.
 
 ### v1.0 — Production readiness
 Distributed board protocol, replica durability/repair, cross-browser/mobile and 2/10/25/50 peer testing, TURN deployment for Internet Sharing, accessibility, privacy documentation, independent security review, and operational monitoring.

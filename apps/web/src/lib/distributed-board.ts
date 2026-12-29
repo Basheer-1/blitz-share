@@ -27,6 +27,8 @@ export type BoardEvent = Record<string, unknown>;
 
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const BOARD_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
+export const ANONYMOUS_DROP_ID = "blitz-share-anonymous-drop";
+const ANONYMOUS_DROP_TOKEN = "blitz-share-anonymous-drop-token-000000000000000000";
 
 function toBase64Url(bytes: Uint8Array) {
   let binary = "";
@@ -113,6 +115,7 @@ export class DistributedBoardClient {
     private readonly options: {
       boardId: string;
       boardToken: string;
+      dropMode?: boolean;
       name: string;
       onEvent: (event: BoardEvent) => void;
       onStatus: (status: string) => void;
@@ -121,10 +124,10 @@ export class DistributedBoardClient {
   ) {}
 
   connect(): Promise<void> {
-    if (!BOARD_PATTERN.test(this.options.boardId) || !TOKEN_PATTERN.test(this.options.boardToken)) {
+    if (!this.options.dropMode && (!BOARD_PATTERN.test(this.options.boardId) || !TOKEN_PATTERN.test(this.options.boardToken))) {
       return Promise.reject(new Error("This board invitation is invalid."));
     }
-    if (!this.options.name.trim() || this.options.name.length > 48) {
+    if (!this.options.dropMode && (!this.options.name.trim() || this.options.name.length > 48)) {
       return Promise.reject(new Error("Choose a display name up to 48 characters."));
     }
     const socket = new WebSocket(getBoardSignalingUrl());
@@ -142,19 +145,17 @@ export class DistributedBoardClient {
         void navigator.storage.estimate().then((estimate) => {
           if (socket.readyState !== WebSocket.OPEN) return;
           socket.send(JSON.stringify({
-            type: "join-board",
-            boardId: this.options.boardId,
-            boardToken: this.options.boardToken,
+            type: this.options.dropMode ? "join-drop" : "join-board",
+            ...(this.options.dropMode ? {} : { boardId: this.options.boardId, boardToken: this.options.boardToken, name: this.options.name.trim() }),
             peerId: getPersistentPeerId(),
-            name: this.options.name.trim(),
             storageBytes: Math.max(0, Math.floor((estimate.quota ?? 0) - (estimate.usage ?? 0)))
           }));
         }).catch(() => {
           if (socket.readyState === WebSocket.OPEN) {
             socket.send(JSON.stringify({
-              type: "join-board", boardId: this.options.boardId,
-              boardToken: this.options.boardToken, peerId: getPersistentPeerId(),
-              name: this.options.name.trim(), storageBytes: 0
+              type: this.options.dropMode ? "join-drop" : "join-board",
+              ...(this.options.dropMode ? {} : { boardId: this.options.boardId, boardToken: this.options.boardToken, name: this.options.name.trim() }),
+              peerId: getPersistentPeerId(), storageBytes: 0
             }));
           }
         });
@@ -232,6 +233,7 @@ export class DistributedBoardClient {
     this.socket.send(JSON.stringify(message));
   }
 
+  activity() { this.send({ type: "activity" }); }
   restoreTombstones(tombstones: Array<{ fileId: string; version: number; deletedAt: number; deletedBy: string }>) {
     for (const batch of batchPayloads("restore-tombstones", "tombstones", tombstones, 200)) {
       this.send({ type: "restore-tombstones", tombstones: batch });

@@ -33,6 +33,16 @@ Blitz Share is a browser-based file transfer project built around WebRTC DataCha
 - Accessibility review, privacy notice, and independent security review.
 - Production deployment and operational monitoring.
 
+## TURN relay configuration
+
+Blitz Share attempts a direct WebRTC connection first and uses TURN as a relay fallback when NAT or firewall rules prevent a direct route. Files remain end-to-end encrypted; the signaling service does not receive file contents. TURN relays encrypted traffic and its provider's bandwidth quota applies only when relay is used.
+
+For Metered Open Relay, create a TURN credential in the Metered dashboard and copy its credential-scoped API key and app domain (yourappname.metered.live). Do not use the account-wide Secret Key. Configure these Vercel environment variables for Production and Preview, then redeploy:
+
+- NEXT_PUBLIC_METERED_APP_DOMAIN — for example yourappname.metered.live (without https://)
+- NEXT_PUBLIC_METERED_API_KEY — the API key shown for that individual TURN credential
+
+The browser fetches the ICE server list before negotiation. If the TURN provider is unavailable or not configured, Blitz Share falls back to STUN/direct connectivity and reports that TURN is unavailable; restrictive networks may still fail. Metered documents a free 20 GB/month TURN relay allowance; check the provider dashboard for current quota and usage.
 ## Repository layout
 
 ```

@@ -241,12 +241,19 @@ export class P2PSession {
   private heartbeatTimer: number | null = null;
   private sessionKeyReady = false;
   private transferReadyWaiters: Array<{ resolve: () => void; reject: (error: Error) => void }> = [];
+  private iceServersReady: Promise<void> = Promise.resolve();
 
   constructor(options: SessionOptions) {
     this.options = options;
-    this.peer = new RTCPeerConnection({
-      iceServers: [{ urls: "stun:stun.l.google.com:19302" }]
-    });
+    const iceServers: RTCIceServer[] = [
+      { urls: "stun:stun.l.google.com:19302" },
+      { urls: "stun:stun1.l.google.com:19302" },
+      { urls: "stun:stun2.l.google.com:19302" },
+      { urls: "stun:stun3.l.google.com:19302" },
+      { urls: "stun:stun4.l.google.com:19302" }
+    ];
+    this.peer = new RTCPeerConnection({ iceServers, iceCandidatePoolSize: 6 });
+    this.iceServersReady = this.loadTurnServers(iceServers);
 
     this.peer.onicecandidate = (event) => {
       if (event.candidate) this.signal("ice", event.candidate.toJSON());
@@ -279,11 +286,74 @@ export class P2PSession {
       void this.handleSignal(event.data);
     };
     this.socket.onerror = () => this.options.onError("Could not reach the signaling server. Check its URL and availability.");
-    this.socket.onclose = () => {
+    this.socket.onclose = (event) => {
       if (this.heartbeatTimer !== null) window.clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
-      if (!this.closed) this.options.onStatus("Signaling connection closed");
+      if (!this.closed) {
+        const detail = event.reason ? `: ${event.reason}` : "";
+        this.options.onStatus(`Signaling connection closed (${event.code})${detail}`);
+        if (event.code !== 1000) {
+          this.options.onError(event.reason
+            ? `Signaling server closed the room (${event.code}): ${event.reason}`
+            : `Signaling connection closed unexpectedly (${event.code}). Check the network and try joining again.`);
+        }
+      }
     };
+  }
+
+  private async loadTurnServers(fallbackServers: RTCIceServer[]) {
+    const appDomain = process.env.NEXT_PUBLIC_METERED_APP_DOMAIN?.trim();
+    const apiKey = process.env.NEXT_PUBLIC_METERED_API_KEY?.trim();
+
+    // Keep STUN-only operation available when TURN is not configured or its API is down.
+    if (!appDomain || !apiKey) {
+      this.options.onStatus("STUN ready — TURN fallback is not configured");
+      return;
+    }
+
+    const normalizedDomain = appDomain.replace("https://", "").replace("http://", "").replaceAll("/", "");
+    if (!normalizedDomain.toLowerCase().endsWith(".metered.live") || normalizedDomain.includes("..")) {
+      this.options.onStatus("TURN configuration is invalid — using direct connection fallback");
+      return;
+    }
+
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 8_000);
+    try {
+      const response = await fetch(
+        `https://${normalizedDomain}/api/v1/turn/credentials?apiKey=${encodeURIComponent(apiKey)}`,
+        { signal: controller.signal, cache: "no-store" }
+      );
+      if (!response.ok) throw new Error(`TURN credentials request failed (${response.status})`);
+      const payload: unknown = await response.json();
+      if (!Array.isArray(payload)) throw new Error("TURN provider returned an invalid ICE server list");
+
+      const validServers = payload.filter((entry): entry is RTCIceServer => {
+        if (!entry || typeof entry !== "object") return false;
+        const server = entry as Partial<RTCIceServer>;
+        const urls = server.urls;
+        const hasTurnUrl = (Array.isArray(urls) ? urls : [urls]).some(
+          (url) => typeof url === "string" && /^(turn|turns):/i.test(url)
+        );
+        return hasTurnUrl &&
+          typeof server.username === "string" && server.username.length > 0 &&
+          typeof server.credential === "string" && server.credential.length > 0;
+      });
+      if (validServers.length === 0) throw new Error("No authenticated TURN servers were returned");
+
+      this.peer.setConfiguration({
+        ...this.peer.getConfiguration(),
+        iceServers: [...fallbackServers, ...validServers]
+      });
+      this.options.onStatus("TURN relay ready — negotiating the most reliable route");
+    } catch (error) {
+      const detail = error instanceof Error && error.name === "AbortError"
+        ? "TURN provider timed out"
+        : error instanceof Error ? error.message : "TURN provider unavailable";
+      this.options.onStatus(`${detail}; trying direct connection`);
+    } finally {
+      window.clearTimeout(timeout);
+    }
   }
 
   private scheduleIceRestart() {
@@ -328,6 +398,7 @@ export class P2PSession {
         return;
       }
       if (message.type === "peer-joined" && this.options.role === "sender") {
+        await this.iceServersReady;
         this.options.onStatus("Receiver joined. Negotiating connection…");
         this.channel = this.peer.createDataChannel("blitz-transfer", { ordered: true });
         this.attachChannel(this.channel);
@@ -337,6 +408,7 @@ export class P2PSession {
         return;
       }
       if (message.type === "offer" && message.payload && this.options.role === "receiver") {
+        await this.iceServersReady;
         await this.peer.setRemoteDescription(message.payload as RTCSessionDescriptionInit);
         await this.flushCandidates();
         const answer = await this.peer.createAnswer();

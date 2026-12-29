@@ -8,7 +8,7 @@ const ROOM_PATTERN = /^[a-zA-Z0-9_-]{8,64}$/;
 const MAX_ROOMS = 500;
 const MAX_PEERS_PER_ROOM = 2;
 const ROOM_TTL_MS = 15 * 60 * 1000;
-const JOIN_TIMEOUT_MS = 15_000;
+const JOIN_TIMEOUT_MS = 30_000;
 const RECONNECT_GRACE_MS = 5 * 60 * 1000;
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const allowedOrigins = new Set((process.env.ALLOWED_ORIGINS ?? "").split(",").map((value) => value.trim()).filter(Boolean));

@@ -2,13 +2,29 @@
 
 This small companion helper runs on the sender/host computer. It provides local participant presence, host approval, and peer-addressed signaling only. The browser app itself is loaded from the normal HTTPS Blitz Share website. The helper does not serve the website and never receives file payloads.
 
-## Requirements
+## Quick start (Linux x64 / ARM64)
+
+On the computer that will host the share, open a terminal and run this single command:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Basheer-1/blitz-share/feat/local-wifi-sharing/apps/local-host/install-linux.sh | bash
+```
+
+The installer downloads a private Node.js 22 LTS runtime into your user data directory, downloads the helper source, installs its dependencies, builds it, and starts the helper. It does not require a system-wide Node.js installation or a Git clone. Keep the terminal open while sharing.
+
+Then open [Blitz Share Local Wi-Fi](https://blitz-share.vercel.app/local/) on the same computer, select **Find local host**, allow the browser's Local Network / Loopback permission, and start the host session. The website will show the LAN invitation link to share with participants.
+
+To stop the helper, press `Ctrl+C` in its terminal. The helper files are stored under `~/.local/share/blitz-share`.
+
+## Manual setup
+
+### Requirements
 
 - Node.js 22 or newer.
 - Host computer and participants connected to the same reachable Wi-Fi/LAN.
 - A secure Chromium-based browser with Local Network Access permission support for WebSocket connections (Chrome 147+ is the documented baseline for WebSocket gating). Brave and Edge should be tested on their installed versions; do not assume identical rollout timing. Firefox and Safari are not release targets until separately tested.
 
-## Build
+### Build
 
 From the repository root:
 
@@ -17,13 +33,13 @@ npm install
 npm run build:local
 ```
 
-## Configure
+### Configure
 
 Copy `.env.example` to `.env` and set `LOCAL_ALLOWED_ORIGINS` to the exact HTTPS origins permitted to control this helper. The example includes the production website, the current Vercel preview alias, and localhost for development.
 
 Do not use a wildcard origin. Add or remove exact origins deliberately. The local helper uses TCP port `4443` so the website can discover it automatically.
 
-## Run
+### Run
 
 ```sh
 npm run dev:local
@@ -38,8 +54,8 @@ The host UI displays the private IPv4 address to share. Other devices open the s
 
 ## Network and security model
 
-- The helper binds to the host's network interfaces on the configured port. Permit that port on the host firewall only for the trusted private network; do not configure router port forwarding.
-- The browser connects to `http://127.0.0.1:<port>/health` to discover host addresses, and to `ws://<private-lan-ip>:<port>/local-signal` for the lobby.
+- The helper binds to the host's network interfaces. Permit TCP port `4443` on the host firewall only for the trusted private network; do not configure router port forwarding.
+- The browser connects to `http://127.0.0.1:<port>/health` to discover host addresses, and to `ws://<private-LAN-IP>:<port>/local-signal` for the lobby.
 - The website must be loaded from HTTPS. The browser's Local Network Access permission gates the HTTP/WebSocket connection to private LAN or loopback addresses; no self-signed certificate installation or browser warning bypass is required.
 - The helper accepts only exact origins configured in `LOCAL_ALLOWED_ORIGINS`. The host still approves each join request; invitation tokens are random and temporary.
 - The helper accepts JSON signaling/control messages only. File bytes travel over direct browser-to-browser WebRTC DataChannels and are not relayed through this helper.

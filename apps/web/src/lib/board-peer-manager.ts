@@ -5,7 +5,6 @@ import { getStoredBoardFile } from "@/lib/board-storage";
 import { getPersistentPeerId, type DistributedBoardClient } from "@/lib/distributed-board";
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-type SessionView = { peerId: string; peerName: string; status: string; progress: TransferProgress | null };
 
 async function derivePeerKey(boardToken: string, localPeerId: string, remotePeerId: string) {
   const base64 = boardToken.replace(/-/g, "+").replace(/_/g, "/") + "=";

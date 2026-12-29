@@ -17,7 +17,6 @@
     "test:signaling": "npm test --workspace @blitz-share/signaling",
     "dev:local": "npm run dev --workspace @blitz-share/local-host",
     "build:local": "npm run build --workspace @blitz-share/local-host",
-    "build:local-app": "npm run build:web && npm run build:local",
     "test:local-host": "npm test --workspace @blitz-share/local-host"
   },
   "engines": {

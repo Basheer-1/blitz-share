@@ -243,3 +243,43 @@ test("restored deletion history prevents stale files from being republished", as
   replica.socket.close();
   returning.socket.close();
 });
+
+
+test("browser-persisted catalogue metadata rebuilds a fresh coordinator without trusting replica claims", async () => {
+  const boardId = randomUUID().replace(/-/g, "");
+  const token = "k".repeat(43);
+  const owner = await joinBoard(boardId, token, "Owner");
+  const restoringPeer = await joinBoard(boardId, token, "Restoring peer");
+  const ownerJoined = waitForMessage(owner.socket);
+  // The restoring peer's join notification is sent before its catalogue restore.
+  assert.equal((await ownerJoined).type, "peer-joined");
+
+  const fileId = randomUUID();
+  const ownerAdded = waitForMessage(owner.socket);
+  const restoringAdded = waitForMessage(restoringPeer.socket);
+  restoringPeer.socket.send(JSON.stringify({
+    type: "restore-catalogue",
+    files: [{
+      id: fileId, name: "remembered.pdf", size: 2048,
+      mimeType: "application/pdf", sha256: "b".repeat(64),
+      createdAt: Date.now(), createdBy: String(owner.response.peerId),
+      version: 12
+    }]
+  }));
+  assert.equal((await ownerAdded).type, "file-added");
+  const restoredEvent = await restoringAdded;
+  assert.equal(restoredEvent.type, "file-added");
+  assert.deepEqual((restoredEvent.file as { replicaPeerIds: string[] }).replicaPeerIds, []);
+
+  const returning = await joinBoard(boardId, token, "Returning peer");
+  assert.equal(returning.response.type, "board-joined");
+  const files = returning.response.files as Array<{ id: string; version: number; replicaPeerIds: string[] }>;
+  assert.equal(files.length, 1);
+  assert.equal(files[0].id, fileId);
+  assert.ok(files[0].version >= 12);
+  assert.deepEqual(files[0].replicaPeerIds, []);
+
+  owner.socket.close();
+  restoringPeer.socket.close();
+  returning.socket.close();
+});

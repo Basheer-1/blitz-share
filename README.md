@@ -48,7 +48,8 @@ The browser fetches the ICE server list before negotiation. If the TURN provider
 ```
 apps/
   web/          Next.js application
-  signaling/    WebSocket signaling service
+  signaling/    Internet room signaling service
+  local-host/   HTTPS LAN host and local peer signaling service
 packages/
   protocol/     Shared protocol types and validation
 docs/           Architecture, security, resume, and development notes

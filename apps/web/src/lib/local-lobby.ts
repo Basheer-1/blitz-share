@@ -7,6 +7,7 @@ export type LocalMessage = Record<string, unknown>;
 export class LocalLobbyClient {
   private socket: WebSocket | null = null;
   private closed = false;
+  private heartbeat: number | null = null;
   constructor(private readonly onMessage: (message: LocalMessage) => void, private readonly onStatus: (status: string) => void) {}
 
   private connect(): Promise<WebSocket> {
@@ -24,6 +25,9 @@ export class LocalLobbyClient {
       }, 12_000);
       socket.onopen = () => {
         window.clearTimeout(timeout);
+        this.heartbeat = window.setInterval(() => {
+          if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "heartbeat" }));
+        }, 20_000);
         resolve(socket);
       };
       socket.onerror = () => {
@@ -39,6 +43,8 @@ export class LocalLobbyClient {
         }
       };
       socket.onclose = (event) => {
+        if (this.heartbeat !== null) window.clearInterval(this.heartbeat);
+        this.heartbeat = null;
         if (!this.closed) this.onStatus(event.reason || `Local connection closed (${event.code}).`);
       };
     });
@@ -68,6 +74,8 @@ export class LocalLobbyClient {
 
   close() {
     this.closed = true;
+    if (this.heartbeat !== null) window.clearInterval(this.heartbeat);
+    this.heartbeat = null;
     this.socket?.close(1000, "User disconnected");
     this.socket = null;
   }

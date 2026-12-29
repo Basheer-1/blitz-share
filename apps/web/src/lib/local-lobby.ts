@@ -6,7 +6,7 @@ export type LocalMessage = Record<string, unknown>;
 export type LocalHostInfo = { port: number; addresses: Array<{ interface: string; address: string }> };
 
 const DEFAULT_PORT = 4443;
-const PRIVATE_IPV4 = /^(?:10\\.(?:\\d{1,3}\\.){2}\\d{1,3}|192\\.168\\.(?:\\d{1,3}\\.)\\d{1,3}|172\\.(?:1[6-9]|2\\d|3[01])\\.(?:\\d{1,3}\\.)\\d{1,3})$/;
+const PRIVATE_IPV4 = /^(?:10[.](?:[0-9]{1,3}[.]){2}[0-9]{1,3}|192[.]168[.](?:[0-9]{1,3}[.])[0-9]{1,3}|172[.](?:1[6-9]|2[0-9]|3[01])[.](?:[0-9]{1,3}[.])[0-9]{1,3})$/;
 
 export function isValidLocalHostAddress(address: string) {
   return address === "127.0.0.1" || PRIVATE_IPV4.test(address);

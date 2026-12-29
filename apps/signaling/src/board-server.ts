@@ -1,0 +1,290 @@
+import { createHash, randomUUID } from "node:crypto";
+import type { IncomingMessage } from "node:http";
+import { WebSocket, WebSocketServer } from "ws";
+
+const BOARD_ID_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
+const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
+const PEER_ID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const FILE_ID_PATTERN = PEER_ID_PATTERN;
+const SHA256_PATTERN = /^[a-f0-9]{64}$/i;
+const MAX_PEERS_PER_BOARD = 100;
+const MAX_BOARDS = 500;
+const MAX_FILES_PER_BOARD = 5_000;
+const MAX_FILE_SIZE = Number.MAX_SAFE_INTEGER;
+const MAX_MESSAGE_BYTES = 64 * 1024;
+const MAX_SIGNAL_BYTES = 48 * 1024;
+const PEER_TTL_MS = 75_000;
+const BOARD_TTL_MS = 24 * 60 * 60 * 1000;
+
+type FileRecord = {
+  id: string;
+  name: string;
+  size: number;
+  mimeType: string;
+  sha256: string;
+  createdAt: number;
+  createdBy: string;
+  version: number;
+  replicas: Set<string>;
+};
+
+type Tombstone = { fileId: string; version: number; deletedAt: number; deletedBy: string };
+type BoardPeer = {
+  id: string;
+  name: string;
+  socket: WebSocket;
+  joinedAt: number;
+  lastSeenAt: number;
+  storageBytes: number;
+};
+type Board = {
+  id: string;
+  tokenHash: string;
+  peers: Map<string, BoardPeer>;
+  files: Map<string, FileRecord>;
+  tombstones: Map<string, Tombstone>;
+  version: number;
+  touchedAt: number;
+};
+type BoardClient = { boardId: string; peerId: string; socket: WebSocket };
+
+const boards = new Map<string, Board>();
+const clients = new WeakMap<WebSocket, BoardClient>();
+
+function tokenHash(token: string) {
+  return createHash("sha256").update(token).digest("hex");
+}
+function send(socket: WebSocket, message: Record<string, unknown>) {
+  if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(message));
+}
+function broadcast(board: Board, message: Record<string, unknown>, exceptPeerId?: string) {
+  for (const peer of board.peers.values()) {
+    if (peer.id !== exceptPeerId) send(peer.socket, message);
+  }
+}
+function fail(socket: WebSocket, message: string, code = 1008) {
+  if (socket.readyState === WebSocket.OPEN) socket.close(code, message.slice(0, 120));
+}
+function publicPeer(peer: BoardPeer) {
+  return { id: peer.id, name: peer.name, joinedAt: peer.joinedAt, storageBytes: peer.storageBytes };
+}
+function publicFile(file: FileRecord) {
+  return {
+    id: file.id, name: file.name, size: file.size, mimeType: file.mimeType,
+    sha256: file.sha256, createdAt: file.createdAt, createdBy: file.createdBy,
+    version: file.version, replicaPeerIds: [...file.replicas]
+  };
+}
+
+export function attachBoardSignaling(server: WebSocketServer) {
+  server.on("connection", (socket: WebSocket, _request: IncomingMessage) => {
+    let joined = false;
+    let messageCount = 0;
+    let windowStarted = Date.now();
+    const joinTimeout = setTimeout(() => fail(socket, "Board join timeout"), 15_000);
+
+    const cleanup = () => {
+      clearTimeout(joinTimeout);
+      const client = clients.get(socket);
+      if (!client) return;
+      clients.delete(socket);
+      const board = boards.get(client.boardId);
+      if (!board) return;
+      const peer = board.peers.get(client.peerId);
+      if (peer?.socket === socket) {
+        board.peers.delete(client.peerId);
+        for (const file of board.files.values()) file.replicas.delete(client.peerId);
+        board.touchedAt = Date.now();
+        broadcast(board, { type: "peer-left", peerId: client.peerId });
+        broadcast(board, { type: "catalogue-snapshot", files: [...board.files.values()].map(publicFile) });
+      }
+    };
+
+    socket.on("message", (raw, isBinary) => {
+      const now = Date.now();
+      if (now - windowStarted >= 10_000) { windowStarted = now; messageCount = 0; }
+      messageCount += 1;
+      if (messageCount > 120 || isBinary || raw.byteLength > MAX_MESSAGE_BYTES) {
+        fail(socket, "Rate or message policy exceeded", 1008);
+        return;
+      }
+
+      let data: Record<string, unknown>;
+      try {
+        const parsed: unknown = JSON.parse(raw.toString());
+        if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) throw new Error("Invalid object");
+        data = parsed as Record<string, unknown>;
+      } catch {
+        fail(socket, "Invalid JSON", 1007);
+        return;
+      }
+
+      if (data.type === "join-board") {
+        if (joined) { fail(socket, "Already joined a board"); return; }
+        const boardId = data.boardId;
+        const boardToken = data.boardToken;
+        const peerId = data.peerId;
+        const name = data.name;
+        const storageBytes = data.storageBytes;
+        if (typeof boardId !== "string" || !BOARD_ID_PATTERN.test(boardId) ||
+            typeof boardToken !== "string" || !TOKEN_PATTERN.test(boardToken) ||
+            typeof peerId !== "string" || !PEER_ID_PATTERN.test(peerId) ||
+            typeof name !== "string" || !name.trim() || name.length > 48 ||
+            typeof storageBytes !== "number" || !Number.isSafeInteger(storageBytes) || storageBytes < 0) {
+          fail(socket, "Invalid board join payload");
+          return;
+        }
+
+        let board = boards.get(boardId);
+        const digest = tokenHash(boardToken);
+        if (!board) {
+          if (boards.size >= MAX_BOARDS) { fail(socket, "Board service is busy", 1013); return; }
+          board = {
+            id: boardId, tokenHash: digest, peers: new Map(), files: new Map(),
+            tombstones: new Map(), version: 0, touchedAt: now
+          };
+          boards.set(boardId, board);
+        } else if (board.tokenHash !== digest) {
+          fail(socket, "Invalid board invitation");
+          return;
+        }
+        if (board.peers.has(peerId)) { fail(socket, "This peer is already connected"); return; }
+        if (board.peers.size >= MAX_PEERS_PER_BOARD) { fail(socket, "Board participant limit reached", 1013); return; }
+
+        const peer: BoardPeer = {
+          id: peerId, name: name.trim(), socket, joinedAt: now, lastSeenAt: now, storageBytes
+        };
+        board.peers.set(peerId, peer);
+        board.touchedAt = now;
+        clients.set(socket, { boardId, peerId });
+        joined = true;
+        clearTimeout(joinTimeout);
+        send(socket, {
+          type: "board-joined",
+          peerId,
+          peers: [...board.peers.values()].filter((item) => item.id !== peerId).map(publicPeer),
+          files: [...board.files.values()].map(publicFile),
+          tombstones: [...board.tombstones.values()],
+          version: board.version
+        });
+        broadcast(board, { type: "peer-joined", peer: publicPeer(peer) }, peerId);
+        return;
+      }
+
+      const client = clients.get(socket);
+      if (!client) { fail(socket, "Join a board first"); return; }
+      const board = boards.get(client.boardId);
+      const peer = board?.peers.get(client.peerId);
+      if (!board || !peer || peer.socket !== socket) { fail(socket, "Board membership expired"); return; }
+      peer.lastSeenAt = now;
+      board.touchedAt = now;
+
+      if (data.type === "heartbeat") {
+        if (typeof data.storageBytes === "number" && Number.isSafeInteger(data.storageBytes) && data.storageBytes >= 0) {
+          peer.storageBytes = data.storageBytes;
+        }
+        send(socket, { type: "heartbeat-ack", serverTime: now });
+        return;
+      }
+
+      if (data.type === "publish-file") {
+        const id = data.fileId;
+        const name = data.name;
+        const size = data.size;
+        const mimeType = data.mimeType;
+        const sha256 = data.sha256;
+        if (typeof id !== "string" || !FILE_ID_PATTERN.test(id) ||
+            typeof name !== "string" || !name.trim() || name.length > 255 ||
+            typeof size !== "number" || !Number.isSafeInteger(size) || size < 0 || size > MAX_FILE_SIZE ||
+            typeof mimeType !== "string" || mimeType.length > 127 ||
+            typeof sha256 !== "string" || !SHA256_PATTERN.test(sha256)) {
+          fail(socket, "Invalid file metadata");
+          return;
+        }
+        if (board.tombstones.has(id)) { send(socket, { type: "file-rejected", fileId: id, reason: "deleted" }); return; }
+        const existing = board.files.get(id);
+        if (existing) {
+          if (existing.createdBy !== peer.id || existing.sha256 !== sha256 || existing.size !== size) {
+            fail(socket, "File ID collision or unauthorized update");
+            return;
+          }
+          existing.replicas.add(peer.id);
+          send(socket, { type: "file-published", file: publicFile(existing) });
+          return;
+        }
+        if (board.files.size >= MAX_FILES_PER_BOARD) { fail(socket, "Board catalogue is full", 1013); return; }
+        const file: FileRecord = {
+          id, name: name.trim(), size, mimeType, sha256: sha256.toLowerCase(),
+          createdAt: now, createdBy: peer.id, version: ++board.version, replicas: new Set([peer.id])
+        };
+        board.files.set(id, file);
+        const publicRecord = publicFile(file);
+        broadcast(board, { type: "file-added", file: publicRecord });
+        return;
+      }
+
+      if (data.type === "replica-ready" || data.type === "replica-lost") {
+        const fileId = data.fileId;
+        if (typeof fileId !== "string" || !FILE_ID_PATTERN.test(fileId)) { fail(socket, "Invalid file ID"); return; }
+        if (board.tombstones.has(fileId)) { send(socket, { type: "replica-rejected", fileId, reason: "deleted" }); return; }
+        const file = board.files.get(fileId);
+        if (!file) { send(socket, { type: "replica-rejected", fileId, reason: "unknown-file" }); return; }
+        if (data.type === "replica-ready") file.replicas.add(peer.id);
+        else file.replicas.delete(peer.id);
+        file.version = ++board.version;
+        broadcast(board, { type: "file-updated", file: publicFile(file) });
+        return;
+      }
+
+      if (data.type === "remove-file") {
+        const fileId = data.fileId;
+        if (typeof fileId !== "string" || !FILE_ID_PATTERN.test(fileId)) { fail(socket, "Invalid file ID"); return; }
+        if (board.tombstones.has(fileId)) { send(socket, { type: "file-removed", tombstone: board.tombstones.get(fileId) }); return; }
+        if (!board.files.has(fileId)) { send(socket, { type: "file-rejected", fileId, reason: "unknown-file" }); return; }
+        const tombstone: Tombstone = {
+          fileId, version: ++board.version, deletedAt: now, deletedBy: peer.id
+        };
+        board.files.delete(fileId);
+        board.tombstones.set(fileId, tombstone);
+        broadcast(board, { type: "file-removed", tombstone });
+        return;
+      }
+
+      if (data.type === "offer" || data.type === "answer" || data.type === "ice") {
+        const targetPeerId = data.targetPeerId;
+        const payload = data.payload;
+        if (typeof targetPeerId !== "string" || !PEER_ID_PATTERN.test(targetPeerId) ||
+            !payload || typeof payload !== "object" || Array.isArray(payload) ||
+            JSON.stringify(payload).length > MAX_SIGNAL_BYTES) {
+          fail(socket, "Invalid peer signaling payload");
+          return;
+        }
+        const target = board.peers.get(targetPeerId);
+        if (!target) { send(socket, { type: "signal-failed", targetPeerId, reason: "peer-offline" }); return; }
+        send(target.socket, { type: data.type, fromPeerId: peer.id, payload });
+        return;
+      }
+
+      fail(socket, "Unsupported board message type");
+    });
+
+    socket.on("close", cleanup);
+    socket.on("error", cleanup);
+  });
+
+  const cleanupTimer = setInterval(() => {
+    const now = Date.now();
+    for (const [boardId, board] of boards) {
+      for (const [peerId, peer] of board.peers) {
+        if (now - peer.lastSeenAt > PEER_TTL_MS) {
+          board.peers.delete(peerId);
+          for (const file of board.files.values()) file.replicas.delete(peerId);
+          broadcast(board, { type: "peer-left", peerId });
+        }
+      }
+      if (now - board.touchedAt > BOARD_TTL_MS) boards.delete(boardId);
+    }
+  }, 15_000);
+  cleanupTimer.unref();
+  server.once("close", () => clearInterval(cleanupTimer));
+}

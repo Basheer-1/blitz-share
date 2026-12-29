@@ -104,6 +104,15 @@ test("equal peers share catalogue, replica state, and deletion tombstones", asyn
   assert.equal((replicaUpdate.file as Record<string, unknown>).replicaPeerIds instanceof Array, true);
   assert.equal((await secondReplicaEvent).type, "file-updated");
 
+  const firstReplicaLostEvent = waitForMessage(first.socket);
+  const secondReplicaLostEvent = waitForMessage(second.socket);
+  second.socket.send(JSON.stringify({ type: "replica-lost", fileId }));
+  const lostUpdate = await firstReplicaLostEvent;
+  assert.equal(lostUpdate.type, "file-updated");
+  assert.equal((lostUpdate.file as Record<string, unknown>).replicaPeerIds instanceof Array, true);
+  assert.equal((lostUpdate.file as { replicaPeerIds: string[] }).replicaPeerIds.includes(String(second.response.peerId)), false);
+  assert.equal((await secondReplicaLostEvent).type, "file-updated");
+
   const firstDeleteEvent = waitForMessage(first.socket);
   const secondDeleteEvent = waitForMessage(second.socket);
   second.socket.send(JSON.stringify({ type: "remove-file", fileId }));

@@ -308,10 +308,21 @@ test("batched local file manifests are published to every board participant", as
   assert.equal(published.type, "file-added");
   assert.deepEqual((published.file as { replicaPeerIds: string[] }).replicaPeerIds, [String(publisher.response.peerId)]);
 
+  const ownerLost = waitForMessage(owner.socket);
+  const publisherLost = waitForMessage(publisher.socket);
+  publisher.socket.send(JSON.stringify({
+    type: "replica-batch", replicas: [{ fileId, available: false }]
+  }));
+  const lost = await ownerLost;
+  assert.equal(lost.type, "file-updated");
+  assert.deepEqual((lost.file as { replicaPeerIds: string[] }).replicaPeerIds, []);
+  assert.equal((await publisherLost).type, "file-updated");
+
   const returning = await joinBoard(boardId, token, "Returning");
-  const files = returning.response.files as Array<{ id: string }>;
+  const files = returning.response.files as Array<{ id: string; replicaPeerIds: string[] }>;
   assert.equal(files.length, 1);
   assert.equal(files[0].id, fileId);
+  assert.deepEqual(files[0].replicaPeerIds, []);
 
   owner.socket.close();
   publisher.socket.close();

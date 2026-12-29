@@ -118,7 +118,7 @@ export default function DistributedBoardPage() {
         setFiles(joinedFiles);
         peersRef.current = joinedPeers;
         filesRef.current = joinedFiles;
-        const boardId = invitation?.boardId;
+        const boardId = boardIdRef.current;
         if (boardId) {
           void listStoredBoardFiles(boardId).then(async (localFiles) => {
             const deleted = new Set(tombstones.map((item) => item.fileId));
@@ -233,6 +233,7 @@ export default function DistributedBoardPage() {
   const disconnect = () => {
     managerRef.current?.close();
     managerRef.current = null;
+    boardIdRef.current = "";
     clientRef.current?.close();
     clientRef.current = null;
     setPeers([]);

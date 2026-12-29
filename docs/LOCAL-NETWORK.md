@@ -31,7 +31,7 @@ Provide a separate roomless file-sharing mode for devices already connected to t
 
 ## Browser and LAN constraints
 
-- Local Network Access permission support and WebSocket mixed-content exceptions vary by browser and version. Chromium-based browsers are the initial target; Firefox and Safari behavior must be tested independently before claiming support.
+- Local Network Access permission support and WebSocket mixed-content exceptions vary by browser and version. Chrome 147+ documents LNA permission prompts for WebSocket connections; Chromium-based browsers are the initial target, but Brave/Edge rollout must be verified on actual builds. Firefox and Safari behavior must be tested independently before claiming support.
 - The website must be loaded from HTTPS. Insecure top-level pages cannot request Local Network Access permission.
 - The host browser needs loopback permission to contact `127.0.0.1`; participant browsers need local-network permission to contact the host's private LAN IP.
 - If a permission is denied or unsupported, show an actionable error. Do not bypass browser warnings, disable security, or fall back to cloud signaling.

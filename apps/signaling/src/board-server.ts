@@ -144,7 +144,13 @@ export function attachBoardSignaling(server: WebSocketServer) {
         board.peers.delete(client.peerId);
         for (const file of board.files.values()) file.replicas.delete(client.peerId);
         board.touchedAt = Date.now();
-        if (board.dropMode && board.peers.size === 0) board.lastActivityAt = Date.now();
+        if (board.dropMode && board.peers.size === 0) {
+          board.lastActivityAt = Date.now();
+          board.files.clear();
+          board.tombstones.clear();
+          board.version += 1;
+          board.generation += 1;
+        }
         broadcast(board, { type: "peer-left", peerId: client.peerId });
         broadcast(board, { type: "catalogue-snapshot", files: [...board.files.values()].map(publicFile) });
       }
@@ -579,7 +585,13 @@ export function attachBoardSignaling(server: WebSocketServer) {
           board.peers.delete(peerId);
           for (const file of board.files.values()) file.replicas.delete(peerId);
           peer.socket.close(1001, "Presence lease expired");
-          if (board.dropMode && board.peers.size === 0) board.lastActivityAt = now;
+          if (board.dropMode && board.peers.size === 0) {
+            board.lastActivityAt = now;
+            board.files.clear();
+            board.tombstones.clear();
+            board.version += 1;
+            board.generation += 1;
+          }
           broadcast(board, { type: "peer-left", peerId });
           broadcast(board, { type: "catalogue-snapshot", files: [...board.files.values()].map(publicFile) });
         }

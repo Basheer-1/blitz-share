@@ -137,11 +137,10 @@ test("board signaling supports 2, 10, 25, and 50 concurrent participants", { tim
 
     // A departing replica is removed from the catalogue and roster for every remaining peer.
     const peerLeft = waitForType(sockets[0], "peer-left");
-    sockets[sockets.length - 1].close();
-    const departure = await peerLeft;
-    assert.equal(departure.peerId, peerIds[peerIds.length - 1]);
     const catalogue = waitForType(sockets[0], "catalogue-snapshot");
-    const snapshot = await catalogue;
+    sockets[sockets.length - 1].close();
+    const [departure, snapshot] = await Promise.all([peerLeft, catalogue]);
+    assert.equal(departure.peerId, peerIds[peerIds.length - 1]);
     const file = (snapshot.files as Array<{ id: string; replicaPeerIds: string[] }>).find((item) => item.id === fileId);
     assert.ok(file);
     assert.equal(file.replicaPeerIds.includes(peerIds[peerIds.length - 1]), false);

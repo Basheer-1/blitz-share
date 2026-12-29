@@ -4,7 +4,7 @@ on:
   push:
     branches: [main, feat/local-wifi-sharing, fix/webrtc-connection-reliability]
   pull_request:
-    branches: [main]
+    branches: [main, fix/webrtc-connection-reliability]
 
 jobs:
   verify:

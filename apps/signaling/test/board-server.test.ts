@@ -184,3 +184,53 @@ test("peer signaling is addressed and rejects non-SDP payload fields", async () 
   assert.equal(code, 1008);
   second.socket.close();
 });
+
+
+test("restored deletion history prevents stale files from being republished", async () => {
+  const boardId = randomUUID().replace(/-/g, "");
+  const token = "j".repeat(43);
+  const owner = await joinBoard(boardId, token, "Owner");
+  const replica = await joinBoard(boardId, token, "Replica");
+  const fileId = randomUUID();
+
+  const ownerAdded = waitForMessage(owner.socket);
+  const replicaAdded = waitForMessage(replica.socket);
+  owner.socket.send(JSON.stringify({
+    type: "publish-file", fileId, name: "old-copy.pdf", size: 42,
+    mimeType: "application/pdf", sha256: "a".repeat(64)
+  }));
+  assert.equal((await ownerAdded).type, "file-added");
+  assert.equal((await replicaAdded).type, "file-added");
+
+  const ownerRemoved = waitForMessage(owner.socket);
+  const replicaRemoved = waitForMessage(replica.socket);
+  const restoreAck = waitForMessage(replica.socket);
+  replica.socket.send(JSON.stringify({
+    type: "restore-tombstones",
+    tombstones: [{
+      fileId, version: 7, deletedAt: Date.now(), deletedBy: String(owner.response.peerId)
+    }]
+  }));
+  assert.equal((await ownerRemoved).type, "file-removed");
+  assert.equal((await replicaRemoved).type, "file-removed");
+  assert.equal((await restoreAck).type, "tombstones-restored");
+
+  const stalePublish = waitForMessage(owner.socket);
+  owner.socket.send(JSON.stringify({
+    type: "publish-file", fileId, name: "old-copy.pdf", size: 42,
+    mimeType: "application/pdf", sha256: "a".repeat(64)
+  }));
+  assert.equal((await stalePublish).type, "file-rejected");
+
+  const returning = await joinBoard(boardId, token, "Returning peer");
+  assert.equal(returning.response.type, "board-joined");
+  assert.equal((returning.response.files as unknown[]).length, 0);
+  const restored = returning.response.tombstones as Array<{ fileId: string; version: number }>;
+  assert.equal(restored.length, 1);
+  assert.equal(restored[0].fileId, fileId);
+  assert.ok(restored[0].version >= 7);
+
+  owner.socket.close();
+  replica.socket.close();
+  returning.socket.close();
+});

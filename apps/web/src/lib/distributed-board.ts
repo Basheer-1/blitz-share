@@ -172,7 +172,7 @@ export class DistributedBoardClient {
         }
         if (event.type === "board-joined") {
           this.joined = true;
-          this.options.onStatus("Connected to shared board");
+          this.options.onStatus(this.options.dropMode ? "Connected to local drop" : "Connected to shared board");
           this.startHeartbeat();
           if (!settled) {
             settled = true;

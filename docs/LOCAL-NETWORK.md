@@ -7,17 +7,17 @@ Add a second, independent transfer mode alongside Internet Sharing. Local Wi-Fi 
 ## User experience
 
 1. One computer starts the temporary Blitz Share Local Host.
-2. The host displays its LAN URL and a QR code for opening that URL (this is a link to the local website, not a transfer room or device-discovery prompt).
+2. The host displays a local invitation link (a QR code can be added later). This is a link to the local website, not a room code or device-discovery prompt.
 3. Every participant opens that same local website and chooses a display name.
 4. Participants appear in a local participant list. No room code is created or entered.
-5. A sender selects one or more recipients (or an explicitly chosen broadcast action), chooses files, and sends.
+5. Planned: a sender selects one or more recipients, chooses files, and sends over direct WebRTC connections.
 6. The receiver accepts or declines. Transfer progress and completion are visible to both sides.
 7. The host can stop local sharing; the local session and temporary signaling state are cleared.
 
 ## Network architecture
 
 - The temporary host runs a small Node.js LAN service and serves a static browser application from the LAN origin. Participants do not install software; only the host operator runs the helper. The initial service scaffold is in `apps/local-host`.
-- The host service provides LAN-only participant presence and WebRTC signaling addressed by ephemeral peer IDs. It is not a public internet room service.
+- The host service provides LAN-only participant presence, host approval, and local signaling addressed by ephemeral peer IDs. It is not a public internet room service.
 - File bytes should travel over a direct browser-to-browser WebRTC DataChannel whenever the LAN and browser permit it. The local host must not receive, persist, or relay file contents in the normal path.
 - Use a bounded transfer scheduler on each peer, DataChannel backpressure, chunked streaming, cancellation, integrity verification, and resumable checkpoints. Do not add arbitrary user-count, file-count, or file-size caps in application policy.
 - If a direct connection cannot be established, report that clearly. Do not silently upload files to Vercel, Render, TURN, or another cloud service. A future optional LAN-host relay would need to be separately disclosed and explicitly enabled.
@@ -50,4 +50,4 @@ Add a second, independent transfer mode alongside Internet Sharing. Local Wi-Fi 
 
 ## Current implementation checkpoint
 
-`apps/local-host` is an initial HTTPS-only LAN service scaffold. It serves a prebuilt static web export, supports one temporary host, join requests with host approval, participant roster updates, and peer-addressed signaling. It never accepts binary WebSocket frames or file payloads. It is not yet integrated with the web UI or a multi-peer WebRTC transfer manager, and should not be treated as a usable release. The local signaling control channel is limited to 64 KiB per message; this is a protocol safety bound, not a file-size limit.
+`apps/local-host` is an initial HTTPS-only LAN service scaffold. It serves a prebuilt static web export, supports one temporary host, join requests with host approval, participant roster updates, and peer-addressed signaling. The `/local` page now provides the host/participant lobby UI and local invitation link. The UI is not yet connected to a multi-peer WebRTC transfer manager, so file transfer is not available in Local Wi-Fi mode. TLS certificate issuance/trust distribution is also unresolved. The local signaling control channel is limited to 64 KiB per message; this is a protocol safety bound, not a file-size limit.

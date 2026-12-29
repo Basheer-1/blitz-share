@@ -85,8 +85,6 @@ test("two equal peers share, replicate, download, and remove a file", async ({ b
     await expect(owner.getByRole("button", { name: "Join shared board" })).toBeVisible();
     await owner.getByRole("button", { name: "Join shared board" }).click();
     await expect(owner.getByText("No files yet. Upload the first file to this board.")).toBeVisible();
-    const boardId = new URL(invitation).searchParams.get("board");
-    expect(boardId).toBeTruthy();
     await expect.poll(() => owner.evaluate(async (id) => {
       const root = await navigator.storage.getDirectory();
       try {

@@ -6,10 +6,12 @@ export type LocalMessage = Record<string, unknown>;
 export type LocalHostInfo = { port: number; addresses: Array<{ interface: string; address: string }> };
 
 const DEFAULT_PORT = 4443;
-const PRIVATE_IPV4 = /^(?:10[.](?:[0-9]{1,3}[.]){2}[0-9]{1,3}|192[.]168[.](?:[0-9]{1,3}[.])[0-9]{1,3}|172[.](?:1[6-9]|2[0-9]|3[01])[.](?:[0-9]{1,3}[.])[0-9]{1,3})$/;
-
 export function isValidLocalHostAddress(address: string) {
-  return address === "127.0.0.1" || PRIVATE_IPV4.test(address);
+  const octets = address.split(".");
+  if (octets.length !== 4 || octets.some((part) => !/^\\d{1,3}$/.test(part) || Number(part) > 255)) return false;
+  const [a, b] = octets.map(Number);
+  if (address === "127.0.0.1") return true;
+  return a === 10 || (a === 192 && b === 168) || (a === 172 && b >= 16 && b <= 31);
 }
 
 export async function discoverLocalHost(): Promise<LocalHostInfo> {
@@ -34,7 +36,7 @@ export async function discoverLocalHost(): Promise<LocalHostInfo> {
     throw new Error("The service on this computer is not a compatible Blitz Share Local Host.");
   }
   const addresses = data.addresses.filter((item): item is { interface: string; address: string } =>
-    Boolean(item && typeof item.interface === "string" && typeof item.address === "string" && PRIVATE_IPV4.test(item.address))
+    Boolean(item && typeof item.interface === "string" && typeof item.address === "string" && isValidLocalHostAddress(item.address) && item.address !== "127.0.0.1")
   );
   if (addresses.length === 0) throw new Error("No private IPv4 Wi-Fi/LAN address was found. Check that this computer is connected to the same Wi-Fi.");
   return { port: Number(data.port) || DEFAULT_PORT, addresses };

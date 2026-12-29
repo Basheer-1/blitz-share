@@ -227,7 +227,8 @@ export default function LocalWifiPage() {
         <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-lime-300/20 bg-lime-300/[0.07] px-4 py-2 text-xs font-medium text-lime-200"><Wifi size={14} /> Local network only</div>
         <h1 className="text-4xl font-semibold tracking-tight sm:text-5xl">Local Wi-Fi <span className="text-lime-300">sharing.</span></h1>
         <p className="mt-4 max-w-xl text-sm leading-6 text-slate-400">One device starts a temporary host. Other devices open its local link and request access. No room codes, public signaling service, or cloud file storage.</p>
-        {!localHostReady && <div className="mt-6 rounded-xl border border-amber-300/20 bg-amber-300/[0.05] p-4 text-left text-xs leading-5 text-amber-100/80">{checkingHost ? "Checking local host…" : "This page is not being served by Blitz Share Local Host. Start the local host helper and open this same page using its trusted LAN HTTPS address. The public website preview cannot host a local Wi-Fi session."}</div> }
+        {joinToken && !localHostReady && <div className="mt-6 rounded-xl border border-amber-300/20 bg-amber-300/[0.05] p-4 text-left text-xs leading-5 text-amber-100/80">This invitation is missing a valid local host address. Ask the host to create a fresh invitation link.</div>}
+        {!joinToken && <div className="mt-6 rounded-xl border border-white/10 bg-white/[0.025] p-4 text-left text-xs leading-5 text-slate-400">Open this page from the Blitz Share HTTPS website. The host computer runs the small local helper; participants connect to its private Wi-Fi address after granting browser Local Network permission.</div>}
 
         {role === "idle" ? (
           <div className="mt-8 rounded-3xl border border-white/10 bg-white/[0.025] p-6 sm:p-8">
@@ -237,12 +238,17 @@ export default function LocalWifiPage() {
               <>
                 <p className="mt-6 text-sm font-semibold">Join this local host</p>
                 <p className="mt-1 text-xs text-slate-500">You opened a local invitation. Enter your name and request access.</p>
-                <button onClick={() => void join()} disabled={!name.trim() || !localHostReady} className="mt-4 w-full rounded-xl bg-lime-300 px-5 py-3 text-sm font-semibold text-slate-950 disabled:opacity-40">Request to join</button>
+                <button onClick={() => void join()} disabled={!name.trim() || !localHostReady || !hostAddress} className="mt-4 w-full rounded-xl bg-lime-300 px-5 py-3 text-sm font-semibold text-slate-950 disabled:opacity-40">Request to join</button>
               </>
             ) : (
               <>
-                <p className="mt-6 text-xs leading-5 text-slate-500">Start the host on a computer connected to the Wi-Fi network. Keep that device online while sharing.</p>
-                <button onClick={() => void startHost()} disabled={!name.trim() || !localHostReady} className="mt-4 w-full rounded-xl bg-lime-300 px-5 py-3 text-sm font-semibold text-slate-950 disabled:opacity-40">Start local host</button>
+                <p className="mt-6 text-xs leading-5 text-slate-500">Run the Local Host helper on this computer. The first click detects its private network addresses; if more than one is found, choose the Wi-Fi interface before starting.</p>
+                {hostAddresses.length > 1 && <label className="mt-4 block text-xs text-slate-400">Host Wi-Fi/LAN address
+                  <select value={hostAddress} onChange={(event) => setHostAddress(event.target.value)} className="mt-2 w-full rounded-xl border border-white/10 bg-slate-950 px-4 py-3 text-sm text-white">
+                    {hostAddresses.map((item) => <option key={item.address} value={item.address}>{item.address} · {item.interface}</option>)}
+                  </select>
+                </label>}
+                <button onClick={() => void startHost()} disabled={!name.trim() || checkingHost} className="mt-4 w-full rounded-xl bg-lime-300 px-5 py-3 text-sm font-semibold text-slate-950 disabled:opacity-40">{checkingHost ? "Finding local host…" : hostAddresses.length === 0 ? "Find local host" : "Start local host"}</button>
               </>
             )}
           </div>
@@ -345,7 +351,7 @@ export default function LocalWifiPage() {
         )}
 
         {error && <div role="alert" className="mt-5 rounded-xl border border-red-400/20 bg-red-400/[0.06] px-4 py-3 text-sm text-red-200">{error}</div>}
-        <div className="mt-8 rounded-xl border border-amber-300/15 bg-amber-300/[0.04] p-4 text-xs leading-5 text-amber-100/80">Local direct-transfer groundwork is now integrated in this preview. Use only on a trusted local HTTPS setup; certificate setup and real-device interoperability testing remain release blockers.</div>
+        <div className="mt-8 rounded-xl border border-amber-300/15 bg-amber-300/[0.04] p-4 text-xs leading-5 text-amber-100/80">Local signaling uses the browser Local Network permission to reach the host over the same Wi-Fi. File bytes remain direct between browsers; real-device interoperability and router-scale testing are still required.</div>
       </section>
     </main>
   );

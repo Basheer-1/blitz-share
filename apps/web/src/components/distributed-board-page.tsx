@@ -72,6 +72,13 @@ export default function DistributedBoardPage() {
       if (!expected) throw new Error("This file was removed from the shared board before the transfer completed.");
       await storeReceivedBoardFile(boardId, received, expected.sha256);
       clientRef.current?.advertiseReplica(fileId);
+      const saved = await getStoredBoardFile(boardId, fileId);
+      const downloadUrl = URL.createObjectURL(saved.file);
+      const anchor = document.createElement("a");
+      anchor.href = downloadUrl;
+      anchor.download = saved.record.name;
+      anchor.click();
+      window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 60_000);
       setStatus(`Downloaded ${received.name}`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not store the received board file.");

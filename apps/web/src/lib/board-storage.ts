@@ -71,6 +71,12 @@ export async function storeBoardFile(boardId: string, file: File, fileId = crypt
   if (!(file instanceof File)) throw new Error("Choose a valid file.");
   if (!UUID_PATTERN.test(fileId)) throw new Error("Invalid shared file identifier.");
   if (!file.name || file.name.length > 255) throw new Error("File name must be between 1 and 255 characters.");
+  const estimate = await navigator.storage.estimate();
+  if (typeof estimate.quota === "number" && typeof estimate.usage === "number" &&
+      file.size > Math.max(0, estimate.quota - estimate.usage)) {
+    throw new Error("Not enough browser storage is available to keep this file on your device.");
+  }
+  await navigator.storage.persist?.().catch(() => false);
   const directory = await getBoardDirectory(boardId);
   const id = fileId;
   const dataHandle = await directory.getFileHandle(`${id}.data`, { create: true });
@@ -134,6 +140,15 @@ export async function getStoredBoardFile(boardId: string, fileId: string): Promi
   const handle = await directory.getFileHandle(`${fileId}.data`, { create: false });
   const stored = await handle.getFile();
   if (stored.size !== record.size) throw new Error("Stored file size does not match its manifest.");
+  const manifest = JSON.stringify({ size: record.size, chunkSize: record.chunkSize, chunkHashes: record.chunkHashes });
+  if (await sha256(new TextEncoder().encode(manifest)) !== record.sha256) {
+    throw new Error("Stored file manifest failed integrity verification.");
+  }
+  for (let index = 0; index < record.chunkHashes.length; index += 1) {
+    const start = index * record.chunkSize;
+    const bytes = await stored.slice(start, Math.min(start + record.chunkSize, record.size)).arrayBuffer();
+    if (await sha256(bytes) !== record.chunkHashes[index]) throw new Error("Stored file failed integrity verification.");
+  }
   return { record, file: new File([stored], record.name, { type: record.mimeType, lastModified: record.storedAt }) };
 }
 

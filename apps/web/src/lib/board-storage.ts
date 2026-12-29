@@ -344,16 +344,21 @@ export async function storeBoardCatalogue(boardId: string, entries: StoredBoardC
   if (valid.length === 0) return;
   const database = await openBoardStateDb();
   try {
-    const transaction = database.transaction("catalogue", "readwrite");
+    const transaction = database.transaction(["catalogue", "tombstones"], "readwrite");
     const store = transaction.objectStore("catalogue");
+    const tombstones = transaction.objectStore("tombstones");
     for (const entry of valid) {
       const key = `${boardId}:${entry.id}`;
-      const request = store.get(key);
-      request.onsuccess = () => {
-        const existing = request.result as PersistedCatalogueEntry | undefined;
-        if (!existing || entry.version >= existing.version) {
-          store.put({ ...entry, boardId, key } satisfies PersistedCatalogueEntry);
-        }
+      const deleted = tombstones.get(key);
+      deleted.onsuccess = () => {
+        if (deleted.result) return;
+        const request = store.get(key);
+        request.onsuccess = () => {
+          const existing = request.result as PersistedCatalogueEntry | undefined;
+          if (!existing || entry.version >= existing.version) {
+            store.put({ ...entry, boardId, key } satisfies PersistedCatalogueEntry);
+          }
+        };
       };
     }
     await new Promise<void>((resolve, reject) => {

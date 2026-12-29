@@ -30,5 +30,7 @@ jobs:
         run: npm run lint --workspace @blitz-share/web
       - name: Build signaling service
         run: npm run build:signaling
+      - name: Build local host service
+        run: npm run build:local
       - name: Build web application
         run: npm run build:web

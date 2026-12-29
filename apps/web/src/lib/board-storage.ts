@@ -39,7 +39,7 @@ async function getBoardDirectory(boardId: string): Promise<DirectoryHandle> {
   if (!BOARD_ID_PATTERN.test(boardId)) throw new Error("Invalid board identifier.");
   const storage = navigator.storage as StorageManager & { getDirectory?: () => Promise<unknown> };
   if (!storage.getDirectory) throw new Error("Persistent browser storage (OPFS) is not supported in this browser.");
-  const root = await storage.getDirectory() as DirectoryHandle;
+  const root = await storage.getDirectory() as unknown as DirectoryHandle;
   return root.getDirectoryHandle(`blitz-share-board-${boardId}`, { create: true });
 }
 async function sha256(bytes: BufferSource) {

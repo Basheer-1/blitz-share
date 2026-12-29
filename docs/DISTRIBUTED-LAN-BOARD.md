@@ -20,7 +20,7 @@ The first implementation is wired into the `/local` route. The sections below de
 - Second-copy placement asks the receiving user for consent. The sender waits until the receiver verifies and stores the file and the coordinator advertises that replica before counting it as a confirmed copy.
 - Failed transfer attempts can be retried, and peer departures trigger another placement pass. On reconnect and before replication, each browser verifies its OPFS manifests and withdraws stale claims for missing or corrupt files. A peer also withdraws its claim when a request proves its local copy is unavailable; a later verified receive can replace corrupt local artifacts under the same file ID. Repair after silent runtime eviction, quota changes, and extended offline periods still needs work.
 - A coordinator restart loses its live in-memory catalogue, but returning peers rebuild it from browser-persisted catalogue metadata and verified OPFS manifests, and restore deletion history. If every participant clears its local browser metadata before reconnecting, there is no central durable copy.
-- CI validates the signaling protocol, typechecking, lint, and builds. Same-Wi-Fi WebRTC, mobile/browser lifecycle, and 2/10/25/50-peer behavior are not yet validated on real devices.
+- CI validates the signaling protocol, typechecking, lint, builds, and a Chromium two-peer browser flow covering upload, verified replication, download, corrupt-copy repair, and offline deletion-tombstone recovery. Same-Wi-Fi behavior on separate physical devices, mobile/browser lifecycle, and 2/10/25/50-peer behavior are not yet validated on real devices.
 
 This milestone is a durability improvement, not a production-readiness claim.
 

@@ -127,12 +127,22 @@ export async function storeReceivedBoardFile(
   if (!received.boardFileId || !UUID_PATTERN.test(received.boardFileId) || !HASH_PATTERN.test(expectedSha256)) {
     throw new Error("The incoming board file is missing its verified identity.");
   }
-  const source = await received.handle.getFile();
-  const normalized = new File([source], received.name, { type: received.mimeType });
-  const stored = await storeBoardFile(boardId, normalized, received.boardFileId);
-  if (stored.sha256 !== expectedSha256.toLowerCase()) {
-    await deleteStoredBoardFile(boardId, stored.id).catch(() => undefined);
-    throw new Error("The received file does not match the board's published content manifest.");
+  let stored: StoredBoardFile;
+  try {
+    const existing = await getStoredBoardFile(boardId, received.boardFileId);
+    if (existing.record.sha256 !== expectedSha256.toLowerCase()) {
+      throw new Error("The existing local copy does not match the board's published content manifest.");
+    }
+    stored = existing.record;
+  } catch (error) {
+    if (!(error instanceof DOMException && error.name === "NotFoundError")) throw error;
+    const source = await received.handle.getFile();
+    const normalized = new File([source], received.name, { type: received.mimeType });
+    stored = await storeBoardFile(boardId, normalized, received.boardFileId);
+    if (stored.sha256 !== expectedSha256.toLowerCase()) {
+      await deleteStoredBoardFile(boardId, stored.id).catch(() => undefined);
+      throw new Error("The received file does not match the board's published content manifest.");
+    }
   }
   const storage = navigator.storage as StorageManager & { getDirectory?: () => Promise<unknown> };
   if (storage.getDirectory) {

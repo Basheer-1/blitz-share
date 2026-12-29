@@ -57,6 +57,7 @@ export class BoardPeerManager {
       role,
       reconnectToken: this.options.boardToken,
       localOnly: true,
+      bidirectional: true,
       signalTransport: {
         send: (message) => this.options.client.signal(message.type as "offer" | "answer" | "ice", peerId, message.payload)
       },

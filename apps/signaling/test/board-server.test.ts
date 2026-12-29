@@ -147,4 +147,11 @@ test("file payload fields and binary WebSocket frames are rejected", async () =>
   }));
   const [code] = await closed;
   assert.equal(code, 1008);
+
+  const binaryPeer = await joinBoard(randomUUID().replace(/-/g, ""), "g".repeat(43), "Binary sender");
+  assert.equal(binaryPeer.response.type, "board-joined");
+  const binaryClosed = once(binaryPeer.socket, "close");
+  binaryPeer.socket.send(Buffer.from([0, 1, 2, 3]));
+  const [binaryCode] = await binaryClosed;
+  assert.equal(binaryCode, 1008);
 });

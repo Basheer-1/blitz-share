@@ -525,7 +525,9 @@ export class P2PSession {
         const message = JSON.parse(data) as { type: string; transferId?: string; fileId?: string; name?: string; size?: number; mimeType?: string; sha256Chain?: string; offset?: number; hashChain?: string; checkpoints?: unknown; key?: string; payload?: unknown };
         messageType = message.type;
         if (message.type === "board-control" && isRecord(message.payload)) {
-          await this.options.onControlMessage?.(message.payload);
+          void Promise.resolve(this.options.onControlMessage?.(message.payload)).catch((error) => {
+            this.options.onError(error instanceof Error ? error.message : "Could not handle the board peer request.");
+          });
           return;
         }
         if (message.type === "session-key" && this.options.role === "receiver" && typeof message.key === "string") {

@@ -5,7 +5,8 @@
   "workspaces": [
     "apps/web",
     "apps/signaling",
-    "packages/protocol"
+    "packages/protocol",
+    "apps/local-host"
   ],
   "scripts": {
     "dev:web": "npm run dev --workspace @blitz-share/web",
@@ -13,7 +14,9 @@
     "build:web": "npm run build --workspace @blitz-share/web",
     "build:signaling": "npm run build --workspace @blitz-share/signaling",
     "typecheck": "npm run typecheck --workspaces --if-present",
-    "test:signaling": "npm test --workspace @blitz-share/signaling"
+    "test:signaling": "npm test --workspace @blitz-share/signaling",
+    "dev:local": "npm run dev --workspace @blitz-share/local-host",
+    "build:local": "npm run build --workspace @blitz-share/local-host"
   },
   "engines": {
     "node": ">=20.9.0"

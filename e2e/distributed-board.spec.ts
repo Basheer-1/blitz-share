@@ -44,9 +44,31 @@ test("two equal peers share, replicate, download, and remove a file", async ({ b
     const downloaded = await readFile(await download.path() as string, "utf8");
     expect(downloaded).toBe(content);
 
-    await member.getByRole("button", { name: "Remove shared-test.txt" }).click();
-    await expect(owner.getByText("shared-test.txt")).toHaveCount(0);
-    await expect(member.getByText("shared-test.txt")).toHaveCount(0);
+    // Leave with a local replica, then delete while this peer is offline.
+    await member.goto("about:blank");
+    await expect(owner.getByText("1 connected")).toBeVisible();
+    await owner.getByRole("button", { name: "Remove shared-test.txt" }).click();
+    await expect(owner.getByText("No files yet. Upload the first file to this board.")).toBeVisible();
+
+    // Rejoin with the old OPFS copy still present; the restored tombstone must win.
+    await member.goto(invitation);
+    await expect(member.getByRole("button", { name: "Join shared board" })).toBeVisible();
+    await member.getByRole("button", { name: "Join shared board" }).click();
+    await expect(member.getByText("No files yet. Upload the first file to this board.")).toBeVisible();
+    const boardId = new URL(invitation).searchParams.get("board");
+    expect(boardId).toBeTruthy();
+    await expect.poll(() => member.evaluate(async (id) => {
+      const root = await navigator.storage.getDirectory();
+      try {
+        const directory = await root.getDirectoryHandle(`blitz-share-board-${id}`, { create: false });
+        for await (const [entry] of directory.entries()) {
+          if (entry.endsWith(".data")) return true;
+        }
+      } catch {
+        return false;
+      }
+      return false;
+    }, boardId as string)).toBe(false);
   } finally {
     await memberContext.close();
     await ownerContext.close();

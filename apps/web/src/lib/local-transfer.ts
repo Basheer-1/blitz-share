@@ -5,6 +5,7 @@ import {
   P2PSession,
   type ReceivedFile,
   type IncomingFileOffer,
+  type ResumeOffer,
   type TransferProgress
 } from "@/lib/p2p";
 import type { LocalLobbyClient } from "@/lib/local-lobby";
@@ -16,6 +17,7 @@ export type LocalTransferSessionView = {
   role: "sender" | "receiver";
   status: string;
   progress: TransferProgress | null;
+  resumeOffers: ResumeOffer[];
 };
 
 type SessionRecord = {
@@ -51,7 +53,8 @@ export class LocalTransferManager {
       peerName,
       role,
       status: role === "sender" ? "Preparing direct connection…" : "Waiting for sender offer…",
-      progress: null
+      progress: null,
+      resumeOffers: []
     };
     const p2p = new P2PSession({
       roomId: sessionId,
@@ -77,7 +80,7 @@ export class LocalTransferManager {
       },
       onReceived: (file) => this.onReceived(file, { ...view }),
       onIncomingOffer: (offer) => this.onIncomingOffer(offer, { ...view }),
-      onResumeOffers: () => undefined,
+      onResumeOffers: (offers) => { view.resumeOffers = offers; this.publish(); },
       onError: (message) => this.onError(message)
     });
     this.sessions.set(sessionId, { view, p2p });
@@ -109,6 +112,12 @@ export class LocalTransferManager {
     const record = this.sessions.get(sessionId);
     if (!record || record.view.role !== "sender") throw new Error("This direct session is not ready to send files.");
     await record.p2p.sendFiles(files);
+  }
+
+  async resumeFile(sessionId: string, file: File, offer: ResumeOffer) {
+    const record = this.sessions.get(sessionId);
+    if (!record || record.view.role !== "sender") throw new Error("This direct session is not ready to resume files.");
+    await record.p2p.resumeFile(file, offer);
   }
 
   handleSignal(fromId: string, fromName: string, payload: unknown) {

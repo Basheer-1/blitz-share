@@ -138,7 +138,7 @@ export class DistributedBoardClient {
         if (!settled) {
           settled = true;
           socket.close();
-          reject(new Error("The board service did not respond in time."));
+          reject(new Error(this.options.dropMode ? "The local drop service did not respond in time." : "The board service did not respond in time."));
         }
       }, 15_000);
       socket.onopen = () => {
@@ -186,7 +186,7 @@ export class DistributedBoardClient {
         this.options.onEvent(event);
       };
       socket.onerror = () => {
-        const error = new Error("Could not reach the board signaling service.");
+        const error = new Error(this.options.dropMode ? "Could not reach the local drop service." : "Could not reach the board signaling service.");
         this.options.onError(error.message);
         if (!settled) {
           settled = true;
@@ -200,7 +200,7 @@ export class DistributedBoardClient {
         this.joined = false;
         if (!this.closed) {
           const detail = event.reason ? `: ${event.reason}` : "";
-          this.options.onStatus(`Board connection closed (${event.code})${detail}`);
+          this.options.onStatus(`${this.options.dropMode ? "Local drop" : "Board"} connection closed (${event.code})${detail}`);
           if (!settled) {
             settled = true;
             window.clearTimeout(timeout);
@@ -228,7 +228,7 @@ export class DistributedBoardClient {
 
   private send(message: Record<string, unknown>) {
     if (!this.joined || this.socket?.readyState !== WebSocket.OPEN) {
-      throw new Error("You are not connected to the shared board.");
+      throw new Error(this.options.dropMode ? "You are not connected to the local drop." : "You are not connected to the shared board.");
     }
     this.socket.send(JSON.stringify(message));
   }

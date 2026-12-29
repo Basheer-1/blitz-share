@@ -269,6 +269,20 @@ export default function LocalWifiPage() {
                       <div className="flex justify-between text-xs text-slate-500"><span>{outgoing.progress.fileName}</span><span>{outgoing.progress.total ? Math.round(outgoing.progress.sent / outgoing.progress.total * 100) : 100}%</span></div>
                       <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-white/10"><div className="h-full rounded-full bg-lime-300" style={{ width: `${outgoing.progress.total ? outgoing.progress.sent / outgoing.progress.total * 100 : 100}%` }} /></div>
                     </div>}
+                    {outgoing.resumeOffers.length > 0 && <div className="mt-3 border-t border-white/10 pt-3">
+                      <p className="text-xs font-medium text-slate-300">Interrupted transfers available to resume</p>
+                      {outgoing.resumeOffers.map((offer) => <div key={offer.transferId} className="mt-2 flex items-center justify-between gap-3 rounded-lg bg-black/20 p-2">
+                        <div className="min-w-0"><p className="truncate text-xs">{offer.name}</p><p className="mt-1 text-[11px] text-slate-500">{Math.round(offer.committedOffset / (1024 * 1024))} MB of {(offer.size / (1024 * 1024)).toFixed(2)} MB saved</p></div>
+                        <label className="shrink-0 cursor-pointer rounded-lg border border-lime-300/25 px-3 py-2 text-[11px] text-lime-200">
+                          Resume
+                          <input type="file" className="sr-only" disabled={outgoing.status !== "Connected — ready to transfer"} onChange={(event) => {
+                            const file = event.currentTarget.files?.[0];
+                            event.currentTarget.value = "";
+                            if (file) void transferManagerRef.current?.resumeFile(outgoing.id, file, offer).catch((cause) => setError(cause instanceof Error ? cause.message : "Could not resume this file."));
+                          }} />
+                        </label>
+                      </div>)}
+                    </div>}
                   </div>}
                 </div>;
               })}
@@ -277,7 +291,7 @@ export default function LocalWifiPage() {
             {pendingOffers.length > 0 && <div className="rounded-2xl border border-amber-300/25 bg-amber-300/[0.05] p-5">
               <h2 className="font-semibold text-amber-100">Incoming file requests</h2>
               {pendingOffers.map((item) => <div key={item.id} className="mt-3 rounded-xl border border-white/10 bg-black/20 p-3">
-                <p className="text-sm font-medium">{item.offer.name}</p>
+                <p className="text-sm font-medium">{item.offer.resume ? "Resume request: " : ""}{item.offer.name}</p>
                 <p className="mt-1 text-xs text-slate-400">From {item.peerName} · {(item.offer.size / (1024 * 1024)).toFixed(2)} MB</p>
                 <div className="mt-3 flex gap-2">
                   <button onClick={() => answerFileOffer(item.id, true)} className="rounded-lg bg-lime-300 px-3 py-2 text-xs font-semibold text-slate-950">Accept</button>

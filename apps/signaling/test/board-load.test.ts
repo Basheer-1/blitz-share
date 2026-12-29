@@ -73,6 +73,7 @@ test("board signaling supports 2, 10, 25, and 50 concurrent participants", { tim
     stdio: "ignore"
   });
   const sockets: WebSocket[] = [];
+  const peerIds: string[] = [];
 
   try {
     await waitForServer(port);
@@ -83,11 +84,13 @@ test("board signaling supports 2, 10, 25, and 50 concurrent participants", { tim
       sockets.push(socket);
       await once(socket, "open");
       const joined = waitForType(socket, "board-joined");
+      const peerId = randomUUID();
+      peerIds.push(peerId);
       socket.send(JSON.stringify({
         type: "join-board",
         boardId,
         boardToken,
-        peerId: randomUUID(),
+        peerId,
         name: `Peer ${index}`,
         storageBytes: 2_000_000_000
       }));
@@ -118,6 +121,30 @@ test("board signaling supports 2, 10, 25, and 50 concurrent participants", { tim
     for (const event of delivered) {
       assert.equal((event.file as Record<string, unknown>).id, fileId);
     }
+
+    // Exercise addressed signaling across the whole board without broadcasting offers.
+    for (let index = 1; index < sockets.length; index += 1) {
+      const routedOffer = waitForType(sockets[index], "offer");
+      sockets[0].send(JSON.stringify({
+        type: "offer",
+        targetPeerId: peerIds[index],
+        payload: { type: "offer", sdp: "v=0\\r\\no=- 0 0 IN IP4 127.0.0.1\\r\\n" }
+      }));
+      const received = await routedOffer;
+      assert.equal(received.fromPeerId, peerIds[0]);
+      assert.equal(received.type, "offer");
+    }
+
+    // A departing replica is removed from the catalogue and roster for every remaining peer.
+    const peerLeft = waitForType(sockets[0], "peer-left");
+    sockets[sockets.length - 1].close();
+    const departure = await peerLeft;
+    assert.equal(departure.peerId, peerIds[peerIds.length - 1]);
+    const catalogue = waitForType(sockets[0], "catalogue-snapshot");
+    const snapshot = await catalogue;
+    const file = (snapshot.files as Array<{ id: string; replicaPeerIds: string[] }>).find((item) => item.id === fileId);
+    assert.ok(file);
+    assert.equal(file.replicaPeerIds.includes(peerIds[peerIds.length - 1]), false);
   } finally {
     for (const socket of sockets) {
       if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) socket.close();

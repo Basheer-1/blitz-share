@@ -131,6 +131,7 @@ export default function DistributedBoardPage() {
           const stored = await getStoredBoardFile(boardId, local.id);
           await managerRef.current?.sendFile(peer.id, peer.name, stored.file, local.id);
         } catch (cause) {
+          replicationAttemptsRef.current.delete(attemptKey);
           setError(cause instanceof Error ? cause.message : `Could not replicate ${local.name}.`);
         } finally {
           replicationInFlightRef.current.delete(local.id);
@@ -186,7 +187,13 @@ export default function DistributedBoardPage() {
         break;
       }
       case "peer-left":
-        if (typeof event.peerId === "string") setPeers((current) => current.filter((item) => item.id !== event.peerId));
+        if (typeof event.peerId === "string") {
+          for (const attempt of replicationAttemptsRef.current) {
+            if (attempt.endsWith(`:${event.peerId}`)) replicationAttemptsRef.current.delete(attempt);
+          }
+          setPeers((current) => current.filter((item) => item.id !== event.peerId));
+          window.setTimeout(() => { for (const peer of peersRef.current) void replicateToPeer(peer); }, 700);
+        }
         break;
       case "file-added":
       case "file-updated": {

@@ -12,6 +12,9 @@ const MAX_SIGNAL_BYTES = 48 * 1024;
 const MAX_CONTROL_BYTES = 64 * 1024;
 const HEARTBEAT_MS = 25_000;
 const SESSION_IDLE_MS = 30 * 60_000;
+const SIGNAL_RATE_WINDOW_MS = 10_000;
+const SIGNAL_RATE_LIMIT = 240;
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 if (!KEY_PATH || !CERT_PATH || !existsSync(KEY_PATH) || !existsSync(CERT_PATH)) {
   throw new Error("Local Host requires LOCAL_TLS_KEY and LOCAL_TLS_CERT for a browser-trusted HTTPS origin. Plain HTTP is intentionally disabled.");
@@ -20,7 +23,7 @@ if (!existsSync(WEB_ROOT)) {
   throw new Error(`Static web export not found at ${WEB_ROOT}. Build the web app with the local export command first.`);
 }
 
-type Client = { id: string; socket: WebSocket; name: string; kind: "host" | "participant"; alive: boolean };
+type Client = { id: string; socket: WebSocket; name: string; kind: "host" | "participant"; alive: boolean; signalWindowStarted: number; signalCount: number };
 type Pending = { client: Client; requestedAt: number };
 type Session = {
   id: string;
@@ -98,6 +101,40 @@ function sameSecret(a: unknown, b: string) {
   const left = Buffer.from(a); const right = Buffer.from(b);
   return left.length === right.length && timingSafeEqual(left, right);
 }
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isValidPeerSignal(value: unknown): value is Record<string, unknown> {
+  if (!isRecord(value) || typeof value.kind !== "string") return false;
+  if (value.kind === "init") return typeof value.sessionId === "string" && UUID_PATTERN.test(value.sessionId);
+  if (value.kind !== "signal" || typeof value.sessionId !== "string" || !UUID_PATTERN.test(value.sessionId) ||
+      !isRecord(value.message) || typeof value.message.type !== "string") return false;
+  const message = value.message;
+  if (message.type === "offer" || message.type === "answer") {
+    return isRecord(message.payload) &&
+      message.payload.type === message.type &&
+      typeof message.payload.sdp === "string" &&
+      message.payload.sdp.length > 0 && message.payload.sdp.length <= 32 * 1024;
+  }
+  if (message.type === "ice") {
+    return isRecord(message.payload) &&
+      typeof message.payload.candidate === "string" &&
+      message.payload.candidate.length <= 4 * 1024;
+  }
+  return false;
+}
+
+function allowSignal(client: Client) {
+  const now = Date.now();
+  if (now - client.signalWindowStarted >= SIGNAL_RATE_WINDOW_MS) {
+    client.signalWindowStarted = now;
+    client.signalCount = 0;
+  }
+  client.signalCount += 1;
+  return client.signalCount <= SIGNAL_RATE_LIMIT;
+}
 function roster() {
   return session ? [...session.participants.values()].map(({ id, name }) => ({ id, name })) : [];
 }
@@ -122,7 +159,7 @@ function removeClient(client: Client) {
 }
 
 wss.on("connection", (socket) => {
-  const client: Client = { id: randomUUID(), socket, name: "", kind: "participant", alive: true };
+  const client: Client = { id: randomUUID(), socket, name: "", kind: "participant", alive: true, signalWindowStarted: Date.now(), signalCount: 0 };
   const heartbeat = setInterval(() => {
     if (!client.alive) { socket.terminate(); return; }
     client.alive = false; socket.ping();
@@ -182,8 +219,10 @@ wss.on("connection", (socket) => {
       if (typeof targetId !== "string" || !payload || typeof payload !== "object" || Array.isArray(payload)) {
         socket.close(1007, "Invalid peer signal"); return;
       }
+      if (!isValidPeerSignal(payload)) { socket.close(1007, "Invalid peer signaling payload"); return; }
+      if (!allowSignal(client)) { socket.close(1013, "Too many signaling messages; slow down"); return; }
       const serialized = JSON.stringify(payload);
-      if (serialized.length > MAX_SIGNAL_BYTES) { socket.close(1009, "Signal too large"); return; }
+      if (Buffer.byteLength(serialized, "utf8") > MAX_SIGNAL_BYTES) { socket.close(1009, "Signal too large"); return; }
       const target = targetId === session.host.id ? session.host : session.participants.get(targetId);
       if (!target || target.id === client.id) { socket.close(1008, "Peer is not in this local session"); return; }
       send(target, { type: "signal", fromId: client.id, fromName: client.name, payload });

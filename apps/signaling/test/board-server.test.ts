@@ -249,8 +249,8 @@ test("browser-persisted catalogue metadata rebuilds a fresh coordinator without 
   const boardId = randomUUID().replace(/-/g, "");
   const token = "k".repeat(43);
   const owner = await joinBoard(boardId, token, "Owner");
-  const restoringPeer = await joinBoard(boardId, token, "Restoring peer");
   const ownerJoined = waitForMessage(owner.socket);
+  const restoringPeer = await joinBoard(boardId, token, "Restoring peer");
   // The restoring peer's join notification is sent before its catalogue restore.
   assert.equal((await ownerJoined).type, "peer-joined");
 

@@ -10,6 +10,7 @@ const SHA256_PATTERN = /^[a-f0-9]{64}$/i;
 const MAX_PEERS_PER_BOARD = 100;
 const MAX_BOARDS = 500;
 const MAX_FILES_PER_BOARD = 5_000;
+const MAX_TOMBSTONES_PER_BOARD = 10_000;
 const MAX_FILE_SIZE = Number.MAX_SAFE_INTEGER;
 const MAX_MESSAGE_BYTES = 64 * 1024;
 const MAX_SIGNAL_BYTES = 48 * 1024;
@@ -209,7 +210,8 @@ export function attachBoardSignaling(server: WebSocketServer) {
             return;
           }
           existing.replicas.add(peer.id);
-          send(socket, { type: "file-published", file: publicFile(existing) });
+          existing.version = ++board.version;
+          broadcast(board, { type: "file-updated", file: publicFile(existing) });
           return;
         }
         if (board.files.size >= MAX_FILES_PER_BOARD) { fail(socket, "Board catalogue is full", 1013); return; }
@@ -241,6 +243,7 @@ export function attachBoardSignaling(server: WebSocketServer) {
         if (typeof fileId !== "string" || !FILE_ID_PATTERN.test(fileId)) { fail(socket, "Invalid file ID"); return; }
         if (board.tombstones.has(fileId)) { send(socket, { type: "file-removed", tombstone: board.tombstones.get(fileId) }); return; }
         if (!board.files.has(fileId)) { send(socket, { type: "file-rejected", fileId, reason: "unknown-file" }); return; }
+        if (board.tombstones.size >= MAX_TOMBSTONES_PER_BOARD) { fail(socket, "Board deletion history is full", 1013); return; }
         const tombstone: Tombstone = {
           fileId, version: ++board.version, deletedAt: now, deletedBy: peer.id
         };
@@ -291,7 +294,9 @@ export function attachBoardSignaling(server: WebSocketServer) {
         if (now - peer.lastSeenAt > PEER_TTL_MS) {
           board.peers.delete(peerId);
           for (const file of board.files.values()) file.replicas.delete(peerId);
+          peer.socket.close(1001, "Presence lease expired");
           broadcast(board, { type: "peer-left", peerId });
+          broadcast(board, { type: "catalogue-snapshot", files: [...board.files.values()].map(publicFile) });
         }
       }
       if (now - board.touchedAt > BOARD_TTL_MS) boards.delete(boardId);

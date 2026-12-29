@@ -5,7 +5,7 @@ export type TransferProgress = { fileName: string; sent: number; total: number; 
 type LocalWritable = { write(data: BufferSource): Promise<void>; seek(position: number): Promise<void>; truncate(size: number): Promise<void>; close(): Promise<void>; abort(): Promise<void> };
 type LocalFileHandle = { kind: "file"; createWritable(options?: { keepExistingData?: boolean }): Promise<LocalWritable>; getFile(): Promise<File> };
 type LocalDirectoryHandle = { getFileHandle(name: string, options: { create: boolean }): Promise<LocalFileHandle>; removeEntry(name: string): Promise<void>; entries(): AsyncIterable<[string, LocalFileHandle]> };
-export type IncomingFileOffer = { transferId: string; name: string; size: number; mimeType: string };
+export type IncomingFileOffer = { transferId: string; name: string; size: number; mimeType: string; resume?: boolean };
 export type ReceivedFile = { name: string; size: number; mimeType: string; handle: LocalFileHandle; storageName: string; checkpointName: string };
 
 export type ResumeOffer = { transferId: string; name: string; size: number; mimeType: string; committedOffset: number; hashChain: string; updatedAt: number };
@@ -550,6 +550,12 @@ export class P2PSession {
           this.options.onResumeOffers(offers);
           return;
         }
+        if (message.type === "resume-reject" && this.options.role === "sender" && this.pendingResume &&
+            message.transferId === this.pendingResume.transferId) {
+          this.pendingResume.reject(new Error("The receiver declined the resume request."));
+          this.pendingResume = null;
+          return;
+        }
         if (message.type === "resume-ready" && this.options.role === "sender" && this.pendingResume &&
             message.transferId === this.pendingResume.transferId && message.offset === this.pendingResume.offset &&
             message.hashChain === this.pendingResume.hashChain) {
@@ -570,6 +576,15 @@ export class P2PSession {
               checkpoint.mimeType !== message.mimeType || checkpoint.committedOffset !== message.offset ||
               checkpoint.hashChain !== message.hashChain) {
             this.options.onError("Saved checkpoint does not match this resume request. No data was changed.");
+            return;
+          }
+          const accepted = this.options.onIncomingOffer ? await this.options.onIncomingOffer({
+            transferId: checkpoint.transferId, name: checkpoint.name, size: checkpoint.size,
+            mimeType: checkpoint.mimeType, resume: true
+          }) : true;
+          if (!accepted) {
+            this.channel?.send(JSON.stringify({ type: "resume-reject", transferId: checkpoint.transferId }));
+            this.options.onStatus("Resume request declined");
             return;
           }
           const directory = await getOpfsDirectory();

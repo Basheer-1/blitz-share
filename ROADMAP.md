@@ -17,6 +17,7 @@ This roadmap is directional; features are not complete until implemented and tes
 - [x] Receiver-approved second-copy transfer with server-visible verified-replica acknowledgement.
 - [ ] Complete multi-peer replica repair after silent storage eviction, quota changes, and peer churn (missing/corrupt claims can now be withdrawn and corrupt files can be replaced on verified receive).
 - [x] Versioned catalogue updates and deletion tombstones, with per-browser IndexedDB persistence and reconnect restoration.
+- [x] Basic Chromium two-peer browser integration test for upload, verified replication, download, corrupt replica repair, and offline deletion-tombstone recovery.
 - [ ] Browser permission/compatibility testing on Chrome desktop/Android, Brave, Edge, Firefox, and Safari.
 - [ ] Real-device LAN transfer, peer churn, storage eviction, and offline/online recovery tests.
 - [ ] Load tests with 2, 10, 25, and 50 participants.

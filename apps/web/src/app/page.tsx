@@ -90,6 +90,7 @@ export default function Home() {
     const incomingRoom = params.get("room")?.toUpperCase();
     const fragment = new URLSearchParams(window.location.hash.slice(1));
     const incomingKey = fragment.get("key");
+    const legacyReceiverToken = fragment.get("peer");
     if (incomingRoom) {
       setRoomId(incomingRoom);
       const senderToken = params.get("owner") === "1" ? localStorage.getItem(`blitz-share-sender:${incomingRoom}`) : null;

@@ -45,8 +45,6 @@ export default function Home() {
   const [files, setFiles] = useState<File[]>([]);
   const [mode, setMode] = useState<"send" | "receive">("send");
   const [roomId, setRoomId] = useState("");
-  const [encryptionKey, setEncryptionKey] = useState<CryptoKey | null>(null);
-  const [shareLink, setShareLink] = useState("");
   const [status, setStatus] = useState("Not connected");
   const [error, setError] = useState("");
   const [progress, setProgress] = useState<Progress | null>(null);
@@ -103,7 +101,6 @@ export default function Home() {
         if (keyValue) {
           void importTransferKey(keyValue).then((key) => {
             if (!active) return;
-            setEncryptionKey(key);
             startSession("sender", incomingRoom, key, senderToken, undefined, keyValue);
           }).catch((cause: unknown) => {
             setError(cause instanceof Error ? cause.message : "The room security key is invalid.");
@@ -113,7 +110,6 @@ export default function Home() {
         setMode("receive");
         void importTransferKey(incomingKey).then((key) => {
           if (!active) return;
-          setEncryptionKey(key);
           startSession("receiver", incomingRoom, key, receiverToken);
         }).catch((cause: unknown) => {
           setError(cause instanceof Error ? cause.message : "The room security key is invalid.");
@@ -174,8 +170,6 @@ export default function Home() {
       url.searchParams.set("owner", "1");
       window.history.replaceState({}, "", url.toString());
       setRoomId(id);
-      setEncryptionKey(key);
-      setShareLink("");
       setError("");
       startSession("sender", id, key, senderToken, undefined, fragmentValue);
     } catch (cause) {
@@ -197,7 +191,6 @@ export default function Home() {
     url.searchParams.set("room", candidate);
     window.history.replaceState({}, "", url.toString());
     setRoomId(candidate);
-    setEncryptionKey(null);
     setError("");
     startSession("receiver", candidate, null, reconnectToken);
   };

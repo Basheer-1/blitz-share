@@ -42,7 +42,7 @@ Add a second, independent transfer mode alongside Internet Sharing. Local Wi-Fi 
 
 ## Release gates
 
-- Automated tests for presence, join approval, peer authorization, signaling isolation, disconnect cleanup, transfer queue fairness, and malformed messages. The current local-host service scaffold does not yet have this test coverage.
+- Added unit tests for local signaling envelope validation, SDP/ICE payload bounds, and per-client signaling rate limits. Automated integration tests for presence, join approval, peer authorization, signaling isolation, disconnect cleanup, transfer queue fairness, and malformed WebSocket messages remain outstanding.
 - Typecheck, lint, production build, dependency audit, and protocol tests.
 - Real-device tests with at least 2, 10, 25, and 50 participants across desktop and mobile browsers.
 - Verify that file payloads never reach the local host service or any cloud service in direct mode.

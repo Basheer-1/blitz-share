@@ -277,7 +277,7 @@ export function attachBoardSignaling(server: WebSocketServer) {
               typeof value.sha256 !== "string" || !SHA256_PATTERN.test(value.sha256) ||
               typeof value.createdAt !== "number" || !Number.isSafeInteger(value.createdAt) || value.createdAt < 1 ||
               typeof value.createdBy !== "string" || !PEER_ID_PATTERN.test(value.createdBy) ||
-              typeof value.version !== "number" || !Number.isSafeInteger(value.version) || value.version < 1) {
+              typeof value.version !== "number" || !Number.isSafeInteger(value.version) || value.version < 1 || value.version > MAX_BOARD_VERSION) {
             fail(socket, "Invalid catalogue entry");
             return;
           }

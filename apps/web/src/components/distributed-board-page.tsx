@@ -288,18 +288,7 @@ export default function DistributedBoardPage() {
         const stored = await storeBoardFile(invitation.boardId, file);
         clientRef.current.publishFile(stored);
         setUploadProgress(`Published ${file.name} · attempting a second copy…`);
-        const target = peersRef.current.find((peer) => peer.id !== peerId &&
-          !filesRef.current.find((item) => item.id === stored.id)?.replicaPeerIds.includes(peer.id) &&
-          peer.storageBytes >= stored.size);
-        if (target) {
-          const attemptKey = `${stored.id}:${target.id}`;
-          if (!replicationAttemptsRef.current.has(attemptKey)) {
-            replicationAttemptsRef.current.add(attemptKey);
-            void managerRef.current?.sendFile(target.id, target.name,
-              await getStoredBoardFile(boardIdRef.current, stored.id).then((item) => item.file), stored.id)
-              .catch((cause) => setError(cause instanceof Error ? cause.message : `Could not replicate ${stored.name}.`));
-          }
-        }
+        window.setTimeout(() => { for (const peer of peersRef.current) void replicateToPeer(peer); }, 800);
       }
       setUploadProgress("");
     } catch (cause) {

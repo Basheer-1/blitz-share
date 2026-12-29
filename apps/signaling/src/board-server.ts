@@ -209,7 +209,7 @@ export function attachBoardSignaling(server: WebSocketServer) {
         if (board.tombstones.has(id)) { send(socket, { type: "file-rejected", fileId: id, reason: "deleted" }); return; }
         const existing = board.files.get(id);
         if (existing) {
-          if (existing.createdBy !== peer.id || existing.sha256 !== sha256 || existing.size !== size) {
+          if (existing.sha256 !== sha256 || existing.size !== size) {
             fail(socket, "File ID collision or unauthorized update");
             return;
           }

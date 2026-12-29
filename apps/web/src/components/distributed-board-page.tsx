@@ -190,9 +190,10 @@ export default function DistributedBoardPage() {
             clientRef.current?.restoreCatalogue(restoredFiles);
             const localFiles = await listStoredBoardFiles(boardId);
             const localFileIds = new Set(localFiles.map((file) => file.id));
+            const replicaUpdates: Array<{ fileId: string; available: boolean }> = [];
             for (const remote of restoredFiles) {
               if (remote.replicaPeerIds.includes(localPeerId) && !localFileIds.has(remote.id)) {
-                clientRef.current?.withdrawReplica(remote.id);
+                replicaUpdates.push({ fileId: remote.id, available: false });
               }
             }
             const filesToPublish = [];
@@ -203,8 +204,11 @@ export default function DistributedBoardPage() {
               }
               const remote = restoredFiles.find((item) => item.id === local.id);
               if (!remote) filesToPublish.push(local);
-              else if (!remote.replicaPeerIds.includes(localPeerId)) clientRef.current?.advertiseReplica(local.id);
+              else if (!remote.replicaPeerIds.includes(localPeerId)) {
+                replicaUpdates.push({ fileId: local.id, available: true });
+              }
             }
+            clientRef.current?.syncReplicas(replicaUpdates);
             clientRef.current?.publishFiles(filesToPublish);
           })().catch((cause) => setError(cause instanceof Error ? cause.message : "Could not reconcile durable board metadata."));
         }

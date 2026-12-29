@@ -13,7 +13,7 @@ import {
 import { BoardPeerManager } from "@/lib/board-peer-manager";
 import {
   clearBoardData, deleteStoredBoardFile, getStoredBoardFile, listBoardCatalogue, listBoardTombstones,
-  listStoredBoardFiles, storeBoardCatalogue, storeBoardFile, storeBoardTombstones,
+  storeBoardCatalogue, storeBoardFile, storeBoardTombstones,
   storeReceivedBoardFile
 } from "@/lib/board-storage";
 import type { IncomingFileOffer, ReceivedFile } from "@/lib/p2p";
@@ -39,8 +39,6 @@ export default function DistributedBoardPage() {
   const boardIdRef = useRef("");
   const peersRef = useRef<BoardPeer[]>([]);
   const expectedRequestsRef = useRef(new Set<string>());
-  const replicationAttemptsRef = useRef(new Set<string>());
-  const replicationInFlightRef = useRef(new Set<string>());
   const [peerId, setPeerId] = useState("");
   const [peers, setPeers] = useState<BoardPeer[]>([]);
   const [files, setFiles] = useState<BoardFileRecord[]>([]);
@@ -49,7 +47,6 @@ export default function DistributedBoardPage() {
   const [error, setError] = useState("");
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState("");
-  const [peerStatuses, setPeerStatuses] = useState<Record<string, string>>({});
   const [busyFiles, setBusyFiles] = useState<string[]>([]);
 
   useEffect(() => {
@@ -98,49 +95,6 @@ export default function DistributedBoardPage() {
     return Promise.resolve(false);
   };
 
-  const replicateToPeer = async (peer: BoardPeer) => {
-    const boardId = boardIdRef.current;
-    if (!boardId || peer.id === getPersistentPeerId() || !managerRef.current) return;
-    try {
-      const localFiles = await listStoredBoardFiles(boardId);
-      const localFileIds = new Set(localFiles.map((file) => file.id));
-      const staleClaims = filesRef.current
-        .filter((file) => file.replicaPeerIds.includes(getPersistentPeerId()) && !localFileIds.has(file.id))
-        .map((file) => ({ fileId: file.id, available: false }));
-      if (staleClaims.length) clientRef.current?.syncReplicas(staleClaims);
-      for (const local of localFiles) {
-        const published = filesRef.current.find((file) => file.id === local.id);
-        if (!published || published.replicaPeerIds.length >= 2 ||
-            published.replicaPeerIds.includes(peer.id) || peer.storageBytes < local.size ||
-            replicationInFlightRef.current.has(local.id)) continue;
-        const attemptKey = `${local.id}:${peer.id}`;
-        if (replicationAttemptsRef.current.has(attemptKey)) continue;
-        replicationAttemptsRef.current.add(attemptKey);
-        replicationInFlightRef.current.add(local.id);
-        try {
-          const stored = await getStoredBoardFile(boardId, local.id);
-          await managerRef.current?.sendFile(peer.id, peer.name, stored.file, local.id);
-          const confirmationDeadline = Date.now() + 30_000;
-          while (Date.now() < confirmationDeadline) {
-            const current = filesRef.current.find((file) => file.id === local.id);
-            if (current?.replicaPeerIds.includes(peer.id)) break;
-            await new Promise((resolve) => window.setTimeout(resolve, 250));
-          }
-          if (!filesRef.current.find((file) => file.id === local.id)?.replicaPeerIds.includes(peer.id)) {
-            throw new Error(`${peer.name} received the transfer but did not confirm a verified local replica.`);
-          }
-        } catch (cause) {
-          replicationAttemptsRef.current.delete(attemptKey);
-          setError(cause instanceof Error ? cause.message : `Could not replicate ${local.name}.`);
-        } finally {
-          replicationInFlightRef.current.delete(local.id);
-        }
-      }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not inspect local replicas.");
-    }
-  };
-
   const handleBoardEvent = (event: BoardEvent) => {
     managerRef.current?.handleBoardEvent(event);
     switch (event.type) {
@@ -160,11 +114,16 @@ export default function DistributedBoardPage() {
             const generation = Number(event.generation ?? 0);
             const generationKey = `blitz-share:drop-generation:${boardId}`;
             const previousGeneration = localStorage.getItem(generationKey);
-            if (previousGeneration !== null && previousGeneration !== String(generation)) {
+            const epochKey = `blitz-share:drop-epoch:${boardId}`;
+            const previousEpoch = localStorage.getItem(epochKey);
+            const currentEpoch = String(event.dropEpoch ?? "");
+            if ((previousGeneration !== null && previousGeneration !== String(generation)) ||
+                (previousEpoch !== null && currentEpoch && previousEpoch !== currentEpoch)) {
               await clearBoardData(boardId);
               setFiles([]);
             }
             localStorage.setItem(generationKey, String(generation));
+            if (currentEpoch) localStorage.setItem(epochKey, currentEpoch);
             await storeBoardTombstones(boardId, tombstones);
             await storeBoardCatalogue(boardId, joinedFiles);
             const durableTombstones = await listBoardTombstones(boardId);
@@ -233,9 +192,6 @@ export default function DistributedBoardPage() {
       }
       case "peer-left":
         if (typeof event.peerId === "string") {
-          for (const attempt of replicationAttemptsRef.current) {
-            if (attempt.endsWith(`:${event.peerId}`)) replicationAttemptsRef.current.delete(attempt);
-          }
           setPeers((current) => current.filter((item) => item.id !== event.peerId));
           window.setTimeout(() => { for (const peer of peersRef.current) void replicateToPeer(peer); }, 700);
         }
@@ -244,12 +200,6 @@ export default function DistributedBoardPage() {
       case "file-updated": {
         const file = event.file as BoardFileRecord | undefined;
         if (file?.id) {
-          for (const attempt of replicationAttemptsRef.current) {
-            const [attemptFileId, attemptPeerId] = attempt.split(":");
-            if (attemptFileId === file.id && !file.replicaPeerIds.includes(attemptPeerId)) {
-              replicationAttemptsRef.current.delete(attempt);
-            }
-          }
           updateFiles((current) => current.some((item) => item.id === file.id)
             ? current.map((item) => item.id === file.id ? file : item)
             : [...current, file]);
@@ -285,10 +235,6 @@ export default function DistributedBoardPage() {
         if (tombstone?.fileId && typeof tombstone.version === "number" &&
             typeof tombstone.deletedAt === "number" && typeof tombstone.deletedBy === "string") {
           updateFiles((current) => current.filter((item) => item.id !== tombstone.fileId));
-          for (const attempt of replicationAttemptsRef.current) {
-            if (attempt.startsWith(`${tombstone.fileId}:`)) replicationAttemptsRef.current.delete(attempt);
-          }
-          replicationInFlightRef.current.delete(tombstone.fileId);
           const boardId = boardIdRef.current;
           if (boardId) {
             void storeBoardTombstones(boardId, [tombstone as {
@@ -337,8 +283,6 @@ export default function DistributedBoardPage() {
       boardId: ANONYMOUS_DROP_ID,
       boardToken: ANONYMOUS_DROP_TOKEN,
       client,
-      onStatus: (id, value) => setPeerStatuses((current) => ({ ...current, [id]: value })),
-      onProgress: (id, progress) => setPeerStatuses((current) => ({ ...current, [id]: progress ? `${progress.direction}: ${Math.round(progress.sent / Math.max(1, progress.total) * 100)}%` : current[id] ?? "Connected" })),
       onReceived: (id, file) => { void handleReceived(id, file); },
       onIncomingOffer: askToAccept,
       onError: setError
@@ -358,18 +302,6 @@ export default function DistributedBoardPage() {
     }
   };
 
-
-  const disconnect = () => {
-    setConnected(false);
-    managerRef.current?.close();
-    managerRef.current = null;
-    boardIdRef.current = "";
-    clientRef.current?.close();
-    clientRef.current = null;
-    setPeers([]);
-    setFiles([]);
-    setStatus("Disconnected");
-  };
 
   const uploadFiles = async (selected: File[] | null) => {
     if (!selected?.length) return;

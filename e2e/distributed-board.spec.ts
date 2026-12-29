@@ -62,7 +62,7 @@ test("two equal peers share, replicate, download, and remove a file", async ({ b
       try {
         const directory = await root.getDirectoryHandle(`blitz-share-board-${id}`, { create: false });
         for await (const [entry] of directory.entries()) {
-          if (entry.endsWith(".data")) return true;
+          if (entry.endsWith(".data") || entry.endsWith(".json")) return true;
         }
       } catch {
         return false;

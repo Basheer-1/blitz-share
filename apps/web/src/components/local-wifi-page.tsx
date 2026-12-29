@@ -16,11 +16,18 @@ export default function LocalWifiPage() {
   const [pending, setPending] = useState<LocalPending[]>([]);
   const [inviteUrl, setInviteUrl] = useState("");
   const [copied, setCopied] = useState(false);
+  const [localHostReady, setLocalHostReady] = useState(false);
+  const [checkingHost, setCheckingHost] = useState(true);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.hash.slice(1));
     const token = params.get("join");
     if (token) setJoinToken(token);
+    void fetch("/health", { cache: "no-store" })
+      .then(async (response) => response.ok ? await response.json() as { service?: string } : null)
+      .then((data) => setLocalHostReady(data?.service === "blitz-share-local-host"))
+      .catch(() => setLocalHostReady(false))
+      .finally(() => setCheckingHost(false));
     return () => clientRef.current?.close();
   }, []);
 
@@ -129,6 +136,7 @@ export default function LocalWifiPage() {
         <div className="mb-6 inline-flex items-center gap-2 rounded-full border border-lime-300/20 bg-lime-300/[0.07] px-4 py-2 text-xs font-medium text-lime-200"><Wifi size={14} /> Local network only</div>
         <h1 className="text-4xl font-semibold tracking-tight sm:text-5xl">Local Wi-Fi <span className="text-lime-300">sharing.</span></h1>
         <p className="mt-4 max-w-xl text-sm leading-6 text-slate-400">One device starts a temporary host. Other devices open its local link and request access. No room codes, public signaling service, or cloud file storage.</p>
+        {!localHostReady && <div className="mt-6 rounded-xl border border-amber-300/20 bg-amber-300/[0.05] p-4 text-left text-xs leading-5 text-amber-100/80">{checkingHost ? "Checking local host…" : "This page is not being served by Blitz Share Local Host. Start the local host helper and open this same page using its trusted LAN HTTPS address. The public website preview cannot host a local Wi-Fi session."}</div> }
 
         {role === "idle" ? (
           <div className="mt-8 rounded-3xl border border-white/10 bg-white/[0.025] p-6 sm:p-8">
@@ -138,7 +146,7 @@ export default function LocalWifiPage() {
               <>
                 <p className="mt-6 text-sm font-semibold">Join this local host</p>
                 <p className="mt-1 text-xs text-slate-500">You opened a local invitation. Enter your name and request access.</p>
-                <button onClick={() => void join()} disabled={!name.trim()} className="mt-4 w-full rounded-xl bg-lime-300 px-5 py-3 text-sm font-semibold text-slate-950 disabled:opacity-40">Request to join</button>
+                <button onClick={() => void join()} disabled={!name.trim() || !localHostReady} className="mt-4 w-full rounded-xl bg-lime-300 px-5 py-3 text-sm font-semibold text-slate-950 disabled:opacity-40">Request to join</button>
               </>
             ) : (
               <>

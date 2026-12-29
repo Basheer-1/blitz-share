@@ -425,3 +425,35 @@ export async function listBoardCatalogue(boardId: string): Promise<StoredBoardCa
     database.close();
   }
 }
+
+
+export async function clearBoardData(boardId: string) {
+  if (!BOARD_ID_PATTERN.test(boardId)) throw new Error("Invalid board identifier.");
+  const storage = navigator.storage as StorageManager & { getDirectory?: () => Promise<unknown> };
+  if (storage.getDirectory) {
+    const root = await storage.getDirectory() as unknown as DirectoryHandle;
+    await root.removeEntry(`blitz-share-board-${boardId}`).catch((error) => {
+      if (!(error instanceof DOMException && error.name === "NotFoundError")) throw error;
+    });
+  }
+  const database = await openBoardStateDb();
+  try {
+    const transaction = database.transaction(["tombstones", "catalogue"], "readwrite");
+    for (const storeName of ["tombstones", "catalogue"]) {
+      const store = transaction.objectStore(storeName);
+      const request = store.getAll();
+      request.onsuccess = () => {
+        for (const item of request.result as Array<{ boardId?: string; key?: string }>) {
+          if (item.boardId === boardId && typeof item.key === "string") store.delete(item.key);
+        }
+      };
+    }
+    await new Promise<void>((resolve, reject) => {
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error ?? new Error("Could not clear expired drop metadata."));
+      transaction.onabort = () => reject(transaction.error ?? new Error("Drop cleanup was aborted."));
+    });
+  } finally {
+    database.close();
+  }
+}

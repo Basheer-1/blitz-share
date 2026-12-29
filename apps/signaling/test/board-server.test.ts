@@ -47,6 +47,14 @@ function waitForMessage(socket: WebSocket) {
     socket.once("error", onError);
   });
 }
+async function joinDrop(ip: string) {
+  const socket = new WebSocket(boardUrl, { headers: { "x-forwarded-for": ip } });
+  await once(socket, "open");
+  const response = waitForMessage(socket);
+  socket.send(JSON.stringify({ type: "join-drop", peerId: randomUUID(), storageBytes: 2_000_000_000 }));
+  return { socket, response: await response };
+}
+
 async function joinBoard(boardId: string, boardToken: string, name: string) {
   const socket = new WebSocket(boardUrl);
   await once(socket, "open");
@@ -62,7 +70,7 @@ before(async () => {
   boardUrl = `ws://127.0.0.1:${port}/board-signal`;
   serverProcess = spawn("tsx", ["src/server.ts"], {
     cwd: process.cwd(),
-    env: { ...process.env, PORT: String(port), NODE_ENV: "test", ALLOWED_ORIGINS: "" },
+    env: { ...process.env, PORT: String(port), NODE_ENV: "test", ALLOWED_ORIGINS: "", DROP_IDLE_TTL_MS: "180", BOARD_CLEANUP_INTERVAL_MS: "25" },
     stdio: "ignore"
   });
   await waitForServer();
@@ -72,6 +80,67 @@ after(async () => {
     serverProcess.kill("SIGTERM");
     await once(serverProcess, "exit");
   }
+});
+
+test("anonymous drop groups by observed network IP and expires after inactivity or last disconnect", async () => {
+  const first = await joinDrop("203.0.113.10");
+  assert.equal(first.response.type, "board-joined");
+  assert.equal(first.response.dropMode, true);
+  assert.equal(first.response.generation, 0);
+
+  const firstPeerJoined = waitForMessage(first.socket);
+  const second = await joinDrop("203.0.113.10");
+  assert.equal((await firstPeerJoined).type, "peer-joined");
+  assert.equal((second.response.peers as unknown[]).length, 1);
+
+  const isolated = await joinDrop("198.51.100.9");
+  assert.equal((isolated.response.peers as unknown[]).length, 0);
+
+  const fileId = randomUUID();
+  const firstAdded = waitForMessage(first.socket);
+  const secondAdded = waitForMessage(second.socket);
+  first.socket.send(JSON.stringify({
+    type: "publish-file", fileId, name: "temporary.txt", size: 4,
+    mimeType: "text/plain", sha256: "a".repeat(64)
+  }));
+  assert.equal((await firstAdded).type, "file-added");
+  assert.equal((await secondAdded).type, "file-added");
+
+  const firstCleared = waitForMessage(first.socket);
+  const secondCleared = waitForMessage(second.socket);
+  const [firstExpiry, secondExpiry] = await Promise.all([firstCleared, secondCleared]);
+  assert.equal(firstExpiry.type, "drop-cleared");
+  assert.equal(secondExpiry.type, "drop-cleared");
+  assert.equal(firstExpiry.generation, 1);
+
+  const firstClosed = once(first.socket, "close");
+  const secondClosed = once(second.socket, "close");
+  const isolatedClosed = once(isolated.socket, "close");
+  first.socket.close();
+  second.socket.close();
+  isolated.socket.close();
+  await Promise.all([firstClosed, secondClosed, isolatedClosed]);
+
+  const afterIdle = await joinDrop("203.0.113.10");
+  assert.equal(afterIdle.response.generation, 2);
+  assert.deepEqual(afterIdle.response.files, []);
+
+  const secondFileId = randomUUID();
+  const added = waitForMessage(afterIdle.socket);
+  afterIdle.socket.send(JSON.stringify({
+    type: "publish-file", fileId: secondFileId, name: "leave.txt", size: 4,
+    mimeType: "text/plain", sha256: "b".repeat(64)
+  }));
+  assert.equal((await added).type, "file-added");
+  const afterIdleClosed = once(afterIdle.socket, "close");
+  afterIdle.socket.close();
+  await afterIdleClosed;
+
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  const afterDisconnect = await joinDrop("203.0.113.10");
+  assert.equal(afterDisconnect.response.generation, 3);
+  assert.deepEqual(afterDisconnect.response.files, []);
+  afterDisconnect.socket.close();
 });
 
 test("equal peers share catalogue, replica state, and deletion tombstones", async () => {

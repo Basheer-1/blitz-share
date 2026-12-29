@@ -3,28 +3,20 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
-  ArrowLeft, Check, Copy, Download, File as FileIcon, FilePlus2,
-  HardDrive, LoaderCircle, Trash2, Users, Wifi, X
+  ArrowLeft, Download, File as FileIcon, FilePlus2, LoaderCircle, Trash2, Wifi
 } from "lucide-react";
 import {
-  createBoardInvitation, DistributedBoardClient, getBoardInviteUrl,
-  getPersistentPeerId, readBoardInvitation, type BoardEvent, type BoardFileRecord,
+  ANONYMOUS_DROP_ID, ANONYMOUS_DROP_TOKEN, DistributedBoardClient,
+  getPersistentPeerId, type BoardEvent, type BoardFileRecord,
   type BoardPeer
 } from "@/lib/distributed-board";
 import { BoardPeerManager } from "@/lib/board-peer-manager";
 import {
-  deleteStoredBoardFile, getStoredBoardFile, listBoardCatalogue, listBoardTombstones,
+  clearBoardData, deleteStoredBoardFile, getStoredBoardFile, listBoardCatalogue, listBoardTombstones,
   listStoredBoardFiles, storeBoardCatalogue, storeBoardFile, storeBoardTombstones,
   storeReceivedBoardFile
 } from "@/lib/board-storage";
 import type { IncomingFileOffer, ReceivedFile } from "@/lib/p2p";
-
-type PendingOffer = {
-  id: string;
-  peerName: string;
-  offer: IncomingFileOffer;
-  resolve: (accepted: boolean) => void;
-};
 
 const formatSize = (bytes: number) => {
   if (bytes < 1024) return `${bytes} B`;
@@ -40,12 +32,7 @@ export default function DistributedBoardPage() {
   const boardIdRef = useRef("");
   const peersRef = useRef<BoardPeer[]>([]);
   const expectedRequestsRef = useRef(new Set<string>());
-  const pendingOfferRef = useRef<PendingOffer | null>(null);
-  const replicationAttemptsRef = useRef(new Set<string>());
-  const replicationInFlightRef = useRef(new Set<string>());
-  const [invitation, setInvitation] = useState<ReturnType<typeof readBoardInvitation>>(null);
-  const [inviteUrl, setInviteUrl] = useState("");
-  const [name, setName] = useState("");
+  const lastActivitySignalRef = useRef(0);
   const [peerId, setPeerId] = useState("");
   const [peers, setPeers] = useState<BoardPeer[]>([]);
   const [files, setFiles] = useState<BoardFileRecord[]>([]);
@@ -54,19 +41,13 @@ export default function DistributedBoardPage() {
   const [error, setError] = useState("");
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState("");
-  const [copied, setCopied] = useState(false);
-  const [pendingOffer, setPendingOffer] = useState<PendingOffer | null>(null);
-  const [peerStatuses, setPeerStatuses] = useState<Record<string, string>>({});
   const [busyFiles, setBusyFiles] = useState<string[]>([]);
 
   useEffect(() => {
-    setInvitation(readBoardInvitation());
     setPeerId(getPersistentPeerId());
-    setName(localStorage.getItem("blitz-share:board-display-name") ?? "");
     return () => {
       managerRef.current?.close();
       clientRef.current?.close();
-      pendingOfferRef.current?.resolve(false);
     };
   }, []);
 
@@ -84,15 +65,23 @@ export default function DistributedBoardPage() {
   const handleReceived = async (sourcePeerId: string, received: ReceivedFile) => {
     try {
       const boardId = boardIdRef.current;
-      if (!boardId) throw new Error("The shared board is no longer active.");
+      if (!boardId) throw new Error("The local drop is no longer active.");
       const fileId = received.boardFileId;
       if (!fileId) throw new Error("Received file is not associated with a board entry.");
       const expected = filesRef.current.find((file) => file.id === fileId);
       if (!expected) throw new Error("This file was removed from the shared board before the transfer completed.");
       await storeReceivedBoardFile(boardId, received, expected.sha256);
       clientRef.current?.advertiseReplica(fileId);
-      setStatus(`Verified and stored ${received.name}`);
-      window.setTimeout(() => { for (const peer of peersRef.current) void replicateToPeer(peer); }, 1_200);
+      const saved = await getStoredBoardFile(boardId, fileId);
+      const downloadUrl = URL.createObjectURL(saved.file);
+      const anchor = document.createElement("a");
+      anchor.href = downloadUrl;
+      anchor.download = saved.record.name;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 60_000);
+      setStatus(`Downloaded ${received.name}`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not store the received board file.");
     } finally {
@@ -101,60 +90,12 @@ export default function DistributedBoardPage() {
     void sourcePeerId;
   };
 
-  const askToAccept = (sourcePeerId: string, offer: IncomingFileOffer) => {
-    const peerName = peersRef.current.find((peer) => peer.id === sourcePeerId)?.name ?? "Another participant";
+  const askToAccept = (_sourcePeerId: string, offer: IncomingFileOffer) => {
     if (offer.fileId && expectedRequestsRef.current.has(offer.fileId)) {
       expectedRequestsRef.current.delete(offer.fileId);
       return Promise.resolve(true);
     }
-    return new Promise<boolean>((resolve) => {
-      const pending = { id: crypto.randomUUID(), peerName, offer, resolve };
-      pendingOfferRef.current = pending;
-      setPendingOffer(pending);
-    });
-  };
-
-  const replicateToPeer = async (peer: BoardPeer) => {
-    const boardId = boardIdRef.current;
-    if (!boardId || peer.id === getPersistentPeerId() || !managerRef.current) return;
-    try {
-      const localFiles = await listStoredBoardFiles(boardId);
-      const localFileIds = new Set(localFiles.map((file) => file.id));
-      const staleClaims = filesRef.current
-        .filter((file) => file.replicaPeerIds.includes(getPersistentPeerId()) && !localFileIds.has(file.id))
-        .map((file) => ({ fileId: file.id, available: false }));
-      if (staleClaims.length) clientRef.current?.syncReplicas(staleClaims);
-      for (const local of localFiles) {
-        const published = filesRef.current.find((file) => file.id === local.id);
-        if (!published || published.replicaPeerIds.length >= 2 ||
-            published.replicaPeerIds.includes(peer.id) || peer.storageBytes < local.size ||
-            replicationInFlightRef.current.has(local.id)) continue;
-        const attemptKey = `${local.id}:${peer.id}`;
-        if (replicationAttemptsRef.current.has(attemptKey)) continue;
-        replicationAttemptsRef.current.add(attemptKey);
-        replicationInFlightRef.current.add(local.id);
-        try {
-          const stored = await getStoredBoardFile(boardId, local.id);
-          await managerRef.current?.sendFile(peer.id, peer.name, stored.file, local.id);
-          const confirmationDeadline = Date.now() + 30_000;
-          while (Date.now() < confirmationDeadline) {
-            const current = filesRef.current.find((file) => file.id === local.id);
-            if (current?.replicaPeerIds.includes(peer.id)) break;
-            await new Promise((resolve) => window.setTimeout(resolve, 250));
-          }
-          if (!filesRef.current.find((file) => file.id === local.id)?.replicaPeerIds.includes(peer.id)) {
-            throw new Error(`${peer.name} received the transfer but did not confirm a verified local replica.`);
-          }
-        } catch (cause) {
-          replicationAttemptsRef.current.delete(attemptKey);
-          setError(cause instanceof Error ? cause.message : `Could not replicate ${local.name}.`);
-        } finally {
-          replicationInFlightRef.current.delete(local.id);
-        }
-      }
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not inspect local replicas.");
-    }
+    return Promise.resolve(false);
   };
 
   const handleBoardEvent = (event: BoardEvent) => {
@@ -173,6 +114,19 @@ export default function DistributedBoardPage() {
         const boardId = boardIdRef.current;
         if (boardId) {
           void (async () => {
+            const generation = Number(event.generation ?? 0);
+            const generationKey = `blitz-share:drop-generation:${boardId}`;
+            const previousGeneration = localStorage.getItem(generationKey);
+            const epochKey = `blitz-share:drop-epoch:${boardId}`;
+            const previousEpoch = localStorage.getItem(epochKey);
+            const currentEpoch = String(event.dropEpoch ?? "");
+            if ((previousGeneration !== null && previousGeneration !== String(generation)) ||
+                (previousEpoch !== null && currentEpoch && previousEpoch !== currentEpoch)) {
+              await clearBoardData(boardId);
+              setFiles([]);
+            }
+            localStorage.setItem(generationKey, String(generation));
+            if (currentEpoch) localStorage.setItem(epochKey, currentEpoch);
             await storeBoardTombstones(boardId, tombstones);
             await storeBoardCatalogue(boardId, joinedFiles);
             const durableTombstones = await listBoardTombstones(boardId);
@@ -217,44 +171,42 @@ export default function DistributedBoardPage() {
             clientRef.current?.publishFiles(filesToPublish);
           })().catch((cause) => setError(cause instanceof Error ? cause.message : "Could not reconcile durable board metadata."));
         }
-        setStatus("Connected to shared board");
+        setStatus("Connected to local drop");
+        break;
+      }
+      case "drop-cleared": {
+        const boardId = boardIdRef.current;
+        const generation = String(Number(event.generation ?? 0));
+        if (boardId) {
+          localStorage.setItem(`blitz-share:drop-generation:${boardId}`, generation);
+          void clearBoardData(boardId).catch((cause) => setError(cause instanceof Error ? cause.message : "Could not clear expired local files."));
+        }
+        updateFiles(() => []);
+        setStatus("Drop automatically cleared after 10 minutes of inactivity.");
         break;
       }
       case "peer-joined": {
         const peer = event.peer as BoardPeer | undefined;
         if (peer?.id) {
           setPeers((current) => current.some((item) => item.id === peer.id) ? current : [...current, peer]);
-          setStatus(`${peer.name} joined the board`);
-          window.setTimeout(() => { void replicateToPeer(peer); }, 700);
         }
         break;
       }
       case "peer-left":
         if (typeof event.peerId === "string") {
-          for (const attempt of replicationAttemptsRef.current) {
-            if (attempt.endsWith(`:${event.peerId}`)) replicationAttemptsRef.current.delete(attempt);
-          }
           setPeers((current) => current.filter((item) => item.id !== event.peerId));
-          window.setTimeout(() => { for (const peer of peersRef.current) void replicateToPeer(peer); }, 700);
         }
         break;
       case "file-added":
       case "file-updated": {
         const file = event.file as BoardFileRecord | undefined;
         if (file?.id) {
-          for (const attempt of replicationAttemptsRef.current) {
-            const [attemptFileId, attemptPeerId] = attempt.split(":");
-            if (attemptFileId === file.id && !file.replicaPeerIds.includes(attemptPeerId)) {
-              replicationAttemptsRef.current.delete(attempt);
-            }
-          }
           updateFiles((current) => current.some((item) => item.id === file.id)
             ? current.map((item) => item.id === file.id ? file : item)
             : [...current, file]);
           const boardId = boardIdRef.current;
           if (boardId) void storeBoardCatalogue(boardId, [file]).catch((cause) =>
             setError(cause instanceof Error ? cause.message : "Could not persist board catalogue metadata."));
-          window.setTimeout(() => { for (const peer of peersRef.current) void replicateToPeer(peer); }, 900);
         }
         break;
       }
@@ -284,10 +236,6 @@ export default function DistributedBoardPage() {
         if (tombstone?.fileId && typeof tombstone.version === "number" &&
             typeof tombstone.deletedAt === "number" && typeof tombstone.deletedBy === "string") {
           updateFiles((current) => current.filter((item) => item.id !== tombstone.fileId));
-          for (const attempt of replicationAttemptsRef.current) {
-            if (attempt.startsWith(`${tombstone.fileId}:`)) replicationAttemptsRef.current.delete(attempt);
-          }
-          replicationInFlightRef.current.delete(tombstone.fileId);
           const boardId = boardIdRef.current;
           if (boardId) {
             void storeBoardTombstones(boardId, [tombstone as {
@@ -303,29 +251,47 @@ export default function DistributedBoardPage() {
     }
   };
 
-  const connect = async (board: NonNullable<typeof invitation>, displayName: string) => {
+  useEffect(() => {
+    let cancelled = false;
+    const start = async () => {
+      if (cancelled) return;
+      await connect();
+    };
+    void start();
+    return () => { cancelled = true; };
+    // This is a one-time automatic connection on page entry.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const connect = async () => {
     setError("");
-    setStatus("Connecting to shared board…");
-    localStorage.setItem("blitz-share:board-display-name", displayName.trim());
+    setStatus("Connecting to local drop…");
     const client = new DistributedBoardClient({
-      boardId: board.boardId,
-      boardToken: board.boardToken,
-      name: displayName.trim(),
+      boardId: ANONYMOUS_DROP_ID,
+      boardToken: ANONYMOUS_DROP_TOKEN,
+      dropMode: true,
+      name: "Device",
       onEvent: handleBoardEvent,
       onStatus: (value) => {
         setStatus(value);
-        if (value.startsWith("Board connection closed")) setConnected(false);
+        if (value.startsWith("Local drop connection closed")) setConnected(false);
       },
       onError: setError
     });
-    boardIdRef.current = board.boardId;
+    boardIdRef.current = ANONYMOUS_DROP_ID;
     clientRef.current = client;
     const manager = new BoardPeerManager({
-      boardId: board.boardId,
-      boardToken: board.boardToken,
+      boardId: ANONYMOUS_DROP_ID,
+      boardToken: ANONYMOUS_DROP_TOKEN,
       client,
-      onStatus: (id, value) => setPeerStatuses((current) => ({ ...current, [id]: value })),
-      onProgress: (id, progress) => setPeerStatuses((current) => ({ ...current, [id]: progress ? `${progress.direction}: ${Math.round(progress.sent / Math.max(1, progress.total) * 100)}%` : current[id] ?? "Connected" })),
+      onStatus: () => undefined,
+      onProgress: () => {
+        const now = Date.now();
+        if (now - lastActivitySignalRef.current >= 30_000) {
+          lastActivitySignalRef.current = now;
+          try { client.activity(); } catch { /* The signaling socket may close during a transfer. */ }
+        }
+      },
       onReceived: (id, file) => { void handleReceived(id, file); },
       onIncomingOffer: askToAccept,
       onError: setError
@@ -335,54 +301,31 @@ export default function DistributedBoardPage() {
       await client.connect();
       setConnected(true);
       setPeerId(getPersistentPeerId());
-      setInviteUrl(getBoardInviteUrl(board.boardId, board.boardToken));
     } catch (cause) {
       setConnected(false);
       manager.close();
       client.close();
       managerRef.current = null;
       clientRef.current = null;
-      setError(cause instanceof Error ? cause.message : "Could not join this board.");
+      setError(cause instanceof Error ? cause.message : "Could not connect to the local drop.");
     }
   };
 
-  const createBoard = async () => {
-    const board = createBoardInvitation();
-    const next = { boardId: board.boardId, boardToken: board.boardToken };
-    const url = getBoardInviteUrl(next.boardId, next.boardToken);
-    window.history.replaceState({}, "", url);
-    setInvitation(next);
-    await connect(next, name);
-  };
-
-  const joinBoard = async () => {
-    if (!invitation) return;
-    await connect(invitation, name);
-  };
-
-  const disconnect = () => {
-    setConnected(false);
-    managerRef.current?.close();
-    managerRef.current = null;
-    boardIdRef.current = "";
-    clientRef.current?.close();
-    clientRef.current = null;
-    setPeers([]);
-    setFiles([]);
-    setInviteUrl("");
-    setStatus("Disconnected");
-  };
 
   const uploadFiles = async (selected: File[] | null) => {
     if (!selected?.length) return;
     const boardId = boardIdRef.current;
     const client = clientRef.current;
     if (!boardId || !client) {
-      setError("Connect to a shared board before uploading files.");
+      setError("Reconnect to the local drop before uploading files.");
       return;
     }
     setUploading(true);
     setError("");
+    client.activity();
+    const activityTimer = window.setInterval(() => {
+      try { client.activity(); } catch { /* The socket may close while the file is being stored. */ }
+    }, 60_000);
     const batch = Array.from(selected);
     try {
       const storedFiles = [];
@@ -392,18 +335,19 @@ export default function DistributedBoardPage() {
         storedFiles.push(await storeBoardFile(boardId, file));
       }
       client.publishFiles(storedFiles);
-      setUploadProgress(`Published ${storedFiles.length} file(s) · attempting verified second copies…`);
-      window.setTimeout(() => { for (const peer of peersRef.current) void replicateToPeer(peer); }, 800);
+      setUploadProgress(`Added ${storedFiles.length} file(s) to the drop.`);
       window.setTimeout(() => setUploadProgress(""), 2_500);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not upload these files to the board.");
     } finally {
+      window.clearInterval(activityTimer);
       setUploading(false);
     }
   };
 
   const downloadFile = async (file: BoardFileRecord) => {
     setError("");
+    clientRef.current?.activity();
     setBusyFiles((current) => current.includes(file.id) ? current : [...current, file.id]);
     try {
       const local = await getStoredBoardFile(boardIdRef.current, file.id).catch(() => null);
@@ -434,86 +378,46 @@ export default function DistributedBoardPage() {
 
   const removeFile = (file: BoardFileRecord) => {
     if (!clientRef.current) return;
+    clientRef.current.activity();
     clientRef.current.removeFile(file.id);
   };
 
-  const resolveOffer = (accepted: boolean) => {
-    pendingOfferRef.current?.resolve(accepted);
-    pendingOfferRef.current = null;
-    setPendingOffer(null);
-  };
-
-  const copyInvite = async () => {
-    try {
-      await navigator.clipboard.writeText(inviteUrl);
-      setCopied(true);
-      window.setTimeout(() => setCopied(false), 1500);
-    } catch {
-      setError("Clipboard access was blocked. Copy the board link manually.");
-    }
-  };
-
   const isConnected = connected;
-  const onlineReplicaCount = (file: BoardFileRecord) =>
-    file.replicaPeerIds.filter((id) => id === peerId || peers.some((peer) => peer.id === id)).length;
-
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-5xl flex-col px-5 py-7 sm:px-8">
       <header className="flex items-center justify-between border-b border-white/10 pb-6">
-        <Link href="/" className="flex items-center gap-2 text-sm text-slate-400 hover:text-white"><ArrowLeft size={16} /> Internet Sharing</Link>
+        <Link href="/" className="flex items-center gap-2 text-sm text-slate-400 hover:text-white"><ArrowLeft size={16} /> Blitz Share</Link>
         <span className="flex items-center gap-2 text-xs text-slate-400"><span className={`size-2 rounded-full ${isConnected ? "bg-lime-300" : "bg-slate-500"}`} />{status}</span>
       </header>
 
       <section className="mx-auto w-full max-w-3xl flex-1 py-10">
-        <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-lime-300/20 bg-lime-300/[0.07] px-4 py-2 text-xs font-medium text-lime-200"><Wifi size={14} /> Shared network board</div>
-        <h1 className="text-4xl font-semibold tracking-tight sm:text-5xl">Everyone <span className="text-lime-300">shares.</span></h1>
-        <p className="mt-4 max-w-2xl text-sm leading-6 text-slate-400">One shared file board for everyone with the link. Anyone can upload, download, or remove files. Browsers keep local copies and exchange file data directly with peers.</p>
+        <div className="mb-5 inline-flex items-center gap-2 rounded-full border border-lime-300/20 bg-lime-300/[0.07] px-4 py-2 text-xs font-medium text-lime-200"><Wifi size={14} /> Local Wi-Fi · automatic drop</div>
+        <h1 className="text-4xl font-semibold tracking-tight sm:text-5xl">Drop files. <span className="text-lime-300">Share instantly.</span></h1>
+        <p className="mt-4 max-w-2xl text-sm leading-6 text-slate-400">Devices on the same public network automatically see this drop. Upload, download, or delete files — no accounts, names, rooms, or invitations.</p>
 
         {!isConnected ? (
-          <div className="mt-8 rounded-3xl border border-white/10 bg-white/[0.025] p-6 sm:p-8">
-            <label htmlFor="board-name" className="text-sm font-medium text-slate-300">Your display name</label>
-            <input id="board-name" value={name} onChange={(event) => setName(event.target.value)} maxLength={48} placeholder="e.g. Basheer's laptop" className="mt-2 w-full rounded-xl border border-white/10 bg-black/30 px-4 py-3 text-sm outline-none focus:border-lime-300/50" />
-            {invitation ? (
-              <>
-                <p className="mt-5 text-sm text-slate-300">You have a shared board invitation.</p>
-                <button onClick={() => void joinBoard()} disabled={!name.trim()} className="mt-4 w-full rounded-xl bg-lime-300 px-5 py-3 text-sm font-semibold text-slate-950 disabled:opacity-40">Join shared board</button>
-              </>
-            ) : (
-              <button onClick={() => void createBoard()} disabled={!name.trim()} className="mt-4 w-full rounded-xl bg-lime-300 px-5 py-3 text-sm font-semibold text-slate-950 disabled:opacity-40">Create shared board</button>
-            )}
-          </div>
+          <div className="mt-8 rounded-3xl border border-white/10 bg-white/[0.025] p-8 text-center text-sm text-slate-400">Connecting to your local network drop…</div>
         ) : (
           <div className="mt-8 space-y-5">
-            <div className="rounded-2xl border border-lime-300/20 bg-lime-300/[0.05] p-5">
-              <div className="flex items-center justify-between gap-3">
-                <div><p className="text-sm font-semibold text-lime-100">Board invitation</p><p className="mt-1 text-xs text-slate-400">Share this link with everyone on the same Wi-Fi.</p></div>
-                <button onClick={() => void copyInvite()} className="flex shrink-0 items-center gap-2 rounded-lg border border-lime-300/25 px-3 py-2 text-xs text-lime-100"><Copy size={14} />{copied ? "Copied" : "Copy link"}</button>
-              </div>
-              <p className="mt-3 break-all rounded-xl border border-white/10 bg-black/20 p-3 text-xs text-slate-300">{inviteUrl}</p>
-            </div>
-
-            <div className="rounded-2xl border border-white/10 bg-white/[0.025] p-5">
-              <div className="flex items-center justify-between gap-3"><div><h2 className="font-semibold">Shared files</h2><p className="mt-1 text-xs text-slate-500">Visible to every connected board participant.</p></div>
+            <div className="rounded-2xl border border-dashed border-white/15 bg-white/[0.025] p-5" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); void uploadFiles(Array.from(event.dataTransfer.files)); }}>
+              <div className="flex items-center justify-between gap-3"><div><h2 className="font-semibold">Shared drop</h2><p className="mt-1 text-xs text-slate-500">Anyone on this network can add, download, or remove files.</p></div>
                 <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-lime-300 px-4 py-2.5 text-xs font-semibold text-slate-950">
                   <FilePlus2 size={15} /> Upload files
                   <input type="file" multiple className="sr-only" disabled={uploading} onChange={(event) => { const list = event.currentTarget.files ? Array.from(event.currentTarget.files) : []; event.currentTarget.value = ""; void uploadFiles(list); }} />
                 </label>
               </div>
               {uploadProgress && <p className="mt-3 flex items-center gap-2 text-xs text-lime-200"><LoaderCircle size={14} className="animate-spin" />{uploadProgress}</p>}
-              {files.length === 0 ? <div className="mt-5 rounded-xl border border-dashed border-white/10 p-8 text-center text-sm text-slate-500">No files yet. Upload the first file to this board.</div> : (
+              {files.length === 0 ? <div className="mt-5 rounded-xl border border-dashed border-white/10 p-8 text-center text-sm text-slate-500">Nothing here yet. Drop a file to share it with this network.</div> : (
                 <div className="mt-4 divide-y divide-white/10">
                   {files.map((file) => {
-                    const local = file.replicaPeerIds.includes(peerId);
-                    const onlineCopies = onlineReplicaCount(file);
-                    const source = peers.find((peer) => file.replicaPeerIds.includes(peer.id));
+                    const canDownload = file.replicaPeerIds.includes(peerId) || peers.some((peer) => file.replicaPeerIds.includes(peer.id));
                     return <div key={file.id} className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center">
                       <div className="flex min-w-0 flex-1 items-center gap-3">
                         <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-white/[0.05] text-slate-300"><FileIcon size={18} /></span>
-                        <div className="min-w-0"><p className="truncate text-sm font-medium text-slate-100">{file.name}</p><p className="mt-1 text-xs text-slate-500">{formatSize(file.size)} · {onlineCopies} online {onlineCopies === 1 ? "copy" : "copies"}{local ? " · stored here" : source ? ` · on ${source.name}` : ""}</p></div>
+                        <div className="min-w-0"><p className="truncate text-sm font-medium text-slate-100">{file.name}</p><p className="mt-1 text-xs text-slate-500">{formatSize(file.size)}{canDownload ? "" : " · temporarily unavailable"}</p></div>
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
-                        {onlineCopies < 2 && <span className="mr-1 text-[11px] text-amber-200">Single copy</span>}
-                        <button onClick={() => void downloadFile(file)} disabled={busyFiles.includes(file.id)} aria-label={`Download ${file.name}`} className="rounded-lg border border-white/10 p-2.5 text-slate-300 hover:bg-white/5 disabled:opacity-40"><Download size={15} /></button>
+                        <button onClick={() => void downloadFile(file)} disabled={busyFiles.includes(file.id) || !canDownload} aria-label={`Download ${file.name}`} className="rounded-lg border border-white/10 p-2.5 text-slate-300 hover:bg-white/5 disabled:opacity-40"><Download size={15} /></button>
                         <button onClick={() => removeFile(file)} aria-label={`Remove ${file.name}`} className="rounded-lg border border-red-400/20 p-2.5 text-red-200 hover:bg-red-400/10"><Trash2 size={15} /></button>
                       </div>
                     </div>;
@@ -522,25 +426,11 @@ export default function DistributedBoardPage() {
               )}
             </div>
 
-            <div className="rounded-2xl border border-white/10 bg-white/[0.025] p-5">
-              <div className="flex items-center justify-between"><h2 className="flex items-center gap-2 font-semibold"><Users size={16} /> Participants</h2><span className="text-xs text-slate-500">{peers.length + 1} connected</span></div>
-              <div className="mt-3 flex items-center justify-between rounded-xl bg-black/20 p-3 text-sm"><span className="flex items-center gap-2"><span className="size-2 rounded-full bg-lime-300" />{name} (you)</span><span className="text-xs text-slate-500">Online</span></div>
-              {peers.map((peer) => <div key={peer.id} className="mt-2 flex items-center justify-between rounded-xl bg-black/20 p-3 text-sm"><span className="flex min-w-0 items-center gap-2 truncate"><span className="size-2 shrink-0 rounded-full bg-lime-300" />{peer.name}</span><span className="ml-2 flex shrink-0 items-center gap-2 text-xs text-slate-500"><span>{peerStatuses[peer.id] ?? "Online"}</span><span className="flex items-center gap-1"><HardDrive size={12} />{formatSize(peer.storageBytes)} free</span></span></div>)}
-            </div>
-            <button onClick={disconnect} className="flex items-center gap-2 text-xs text-slate-500 hover:text-white"><X size={14} /> Leave shared board</button>
           </div>
         )}
 
-        {pendingOffer && <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-5">
-          <div className="w-full max-w-md rounded-2xl border border-white/10 bg-slate-950 p-6 shadow-2xl">
-            <h2 className="text-lg font-semibold">Store a shared copy?</h2>
-            <p className="mt-2 text-sm leading-6 text-slate-400">{pendingOffer.peerName} wants to store <span className="text-white">{pendingOffer.offer.name}</span> on your device ({formatSize(pendingOffer.offer.size)}). Your browser storage quota applies.</p>
-            <div className="mt-5 flex gap-3"><button onClick={() => resolveOffer(true)} className="flex-1 rounded-xl bg-lime-300 px-4 py-3 text-sm font-semibold text-slate-950"><Check className="mr-2 inline" size={15} />Accept</button><button onClick={() => resolveOffer(false)} className="flex-1 rounded-xl border border-white/10 px-4 py-3 text-sm text-slate-300">Decline</button></div>
-          </div>
-        </div>}
-
         {error && <div role="alert" className="mt-5 rounded-xl border border-red-400/20 bg-red-400/[0.06] px-4 py-3 text-sm text-red-200">{error}</div>}
-        <div className="mt-8 rounded-xl border border-amber-300/15 bg-amber-300/[0.04] p-4 text-xs leading-5 text-amber-100/80">Files stay in browser-local storage and move directly between peers when a direct connection succeeds. Replication needs another participant to accept storage. If every device holding a file goes offline, it is temporarily unavailable. The board catalogue is coordinated by the signaling service; file contents are not uploaded there.</div>
+        <div className="mt-8 rounded-xl border border-amber-300/15 bg-amber-300/[0.04] p-4 text-xs leading-5 text-amber-100/80">File contents stay in browser-local storage and transfer directly between devices. The drop clears as soon as everyone leaves, or after 10 minutes without activity.</div>
       </section>
     </main>
   );

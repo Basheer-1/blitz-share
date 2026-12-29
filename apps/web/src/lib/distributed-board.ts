@@ -27,6 +27,8 @@ export type BoardEvent = Record<string, unknown>;
 
 const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const BOARD_PATTERN = /^[A-Za-z0-9_-]{16,64}$/;
+export const ANONYMOUS_DROP_ID = "blitz-share-anonymous-drop";
+export const ANONYMOUS_DROP_TOKEN = "anonymous-drop-key-000000000000000000000000";
 
 function toBase64Url(bytes: Uint8Array) {
   let binary = "";
@@ -113,6 +115,7 @@ export class DistributedBoardClient {
     private readonly options: {
       boardId: string;
       boardToken: string;
+      dropMode?: boolean;
       name: string;
       onEvent: (event: BoardEvent) => void;
       onStatus: (status: string) => void;
@@ -121,10 +124,10 @@ export class DistributedBoardClient {
   ) {}
 
   connect(): Promise<void> {
-    if (!BOARD_PATTERN.test(this.options.boardId) || !TOKEN_PATTERN.test(this.options.boardToken)) {
+    if (!this.options.dropMode && (!BOARD_PATTERN.test(this.options.boardId) || !TOKEN_PATTERN.test(this.options.boardToken))) {
       return Promise.reject(new Error("This board invitation is invalid."));
     }
-    if (!this.options.name.trim() || this.options.name.length > 48) {
+    if (!this.options.dropMode && (!this.options.name.trim() || this.options.name.length > 48)) {
       return Promise.reject(new Error("Choose a display name up to 48 characters."));
     }
     const socket = new WebSocket(getBoardSignalingUrl());
@@ -135,26 +138,24 @@ export class DistributedBoardClient {
         if (!settled) {
           settled = true;
           socket.close();
-          reject(new Error("The board service did not respond in time."));
+          reject(new Error(this.options.dropMode ? "The local drop service did not respond in time." : "The board service did not respond in time."));
         }
       }, 15_000);
       socket.onopen = () => {
         void navigator.storage.estimate().then((estimate) => {
           if (socket.readyState !== WebSocket.OPEN) return;
           socket.send(JSON.stringify({
-            type: "join-board",
-            boardId: this.options.boardId,
-            boardToken: this.options.boardToken,
+            type: this.options.dropMode ? "join-drop" : "join-board",
+            ...(this.options.dropMode ? {} : { boardId: this.options.boardId, boardToken: this.options.boardToken, name: this.options.name.trim() }),
             peerId: getPersistentPeerId(),
-            name: this.options.name.trim(),
             storageBytes: Math.max(0, Math.floor((estimate.quota ?? 0) - (estimate.usage ?? 0)))
           }));
         }).catch(() => {
           if (socket.readyState === WebSocket.OPEN) {
             socket.send(JSON.stringify({
-              type: "join-board", boardId: this.options.boardId,
-              boardToken: this.options.boardToken, peerId: getPersistentPeerId(),
-              name: this.options.name.trim(), storageBytes: 0
+              type: this.options.dropMode ? "join-drop" : "join-board",
+              ...(this.options.dropMode ? {} : { boardId: this.options.boardId, boardToken: this.options.boardToken, name: this.options.name.trim() }),
+              peerId: getPersistentPeerId(), storageBytes: 0
             }));
           }
         });
@@ -171,7 +172,7 @@ export class DistributedBoardClient {
         }
         if (event.type === "board-joined") {
           this.joined = true;
-          this.options.onStatus("Connected to shared board");
+          this.options.onStatus(this.options.dropMode ? "Connected to local drop" : "Connected to shared board");
           this.startHeartbeat();
           if (!settled) {
             settled = true;
@@ -185,7 +186,7 @@ export class DistributedBoardClient {
         this.options.onEvent(event);
       };
       socket.onerror = () => {
-        const error = new Error("Could not reach the board signaling service.");
+        const error = new Error(this.options.dropMode ? "Could not reach the local drop service." : "Could not reach the board signaling service.");
         this.options.onError(error.message);
         if (!settled) {
           settled = true;
@@ -199,7 +200,7 @@ export class DistributedBoardClient {
         this.joined = false;
         if (!this.closed) {
           const detail = event.reason ? `: ${event.reason}` : "";
-          this.options.onStatus(`Board connection closed (${event.code})${detail}`);
+          this.options.onStatus(`${this.options.dropMode ? "Local drop" : "Board"} connection closed (${event.code})${detail}`);
           if (!settled) {
             settled = true;
             window.clearTimeout(timeout);
@@ -227,11 +228,12 @@ export class DistributedBoardClient {
 
   private send(message: Record<string, unknown>) {
     if (!this.joined || this.socket?.readyState !== WebSocket.OPEN) {
-      throw new Error("You are not connected to the shared board.");
+      throw new Error(this.options.dropMode ? "You are not connected to the local drop." : "You are not connected to the shared board.");
     }
     this.socket.send(JSON.stringify(message));
   }
 
+  activity() { this.send({ type: "activity" }); }
   restoreTombstones(tombstones: Array<{ fileId: string; version: number; deletedAt: number; deletedBy: string }>) {
     for (const batch of batchPayloads("restore-tombstones", "tombstones", tombstones, 200)) {
       this.send({ type: "restore-tombstones", tombstones: batch });

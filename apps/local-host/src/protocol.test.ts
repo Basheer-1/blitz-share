@@ -40,3 +40,12 @@ test("rate limiter permits normal ICE bursts and blocks excess signaling", () =>
   assert.equal(allowSignal(client, 11_000), true);
   assert.equal(client.signalCount, 1);
 });
+
+test("origin allowlist matches exact HTTPS origins only", async () => {
+  const { isAllowedOrigin } = await import("./protocol.js");
+  const allowed = new Set(["https://blitz-share.vercel.app"]);
+  assert.equal(isAllowedOrigin("https://blitz-share.vercel.app", allowed), true);
+  assert.equal(isAllowedOrigin("https://evil.example", allowed), false);
+  assert.equal(isAllowedOrigin("https://blitz-share.vercel.app.evil.example", allowed), false);
+  assert.equal(isAllowedOrigin(undefined, allowed), false);
+});

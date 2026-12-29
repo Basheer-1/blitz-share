@@ -47,8 +47,8 @@ The link is a board discovery/bootstrap mechanism, not a host invitation. A brow
 
 ## Catalogue and deletion
 
-- The signaling server keeps the live catalogue and tombstones in memory. Each browser separately persists deletion tombstones in IndexedDB and sends them back when joining, so a signaling restart can recover deletion history from a returning participant.
-- Reconnecting peers reconcile their local manifests and re-advertise verified files.
+- The signaling server keeps the live catalogue and tombstones in memory. Each browser separately persists catalogue metadata and deletion tombstones in IndexedDB and sends them back when joining, so a signaling restart can rebuild the catalogue and deletion history from a returning participant.
+- Reconnecting peers reconcile their IndexedDB catalogue and deletion history, then re-advertise only verified OPFS manifests. Restored catalogue entries start with zero replica claims; peers must prove possession again.
 - A delete request propagates to the board. Online clients persist the tombstone before deleting local bytes. Offline peers may retain stale local bytes until they reconnect and process the restored tombstone. If every browser that has the deletion history is permanently cleared/offline, there is no central durable copy.
 - Replica counts represent currently advertised copies, not a durability guarantee. Server-side peer leases expire after 75 seconds without a heartbeat.
 

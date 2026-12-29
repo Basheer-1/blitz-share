@@ -5,11 +5,14 @@ import Link from "next/link";
 import { ArrowLeft, Check, Copy, Wifi, X } from "lucide-react";
 import { LocalLobbyClient, type LocalPeer, type LocalPending, type LocalMessage } from "@/lib/local-lobby";
 import { LocalTransferManager, type LocalTransferSessionView } from "@/lib/local-transfer";
-import { saveReceivedFile, type ReceivedFile } from "@/lib/p2p";
+import { saveReceivedFile, type ReceivedFile, type IncomingFileOffer } from "@/lib/p2p";
+
+type PendingFileConsent = { id: string; peerId: string; peerName: string; offer: IncomingFileOffer; resolve: (accepted: boolean) => void };
 
 export default function LocalWifiPage() {
   const clientRef = useRef<LocalLobbyClient | null>(null);
   const transferManagerRef = useRef<LocalTransferManager | null>(null);
+  const pendingOffersRef = useRef<PendingFileConsent[]>([]);
   const [name, setName] = useState("");
   const [joinToken, setJoinToken] = useState("");
   const [role, setRole] = useState<"idle" | "host" | "participant">("idle");
@@ -23,6 +26,7 @@ export default function LocalWifiPage() {
   const [checkingHost, setCheckingHost] = useState(true);
   const [transferSessions, setTransferSessions] = useState<LocalTransferSessionView[]>([]);
   const [receivedFiles, setReceivedFiles] = useState<Array<{ id: string; file: ReceivedFile; peerName: string }>>([]);
+  const [pendingOffers, setPendingOffers] = useState<PendingFileConsent[]>([]);
   const [savingFileId, setSavingFileId] = useState("");
 
   useEffect(() => {
@@ -72,6 +76,7 @@ export default function LocalWifiPage() {
         break;
       }
       case "peer-left":
+        declinePeerOffers(String(message.peerId ?? ""));
         transferManagerRef.current?.closePeer(String(message.peerId ?? ""));
         setPeers((current) => current.filter((peer) => peer.id !== message.peerId));
         break;
@@ -82,6 +87,7 @@ export default function LocalWifiPage() {
         setError(String(message.message ?? "Could not join this local session."));
         break;
       case "host-stopped":
+        declinePeerOffers();
         transferManagerRef.current?.close();
         transferManagerRef.current = null;
         setTransferSessions([]);
@@ -95,6 +101,26 @@ export default function LocalWifiPage() {
     }
   };
 
+  const queueFileOffer = (offer: IncomingFileOffer, session: LocalTransferSessionView) => new Promise<boolean>((resolve) => {
+    const pending: PendingFileConsent = { id: crypto.randomUUID(), peerId: session.peerId, peerName: session.peerName, offer, resolve };
+    pendingOffersRef.current = [...pendingOffersRef.current, pending];
+    setPendingOffers(pendingOffersRef.current);
+  });
+
+  const answerFileOffer = (id: string, accepted: boolean) => {
+    const pending = pendingOffersRef.current.find((item) => item.id === id);
+    if (pending) pending.resolve(accepted);
+    pendingOffersRef.current = pendingOffersRef.current.filter((item) => item.id !== id);
+    setPendingOffers(pendingOffersRef.current);
+  };
+
+  const declinePeerOffers = (peerId?: string) => {
+    const matching = pendingOffersRef.current.filter((item) => !peerId || item.peerId === peerId);
+    matching.forEach((item) => item.resolve(false));
+    pendingOffersRef.current = pendingOffersRef.current.filter((item) => peerId && item.peerId !== peerId);
+    setPendingOffers(pendingOffersRef.current);
+  };
+
   const setupTransferManager = (client: LocalLobbyClient) => {
     transferManagerRef.current?.close();
     transferManagerRef.current = new LocalTransferManager(
@@ -103,7 +129,8 @@ export default function LocalWifiPage() {
       (file, session) => setReceivedFiles((current) => [...current, {
         id: crypto.randomUUID(), file, peerName: session.peerName
       }]),
-      setError
+      setError,
+      queueFileOffer
     );
   };
 
@@ -136,6 +163,7 @@ export default function LocalWifiPage() {
   };
 
   const disconnect = () => {
+    declinePeerOffers();
     transferManagerRef.current?.close();
     transferManagerRef.current = null;
     clientRef.current?.close();
@@ -242,6 +270,17 @@ export default function LocalWifiPage() {
               })}
               {peers.length === 0 && <p className="mt-3 text-sm text-slate-500">No other devices have joined yet.</p>}
             </div>
+            {pendingOffers.length > 0 && <div className="rounded-2xl border border-amber-300/25 bg-amber-300/[0.05] p-5">
+              <h2 className="font-semibold text-amber-100">Incoming file requests</h2>
+              {pendingOffers.map((item) => <div key={item.id} className="mt-3 rounded-xl border border-white/10 bg-black/20 p-3">
+                <p className="text-sm font-medium">{item.offer.name}</p>
+                <p className="mt-1 text-xs text-slate-400">From {item.peerName} · {(item.offer.size / (1024 * 1024)).toFixed(2)} MB</p>
+                <div className="mt-3 flex gap-2">
+                  <button onClick={() => answerFileOffer(item.id, true)} className="rounded-lg bg-lime-300 px-3 py-2 text-xs font-semibold text-slate-950">Accept</button>
+                  <button onClick={() => answerFileOffer(item.id, false)} className="rounded-lg border border-red-400/30 px-3 py-2 text-xs text-red-200">Decline</button>
+                </div>
+              </div>)}
+            </div>}
             {receivedFiles.length > 0 && <div className="rounded-2xl border border-lime-300/20 bg-lime-300/[0.04] p-5">
               <h2 className="font-semibold">Received files</h2>
               {receivedFiles.map((item) => <div key={item.id} className="mt-3 flex items-center justify-between gap-3 rounded-xl border border-white/10 bg-black/20 p-3">

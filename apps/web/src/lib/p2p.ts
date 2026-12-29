@@ -244,9 +244,21 @@ export class P2PSession {
 
   constructor(options: SessionOptions) {
     this.options = options;
-    this.peer = new RTCPeerConnection({
-      iceServers: [{ urls: "stun:stun.l.google.com:19302" }]
-    });
+    const turnUrls = (process.env.NEXT_PUBLIC_TURN_URLS ?? "")
+      .split(",").map((url) => url.trim()).filter(Boolean);
+    const turnUsername = process.env.NEXT_PUBLIC_TURN_USERNAME;
+    const turnCredential = process.env.NEXT_PUBLIC_TURN_CREDENTIAL;
+    const iceServers: RTCIceServer[] = [
+      { urls: "stun:stun.l.google.com:19302" },
+      { urls: "stun:stun1.l.google.com:19302" },
+      { urls: "stun:stun2.l.google.com:19302" },
+      { urls: "stun:stun3.l.google.com:19302" },
+      { urls: "stun:stun4.l.google.com:19302" }
+    ];
+    if (turnUrls.length > 0 && turnUsername && turnCredential) {
+      iceServers.push({ urls: turnUrls, username: turnUsername, credential: turnCredential });
+    }
+    this.peer = new RTCPeerConnection({ iceServers, iceCandidatePoolSize: 4 });
 
     this.peer.onicecandidate = (event) => {
       if (event.candidate) this.signal("ice", event.candidate.toJSON());
@@ -279,10 +291,18 @@ export class P2PSession {
       void this.handleSignal(event.data);
     };
     this.socket.onerror = () => this.options.onError("Could not reach the signaling server. Check its URL and availability.");
-    this.socket.onclose = () => {
+    this.socket.onclose = (event) => {
       if (this.heartbeatTimer !== null) window.clearInterval(this.heartbeatTimer);
       this.heartbeatTimer = null;
-      if (!this.closed) this.options.onStatus("Signaling connection closed");
+      if (!this.closed) {
+        const detail = event.reason ? `: ${event.reason}` : "";
+        this.options.onStatus(`Signaling connection closed (${event.code})${detail}`);
+        if (event.code !== 1000) {
+          this.options.onError(event.reason
+            ? `Signaling server closed the room (${event.code}): ${event.reason}`
+            : `Signaling connection closed unexpectedly (${event.code}). Check the network and try joining again.`);
+        }
+      }
     };
   }
 

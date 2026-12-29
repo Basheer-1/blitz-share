@@ -6,7 +6,7 @@ import {
   type ReceivedFile,
   type TransferProgress
 } from "@/lib/p2p";
-import type { LocalLobbyClient, LocalMessage } from "@/lib/local-lobby";
+import type { LocalLobbyClient } from "@/lib/local-lobby";
 
 export type LocalTransferSessionView = {
   id: string;
@@ -107,7 +107,7 @@ export class LocalTransferManager {
 
   handleSignal(fromId: string, fromName: string, payload: unknown) {
     if (!payload || typeof payload !== "object" || Array.isArray(payload)) return;
-    const envelope = payload as Partial<LocalSignalEnvelope>;
+    const envelope = payload as { kind?: string; sessionId?: string; message?: { type: string; payload?: unknown } };
     if (envelope.kind === "init" && typeof envelope.sessionId === "string" && UUID_PATTERN.test(envelope.sessionId)) {
       if (this.sessions.has(envelope.sessionId)) return;
       this.createSession(fromId, fromName, "receiver", envelope.sessionId);

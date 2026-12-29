@@ -34,3 +34,7 @@ export function allowSignal(client: { signalWindowStarted: number; signalCount: 
   client.signalCount += 1;
   return client.signalCount <= SIGNAL_RATE_LIMIT;
 }
+
+export function isAllowedOrigin(origin: string | undefined, allowedOrigins: Set<string>) {
+  return typeof origin === "string" && allowedOrigins.has(origin);
+}

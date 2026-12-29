@@ -113,9 +113,13 @@ test("anonymous drop groups by observed network IP and expires after inactivity 
   assert.equal(secondExpiry.type, "drop-cleared");
   assert.equal(firstExpiry.generation, 1);
 
+  const firstClosed = once(first.socket, "close");
+  const secondClosed = once(second.socket, "close");
+  const isolatedClosed = once(isolated.socket, "close");
   first.socket.close();
   second.socket.close();
   isolated.socket.close();
+  await Promise.all([firstClosed, secondClosed, isolatedClosed]);
 
   const afterIdle = await joinDrop("203.0.113.10");
   assert.equal(afterIdle.response.generation, 1);
@@ -128,7 +132,9 @@ test("anonymous drop groups by observed network IP and expires after inactivity 
     mimeType: "text/plain", sha256: "b".repeat(64)
   }));
   assert.equal((await added).type, "file-added");
+  const afterIdleClosed = once(afterIdle.socket, "close");
   afterIdle.socket.close();
+  await afterIdleClosed;
 
   await new Promise((resolve) => setTimeout(resolve, 250));
   const afterDisconnect = await joinDrop("203.0.113.10");

@@ -26,8 +26,7 @@ export function isValidPeerSignal(value: unknown): value is Record<string, unkno
   return false;
 }
 
-export function allowSignal(client: Client) {
-  const now = Date.now();
+export function allowSignal(client: { signalWindowStarted: number; signalCount: number }, now = Date.now()) {
   if (now - client.signalWindowStarted >= SIGNAL_RATE_WINDOW_MS) {
     client.signalWindowStarted = now;
     client.signalCount = 0;

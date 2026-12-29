@@ -311,8 +311,8 @@ export class P2PSession {
       return;
     }
 
-    const normalizedDomain = appDomain.replace(/^https?:\/\//i, "").replace(/\/$/, "");
-    if (!/^[a-z0-9.-]+\.metered\.live$/i.test(normalizedDomain)) {
+    const normalizedDomain = appDomain.replace("https://", "").replace("http://", "").replaceAll("/", "");
+    if (!normalizedDomain.toLowerCase().endsWith(".metered.live") || normalizedDomain.includes("..")) {
       this.options.onStatus("TURN configuration is invalid — using direct connection fallback");
       return;
     }

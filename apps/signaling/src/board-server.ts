@@ -415,6 +415,37 @@ export function attachBoardSignaling(server: WebSocketServer) {
         return;
       }
 
+      if (data.type === "replica-batch") {
+        if (!hasOnlyKeys(data, ["type", "replicas"]) || !Array.isArray(data.replicas) || data.replicas.length > 100) {
+          fail(socket, "Invalid replica status batch");
+          return;
+        }
+        for (const item of data.replicas) {
+          if (!item || typeof item !== "object" || Array.isArray(item)) {
+            fail(socket, "Invalid replica status");
+            return;
+          }
+          const value = item as Record<string, unknown>;
+          if (!hasOnlyKeys(value, ["fileId", "available"]) ||
+              typeof value.fileId !== "string" || !FILE_ID_PATTERN.test(value.fileId) ||
+              typeof value.available !== "boolean") {
+            fail(socket, "Invalid replica status");
+            return;
+          }
+          if (board.tombstones.has(value.fileId)) continue;
+          const file = board.files.get(value.fileId);
+          if (!file) continue;
+          const hadReplica = file.replicas.has(peer.id);
+          if (value.available) file.replicas.add(peer.id);
+          else file.replicas.delete(peer.id);
+          if (hadReplica !== value.available) {
+            file.version = ++board.version;
+            broadcast(board, { type: "file-updated", file: publicFile(file) });
+          }
+        }
+        return;
+      }
+
       if (data.type === "replica-ready" || data.type === "replica-lost") {
         if (!hasOnlyKeys(data, ["type", "fileId"])) { fail(socket, "Invalid replica payload"); return; }
         const fileId = data.fileId;

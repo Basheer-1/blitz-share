@@ -5,7 +5,7 @@ import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
 import { WebSocket, WebSocketServer } from "ws";
 import { allowSignal, isValidPeerSignal } from "./protocol.js";
 
-const PORT = Number(process.env.LOCAL_PORT ?? 4443);
+const PORT = 4443;
 const MAX_SIGNAL_BYTES = 48 * 1024;
 const MAX_CONTROL_BYTES = 64 * 1024;
 const HEARTBEAT_MS = 25_000;

@@ -17,7 +17,7 @@ This roadmap is directional; features are not complete until implemented and tes
 - [x] Per-role signaling reconnect capabilities, five-minute rejoin grace period, and bounded room lifetime.
 - [x] Short room codes, receiver-owned reconnect capability, DataChannel-only key exchange, and sender-side queued sends.
 - [x] Free Render signaling Blueprint, Vercel frontend deployment guide, secure WSS enforcement, and signaling keepalives.
-- [ ] TURN configuration and deployment hardening.
+- [ ] TURN configuration and deployment hardening.\n- [ ] Local Wi-Fi mode: temporary LAN host, roomless participant lobby, peer-addressed local signaling, and direct WebRTC DataChannel transfer.\n- [ ] Local Wi-Fi 50-participant load and cross-browser security validation.
 - [x] Automated signaling role-authorization/rejoin tests and source-prefix hash-chain boundary tests.
 - [ ] Browser-level cryptographic, resume, and real-device/mobile crash-recovery testing.
 - [ ] Accessibility review, privacy documentation, and independent security review.

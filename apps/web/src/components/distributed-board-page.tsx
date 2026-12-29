@@ -401,6 +401,9 @@ export default function DistributedBoardPage() {
     setBusyFiles((current) => current.includes(file.id) ? current : [...current, file.id]);
     try {
       const local = await getStoredBoardFile(boardIdRef.current, file.id).catch(() => null);
+      if (!local && file.replicaPeerIds.includes(getPersistentPeerId())) {
+        clientRef.current?.withdrawReplica(file.id);
+      }
       if (local) {
         const url = URL.createObjectURL(local.file);
         const anchor = document.createElement("a");

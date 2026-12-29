@@ -211,6 +211,11 @@ export class DistributedBoardClient {
     this.socket.send(JSON.stringify(message));
   }
 
+  restoreTombstones(tombstones: Array<{ fileId: string; version: number; deletedAt: number; deletedBy: string }>) {
+    for (let offset = 0; offset < tombstones.length; offset += 100) {
+      this.send({ type: "restore-tombstones", tombstones: tombstones.slice(offset, offset + 100) });
+    }
+  }
   publishFile(file: { id: string; name: string; size: number; mimeType: string; sha256: string }) {
     this.send({ type: "publish-file", fileId: file.id, name: file.name, size: file.size, mimeType: file.mimeType, sha256: file.sha256 });
   }

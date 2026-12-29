@@ -23,11 +23,14 @@ Blitz Share is a browser-based file transfer project built around WebRTC DataCha
 - OPFS disk-backed receive staging and save-to-device flow.
 - Durable receiver checkpoints and source-verified resume.
 - Bounded signaling-room rejoin and automatic bounded ICE restart attempts.
+- Distributed LAN Board foundation: equal-peer board membership, live catalogue metadata, presence leases, replica announcements, deletion tombstones, and targeted signaling.
+- Browser-local OPFS file storage with per-chunk SHA-256 manifest verification.
+- Selective, local-only WebRTC peer sessions with board-derived AES-GCM keys and bidirectional file requests.
 
 ## Transfer modes
 
 - **Internet Sharing:** room-code signaling with WebRTC and optional TURN fallback for devices on different networks.
-- **Distributed LAN Board (planned):** equal participants share one live file catalogue; anyone can upload, download, or request deletion. Browsers store verified replicas locally and exchange file bytes directly over WebRTC. The website uses lightweight coordination for board discovery, presence, catalogue metadata, and WebRTC signaling only; no file payloads are uploaded to that service. No dedicated host computer or desktop helper is required. See [Distributed LAN Board architecture](./docs/DISTRIBUTED-LAN-BOARD.md).
+- **Distributed LAN Board (active implementation):** equal participants share one live file catalogue; anyone can upload, download, or request deletion. Browsers store verified replicas locally and exchange file bytes directly over WebRTC. The website uses lightweight coordination for board discovery, presence, catalogue metadata, and WebRTC signaling only; no file payloads are uploaded to that service. No dedicated host computer or desktop helper is required. See [Distributed LAN Board architecture](./docs/DISTRIBUTED-LAN-BOARD.md).
 - **Legacy Local Wi-Fi prototype:** the feature branch also contains an earlier host/helper implementation. It is a prototype, not the target product architecture, and must not be presented as the final user experience.
 
 ## Remaining before v1
@@ -56,7 +59,7 @@ The browser fetches the ICE server list before negotiation. If TURN is unavailab
 ```
 apps/
   web/          Next.js application
-  signaling/    Internet room signaling service (to be extended for board metadata)
+  signaling/    Internet room + distributed board signaling service
   local-host/   Legacy LAN companion prototype; not the target architecture
 packages/
   protocol/     Shared protocol types and validation

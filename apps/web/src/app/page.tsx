@@ -184,7 +184,7 @@ export default function Home() {
       setError("Enter the 10-character room code shown on the sender's device.");
       return;
     }
-    const reconnectToken = createReconnectToken();
+    const reconnectToken = localStorage.getItem(`blitz-share-receiver:${candidate}`) || createReconnectToken();
     localStorage.setItem(`blitz-share-receiver:${candidate}`, reconnectToken);
     const url = new URL(window.location.href);
     url.search = "";

@@ -281,7 +281,7 @@ export default function DistributedBoardPage() {
         const now = Date.now();
         if (now - lastActivitySignalRef.current >= 30_000) {
           lastActivitySignalRef.current = now;
-          client.activity();
+          try { client.activity(); } catch { /* The signaling socket may close during a transfer. */ }
         }
       },
       onReceived: (id, file) => { void handleReceived(id, file); },

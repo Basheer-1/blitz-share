@@ -256,6 +256,70 @@ export function attachBoardSignaling(server: WebSocketServer) {
         return;
       }
 
+      if (data.type === "restore-catalogue") {
+        if (!hasOnlyKeys(data, ["type", "files"]) || !Array.isArray(data.files) || data.files.length > 100) {
+          fail(socket, "Invalid catalogue restore payload");
+          return;
+        }
+        let restoredCount = 0;
+        for (const item of data.files) {
+          if (!item || typeof item !== "object" || Array.isArray(item)) {
+            fail(socket, "Invalid catalogue entry");
+            return;
+          }
+          const value = item as Record<string, unknown>;
+          if (!hasOnlyKeys(value, ["id", "name", "size", "mimeType", "sha256", "createdAt", "createdBy", "version"]) ||
+              typeof value.id !== "string" || !FILE_ID_PATTERN.test(value.id) ||
+              typeof value.name !== "string" || !value.name.trim() || value.name.length > 255 ||
+              typeof value.size !== "number" || !Number.isSafeInteger(value.size) || value.size < 0 ||
+              typeof value.mimeType !== "string" || value.mimeType.length > 127 ||
+              typeof value.sha256 !== "string" || !SHA256_PATTERN.test(value.sha256) ||
+              typeof value.createdAt !== "number" || !Number.isSafeInteger(value.createdAt) || value.createdAt < 1 ||
+              typeof value.createdBy !== "string" || !PEER_ID_PATTERN.test(value.createdBy) ||
+              typeof value.version !== "number" || !Number.isSafeInteger(value.version) || value.version < 1) {
+            fail(socket, "Invalid catalogue entry");
+            return;
+          }
+          if (board.tombstones.has(value.id)) continue;
+          const existing = board.files.get(value.id);
+          if (existing) {
+            if (existing.sha256 !== value.sha256 || existing.size !== value.size) {
+              fail(socket, "Catalogue restore conflicts with an existing file");
+              return;
+            }
+            if (value.version > existing.version) {
+              existing.version = Math.max(board.version + 1, value.version);
+              board.version = existing.version;
+              broadcast(board, { type: "file-updated", file: publicFile(existing) });
+              restoredCount += 1;
+            }
+            continue;
+          }
+          if (board.files.size >= MAX_FILES_PER_BOARD) {
+            fail(socket, "Board catalogue is full", 1013);
+            return;
+          }
+          const version = Math.max(board.version + 1, value.version);
+          board.version = version;
+          const file: FileRecord = {
+            id: value.id,
+            name: value.name.trim(),
+            size: value.size,
+            mimeType: value.mimeType,
+            sha256: value.sha256.toLowerCase(),
+            createdAt: value.createdAt,
+            createdBy: value.createdBy,
+            version,
+            replicas: new Set()
+          };
+          board.files.set(file.id, file);
+          broadcast(board, { type: "file-added", file: publicFile(file) });
+          restoredCount += 1;
+        }
+        send(socket, { type: "catalogue-restored", count: restoredCount });
+        return;
+      }
+
       if (data.type === "publish-file") {
         if (!hasOnlyKeys(data, ["type", "fileId", "name", "size", "mimeType", "sha256"])) { fail(socket, "File payloads are not accepted"); return; }
         const id = data.fileId;

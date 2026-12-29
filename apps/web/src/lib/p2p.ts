@@ -861,7 +861,14 @@ export class P2PSession {
         resolve: (accepted) => { window.clearTimeout(timeout); resolve(accepted); },
         reject: (error) => { window.clearTimeout(timeout); reject(error); }
       };
-      channel.send(JSON.stringify({ type: "file-offer", ...offer }));
+      try {
+        if (channel.readyState !== "open") throw new Error("The receiver disconnected before the file offer was sent.");
+        channel.send(JSON.stringify({ type: "file-offer", ...offer }));
+      } catch (error) {
+        this.pendingFileOffer = null;
+        window.clearTimeout(timeout);
+        reject(error instanceof Error ? error : new Error("Could not send the file offer."));
+      }
     });
   }
 

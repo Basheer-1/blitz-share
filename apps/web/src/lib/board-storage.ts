@@ -24,6 +24,7 @@ type FileHandle = {
   getFile(): Promise<File>;
 };
 type DirectoryHandle = {
+  kind: "directory";
   getDirectoryHandle(name: string, options: { create: boolean }): Promise<DirectoryHandle>;
   getFileHandle(name: string, options: { create: boolean }): Promise<FileHandle>;
   removeEntry(name: string): Promise<void>;

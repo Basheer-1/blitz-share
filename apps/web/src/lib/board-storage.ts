@@ -46,7 +46,7 @@ async function sha256(bytes: BufferSource) {
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
-async function readMetadata(directory: DirectoryHandle, fileId: string): Promise<StoredBoardFile> {
+async function readMetadata(directory: DirectoryHandle, fileId: string, expectedBoardId: string): Promise<StoredBoardFile> {
   if (!UUID_PATTERN.test(fileId)) throw new Error("Invalid file identifier.");
   const handle = await directory.getFileHandle(`${fileId}.json`, { create: false });
   const file = await handle.getFile();
@@ -54,7 +54,7 @@ async function readMetadata(directory: DirectoryHandle, fileId: string): Promise
   const value: unknown = JSON.parse(await file.text());
   if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Stored file metadata is invalid.");
   const record = value as Partial<StoredBoardFile>;
-  if (record.id !== fileId || typeof record.boardId !== "string" ||
+  if (record.id !== fileId || record.boardId !== expectedBoardId ||
       typeof record.name !== "string" || record.name.length < 1 || record.name.length > 255 ||
       !Number.isSafeInteger(record.size) || (record.size ?? -1) < 0 ||
       typeof record.mimeType !== "string" || record.mimeType.length > 127 ||
@@ -78,6 +78,12 @@ export async function storeBoardFile(boardId: string, file: File, fileId = crypt
   }
   if (navigator.storage.persist) await navigator.storage.persist().catch(() => false);
   const directory = await getBoardDirectory(boardId);
+  try {
+    await directory.getFileHandle(`${fileId}.json`, { create: false });
+    throw new Error("This board file is already stored on your device.");
+  } catch (error) {
+    if (error instanceof Error && error.message === "This board file is already stored on your device.") throw error;
+  }
   const id = fileId;
   const dataHandle = await directory.getFileHandle(`${id}.data`, { create: true });
   const writer = await dataHandle.createWritable();
@@ -136,7 +142,7 @@ export async function storeReceivedBoardFile(
 
 export async function getStoredBoardFile(boardId: string, fileId: string): Promise<{ record: StoredBoardFile; file: File }> {
   const directory = await getBoardDirectory(boardId);
-  const record = await readMetadata(directory, fileId);
+  const record = await readMetadata(directory, fileId, boardId);
   const handle = await directory.getFileHandle(`${fileId}.data`, { create: false });
   const stored = await handle.getFile();
   if (stored.size !== record.size) throw new Error("Stored file size does not match its manifest.");
@@ -154,7 +160,7 @@ export async function getStoredBoardFile(boardId: string, fileId: string): Promi
 
 export async function readStoredBoardChunk(boardId: string, fileId: string, chunkIndex: number): Promise<ArrayBuffer> {
   const directory = await getBoardDirectory(boardId);
-  const record = await readMetadata(directory, fileId);
+  const record = await readMetadata(directory, fileId, boardId);
   if (!Number.isSafeInteger(chunkIndex) || chunkIndex < 0 || chunkIndex >= record.chunkHashes.length) {
     throw new Error("Requested file chunk is outside the manifest.");
   }
@@ -168,7 +174,7 @@ export async function readStoredBoardChunk(boardId: string, fileId: string, chun
 
 export async function deleteStoredBoardFile(boardId: string, fileId: string) {
   const directory = await getBoardDirectory(boardId);
-  await readMetadata(directory, fileId);
+  await readMetadata(directory, fileId, boardId);
   await directory.removeEntry(`${fileId}.data`);
   await directory.removeEntry(`${fileId}.json`);
 }

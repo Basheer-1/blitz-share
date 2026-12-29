@@ -11,7 +11,7 @@ Add a second, independent transfer mode alongside Internet Sharing. Local Wi-Fi 
 3. Every participant opens that same local website and chooses a display name.
 4. Participants appear in a local participant list. No room code is created or entered.
 5. A host or participant selects one approved peer and starts a selective direct WebRTC connection.
-6. The sender chooses files. The existing encrypted, chunked DataChannel engine sends bytes directly; the receiver sees progress and saves completed files. Explicit per-file accept/decline is still to be added.
+6. The sender chooses files. The receiver explicitly accepts or declines each file offer before any file bytes are sent. Accepted files travel over the encrypted, chunked DataChannel; the receiver sees progress and saves completed files.
 7. The host can stop local sharing; the local session and temporary signaling state are cleared.
 
 ## Network architecture

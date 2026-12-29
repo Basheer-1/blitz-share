@@ -38,7 +38,11 @@ export default function LocalWifiPage() {
       .then((data) => setLocalHostReady(data?.service === "blitz-share-local-host"))
       .catch(() => setLocalHostReady(false))
       .finally(() => setCheckingHost(false));
-    return () => clientRef.current?.close();
+    return () => {
+      pendingOffersRef.current.forEach((item) => item.resolve(false));
+      transferManagerRef.current?.close();
+      clientRef.current?.close();
+    };
   }, []);
 
   const handleMessage = (message: LocalMessage) => {
@@ -227,7 +231,7 @@ export default function LocalWifiPage() {
                 <p className="mt-3 text-xs leading-5 text-slate-500">Share this link only with devices on the same Wi-Fi. The host must remain running.</p>
               </div>
             )}
-            {role === "participant" && <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 text-sm text-slate-300">You are connected to the local lobby. The host coordinates access; file transfer will use direct peer connections in the next stage.</div>}
+            {role === "participant" && <div className="rounded-2xl border border-white/10 bg-white/[0.03] p-4 text-sm text-slate-300">You are connected to the local lobby. Select an approved device below to open a direct encrypted file-transfer connection.</div>}
             {role === "host" && (
               <div className="rounded-2xl border border-white/10 bg-white/[0.025] p-5">
                 <div className="flex items-center justify-between"><h2 className="font-semibold">Join requests</h2><span className="text-xs text-slate-500">{pending.length} pending</span></div>

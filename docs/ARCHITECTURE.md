@@ -21,7 +21,7 @@ The Local Wi-Fi target is an equal-peer shared board, not a sender/receiver room
 4. Each browser stores file bytes and SHA-256 chunk manifests in its own board-specific OPFS directory. Browser quota and device availability apply.
 5. Browsers establish selective WebRTC DataChannels with local-only ICE. File bytes move directly between peers; the signaling service never receives file payloads. The local-board mode must not silently fall back to TURN or cloud file relay.
 6. The client attempts a second replica on another suitable online peer, subject to that peer's approval. Robust placement, acknowledgement, and repair are still incomplete.
-7. Catalogue updates use versioned records and deletion tombstones. The signaling process currently keeps this metadata in memory; browsers re-advertise verified local files after a service restart.
+7. Catalogue updates use versioned records and deletion tombstones. Live file/replica metadata remains in memory on the signaling process; browsers re-advertise verified local files after a restart. Each browser persists deletion tombstones in IndexedDB and restores them to the coordinator on reconnect to prevent stale copies from resurrecting deleted entries.
 
 ### Browser constraints
 
@@ -51,4 +51,4 @@ The feature branch contains an earlier prototype in `apps/local-host` that requi
 
 ## Release status
 
-The first distributed-board implementation is in the feature branch and `/local` now uses it. Typechecking and signaling integration tests are being run in CI. Real-device same-Wi-Fi WebRTC, cross-browser behavior, mobile lifecycle, durable catalogue persistence, robust replica repair, and 2/10/25/50-peer load tests remain outstanding. Do not treat this implementation as production-ready or deploy it to production before those gates pass.
+The distributed-board implementation is in the feature branch and `/local` now uses it. CI covers typechecking, lint, builds, and signaling integration tests. Per-browser deletion history is persisted in IndexedDB and restored on reconnect; the live catalogue itself is still reconstructed from online peers after a coordinator restart. Real-device same-Wi-Fi WebRTC, cross-browser behavior, mobile lifecycle, robust replica repair, and 2/10/25/50-peer load tests remain outstanding. Do not treat this implementation as production-ready or deploy it to production before those gates pass.

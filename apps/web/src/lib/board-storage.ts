@@ -229,7 +229,7 @@ export type StoredBoardTombstone = {
 
 type PersistedTombstone = StoredBoardTombstone & { key: string; boardId: string };
 const BOARD_STATE_DB = "blitz-share-board-state";
-const BOARD_STATE_VERSION = 1;
+const BOARD_STATE_VERSION = 2;
 
 function openBoardStateDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -238,6 +238,9 @@ function openBoardStateDb(): Promise<IDBDatabase> {
       const database = request.result;
       if (!database.objectStoreNames.contains("tombstones")) {
         database.createObjectStore("tombstones", { keyPath: "key" });
+      }
+      if (!database.objectStoreNames.contains("catalogue")) {
+        database.createObjectStore("catalogue", { keyPath: "key" });
       }
     };
     request.onsuccess = () => resolve(request.result);
@@ -262,10 +265,12 @@ export async function storeBoardTombstones(boardId: string, tombstones: StoredBo
   if (valid.length === 0) return;
   const database = await openBoardStateDb();
   try {
-    const transaction = database.transaction("tombstones", "readwrite");
+    const transaction = database.transaction(["tombstones", "catalogue"], "readwrite");
     const store = transaction.objectStore("tombstones");
+    const catalogue = transaction.objectStore("catalogue");
     for (const tombstone of valid) {
       const key = `${boardId}:${tombstone.fileId}`;
+      catalogue.delete(key);
       const request = store.get(key);
       request.onsuccess = () => {
         const existing = request.result as PersistedTombstone | undefined;
@@ -296,6 +301,84 @@ export async function listBoardTombstones(boardId: string): Promise<StoredBoardT
     });
     return values.filter((item) => item.boardId === boardId && isValidTombstone(item))
       .map(({ fileId, version, deletedAt, deletedBy }) => ({ fileId, version, deletedAt, deletedBy }))
+      .sort((a, b) => a.version - b.version);
+  } finally {
+    database.close();
+  }
+}
+
+
+export type StoredBoardCatalogueEntry = {
+  id: string;
+  name: string;
+  size: number;
+  mimeType: string;
+  sha256: string;
+  createdAt: number;
+  createdBy: string;
+  version: number;
+  replicaPeerIds: string[];
+};
+
+type PersistedCatalogueEntry = StoredBoardCatalogueEntry & { key: string; boardId: string };
+
+function isValidCatalogueEntry(value: unknown): value is StoredBoardCatalogueEntry {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const item = value as Partial<StoredBoardCatalogueEntry>;
+  return typeof item.id === "string" && UUID_PATTERN.test(item.id) &&
+    typeof item.name === "string" && item.name.length > 0 && item.name.length <= 255 &&
+    Number.isSafeInteger(item.size) && (item.size ?? -1) >= 0 &&
+    typeof item.mimeType === "string" && item.mimeType.length <= 127 &&
+    typeof item.sha256 === "string" && HASH_PATTERN.test(item.sha256) &&
+    Number.isSafeInteger(item.createdAt) && (item.createdAt ?? 0) > 0 &&
+    typeof item.createdBy === "string" && UUID_PATTERN.test(item.createdBy) &&
+    Number.isSafeInteger(item.version) && (item.version ?? 0) > 0 &&
+    Array.isArray(item.replicaPeerIds) &&
+    item.replicaPeerIds.every((peerId) => typeof peerId === "string" && UUID_PATTERN.test(peerId));
+}
+
+export async function storeBoardCatalogue(boardId: string, entries: StoredBoardCatalogueEntry[]) {
+  if (!BOARD_ID_PATTERN.test(boardId)) throw new Error("Invalid board identifier.");
+  const valid = entries.filter(isValidCatalogueEntry);
+  if (valid.length !== entries.length) throw new Error("Board catalogue metadata failed validation.");
+  if (valid.length === 0) return;
+  const database = await openBoardStateDb();
+  try {
+    const transaction = database.transaction("catalogue", "readwrite");
+    const store = transaction.objectStore("catalogue");
+    for (const entry of valid) {
+      const key = `${boardId}:${entry.id}`;
+      const request = store.get(key);
+      request.onsuccess = () => {
+        const existing = request.result as PersistedCatalogueEntry | undefined;
+        if (!existing || entry.version >= existing.version) {
+          store.put({ ...entry, boardId, key } satisfies PersistedCatalogueEntry);
+        }
+      };
+    }
+    await new Promise<void>((resolve, reject) => {
+      transaction.oncomplete = () => resolve();
+      transaction.onerror = () => reject(transaction.error ?? new Error("Could not persist the board catalogue."));
+      transaction.onabort = () => reject(transaction.error ?? new Error("Board catalogue transaction was aborted."));
+    });
+  } finally {
+    database.close();
+  }
+}
+
+export async function listBoardCatalogue(boardId: string): Promise<StoredBoardCatalogueEntry[]> {
+  if (!BOARD_ID_PATTERN.test(boardId)) throw new Error("Invalid board identifier.");
+  const database = await openBoardStateDb();
+  try {
+    const transaction = database.transaction("catalogue", "readonly");
+    const request = transaction.objectStore("catalogue").getAll();
+    const values = await new Promise<PersistedCatalogueEntry[]>((resolve, reject) => {
+      request.onsuccess = () => resolve(request.result as PersistedCatalogueEntry[]);
+      request.onerror = () => reject(request.error ?? new Error("Could not read the board catalogue."));
+    });
+    return values.filter((item) => item.boardId === boardId && isValidCatalogueEntry(item))
+      .map(({ id, name, size, mimeType, sha256, createdAt, createdBy, version, replicaPeerIds }) =>
+        ({ id, name, size, mimeType, sha256, createdAt, createdBy, version, replicaPeerIds }))
       .sort((a, b) => a.version - b.version);
   } finally {
     database.close();

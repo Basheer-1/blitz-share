@@ -38,3 +38,35 @@ jobs:
         run: npm run build:local
       - name: Build web application
         run: npm run build:web
+        env:
+          NEXT_PUBLIC_SIGNALING_URL: ws://127.0.0.1:4000
+      - name: Install Playwright
+        run: npm install --no-save --package-lock=false @playwright/test
+      - name: Install Chromium for browser tests
+        run: npx playwright install --with-deps chromium
+      - name: Start local board test services
+        run: |
+          NODE_ENV=production PORT=4000 ALLOWED_ORIGINS=http://127.0.0.1:3000 node apps/signaling/dist/server.js > /tmp/blitz-signaling.log 2>&1 &
+          NEXT_PUBLIC_SIGNALING_URL=ws://127.0.0.1:4000 PORT=3000 npm run start --workspace @blitz-share/web > /tmp/blitz-web.log 2>&1 &
+          for attempt in {1..60}; do
+            if curl -fsS http://127.0.0.1:4000/health >/dev/null && curl -fsS http://127.0.0.1:3000/local >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          cat /tmp/blitz-signaling.log
+          cat /tmp/blitz-web.log
+          exit 1
+      - name: Run two-peer browser integration test
+        run: npx playwright test
+      - name: Upload browser test diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: distributed-board-browser-test-results
+          path: |
+            test-results/
+            playwright-report/
+            /tmp/blitz-signaling.log
+            /tmp/blitz-web.log
+          if-no-files-found: ignore

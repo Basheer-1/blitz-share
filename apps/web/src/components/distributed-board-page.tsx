@@ -36,6 +36,7 @@ export default function DistributedBoardPage() {
   const clientRef = useRef<DistributedBoardClient | null>(null);
   const managerRef = useRef<BoardPeerManager | null>(null);
   const filesRef = useRef<BoardFileRecord[]>([]);
+  const boardIdRef = useRef("");
   const peersRef = useRef<BoardPeer[]>([]);
   const expectedRequestsRef = useRef(new Set<string>());
   const replicationAttemptsRef = useRef(new Set<string>());
@@ -78,11 +79,13 @@ export default function DistributedBoardPage() {
 
   const handleReceived = async (sourcePeerId: string, received: ReceivedFile) => {
     try {
+      const boardId = boardIdRef.current;
+      if (!boardId) throw new Error("The shared board is no longer active.");
       const fileId = received.boardFileId;
       if (!fileId) throw new Error("Received file is not associated with a board entry.");
       const expected = filesRef.current.find((file) => file.id === fileId);
       if (!expected) throw new Error("This file was removed from the shared board before the transfer completed.");
-      await storeReceivedBoardFile(invitation!.boardId, received, expected.sha256);
+      await storeReceivedBoardFile(boardId, received, expected.sha256);
       clientRef.current?.advertiseReplica(fileId);
       setStatus(`Verified and stored ${received.name}`);
     } catch (cause) {
@@ -126,7 +129,7 @@ export default function DistributedBoardPage() {
               }
               const remote = joinedFiles.find((item) => item.id === local.id);
               if (!remote) clientRef.current?.publishFile(local);
-              else if (!remote.replicaPeerIds.includes(peerId)) clientRef.current?.advertiseReplica(local.id);
+              else if (!remote.replicaPeerIds.includes(getPersistentPeerId())) clientRef.current?.advertiseReplica(local.id);
             }
           }).catch((cause) => setError(cause instanceof Error ? cause.message : "Could not inspect local board storage."));
         }
@@ -166,7 +169,7 @@ export default function DistributedBoardPage() {
         const tombstone = event.tombstone as { fileId?: string } | undefined;
         if (tombstone?.fileId) {
           updateFiles((current) => current.filter((item) => item.id !== tombstone.fileId));
-          if (invitation?.boardId) void deleteStoredBoardFile(invitation.boardId, tombstone.fileId).catch(() => undefined);
+          if (boardIdRef.current) void deleteStoredBoardFile(boardIdRef.current, tombstone.fileId).catch(() => undefined);
         }
         break;
       }
@@ -187,6 +190,7 @@ export default function DistributedBoardPage() {
       onStatus: setStatus,
       onError: setError
     });
+    boardIdRef.current = board.boardId;
     clientRef.current = client;
     const manager = new BoardPeerManager({
       boardId: board.boardId,
@@ -257,7 +261,7 @@ export default function DistributedBoardPage() {
           if (!replicationAttemptsRef.current.has(attemptKey)) {
             replicationAttemptsRef.current.add(attemptKey);
             void managerRef.current?.sendFile(target.id, target.name,
-              await getStoredBoardFile(invitation.boardId, stored.id).then((item) => item.file), stored.id)
+              await getStoredBoardFile(boardIdRef.current, stored.id).then((item) => item.file), stored.id)
               .catch((cause) => setError(cause instanceof Error ? cause.message : `Could not replicate ${stored.name}.`));
           }
         }
@@ -274,7 +278,7 @@ export default function DistributedBoardPage() {
     setError("");
     setBusyFiles((current) => current.includes(file.id) ? current : [...current, file.id]);
     try {
-      const local = await getStoredBoardFile(invitation!.boardId, file.id).catch(() => null);
+      const local = await getStoredBoardFile(boardIdRef.current, file.id).catch(() => null);
       if (local) {
         const url = URL.createObjectURL(local.file);
         const anchor = document.createElement("a");

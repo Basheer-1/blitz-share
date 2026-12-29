@@ -4,7 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft, Check, Copy, Download, File as FileIcon, FilePlus2,
-  HardDrive, Link2, LoaderCircle, Trash2, Users, Wifi, X
+  HardDrive, LoaderCircle, Trash2, Users, Wifi, X
 } from "lucide-react";
 import {
   createBoardInvitation, DistributedBoardClient, getBoardInviteUrl,
@@ -394,7 +394,7 @@ export default function DistributedBoardPage() {
             <div className="rounded-2xl border border-white/10 bg-white/[0.025] p-5">
               <div className="flex items-center justify-between"><h2 className="flex items-center gap-2 font-semibold"><Users size={16} /> Participants</h2><span className="text-xs text-slate-500">{peers.length + 1} connected</span></div>
               <div className="mt-3 flex items-center justify-between rounded-xl bg-black/20 p-3 text-sm"><span className="flex items-center gap-2"><span className="size-2 rounded-full bg-lime-300" />{name} (you)</span><span className="text-xs text-slate-500">Online</span></div>
-              {peers.map((peer) => <div key={peer.id} className="mt-2 flex items-center justify-between rounded-xl bg-black/20 p-3 text-sm"><span className="flex min-w-0 items-center gap-2 truncate"><span className="size-2 shrink-0 rounded-full bg-lime-300" />{peer.name}</span><span className="ml-2 flex shrink-0 items-center gap-1 text-xs text-slate-500"><HardDrive size={12} />{formatSize(peer.storageBytes)} free</span></div>)}
+              {peers.map((peer) => <div key={peer.id} className="mt-2 flex items-center justify-between rounded-xl bg-black/20 p-3 text-sm"><span className="flex min-w-0 items-center gap-2 truncate"><span className="size-2 shrink-0 rounded-full bg-lime-300" />{peer.name}</span><span className="ml-2 flex shrink-0 items-center gap-2 text-xs text-slate-500"><span>{peerStatuses[peer.id] ?? "Online"}</span><span className="flex items-center gap-1"><HardDrive size={12} />{formatSize(peer.storageBytes)} free</span></span></div>)}
             </div>
             <button onClick={disconnect} className="flex items-center gap-2 text-xs text-slate-500 hover:text-white"><X size={14} /> Leave shared board</button>
           </div>

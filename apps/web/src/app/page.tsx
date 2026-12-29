@@ -250,8 +250,11 @@ export default function Home() {
           <span className="grid size-10 place-items-center rounded-xl bg-lime-300 text-slate-950"><Zap size={22} fill="currentColor" /></span>
           <span className="text-lg font-semibold tracking-tight">blitz<span className="text-lime-300">share</span></span>
         </Link>
-        <div className="flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-slate-400">
-          <span className={`size-2 rounded-full ${status.includes("connected") || status.includes("Connected") ? "bg-lime-300" : "bg-slate-500"}`} /> {status}
+        <div className="flex items-center gap-3">
+          <Link href="/local" className="rounded-full border border-lime-300/25 bg-lime-300/[0.06] px-3 py-2 text-xs font-medium text-lime-200 hover:bg-lime-300/10">Local Wi-Fi</Link>
+          <div className="flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.03] px-3 py-1.5 text-xs text-slate-400">
+            <span className={`size-2 rounded-full ${status.includes("connected") || status.includes("Connected") ? "bg-lime-300" : "bg-slate-500"}`} /> {status}
+          </div>
         </div>
       </header>
 

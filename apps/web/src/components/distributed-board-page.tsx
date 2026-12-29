@@ -119,6 +119,11 @@ export default function DistributedBoardPage() {
     if (!boardId || peer.id === getPersistentPeerId() || !managerRef.current) return;
     try {
       const localFiles = await listStoredBoardFiles(boardId);
+      const localFileIds = new Set(localFiles.map((file) => file.id));
+      const staleClaims = filesRef.current
+        .filter((file) => file.replicaPeerIds.includes(getPersistentPeerId()) && !localFileIds.has(file.id))
+        .map((file) => ({ fileId: file.id, available: false }));
+      if (staleClaims.length) clientRef.current?.syncReplicas(staleClaims);
       for (const local of localFiles) {
         const published = filesRef.current.find((file) => file.id === local.id);
         if (!published || published.replicaPeerIds.length >= 2 ||
@@ -237,6 +242,12 @@ export default function DistributedBoardPage() {
       case "file-updated": {
         const file = event.file as BoardFileRecord | undefined;
         if (file?.id) {
+          for (const attempt of replicationAttemptsRef.current) {
+            const [attemptFileId, attemptPeerId] = attempt.split(":");
+            if (attemptFileId === file.id && !file.replicaPeerIds.includes(attemptPeerId)) {
+              replicationAttemptsRef.current.delete(attempt);
+            }
+          }
           updateFiles((current) => current.some((item) => item.id === file.id)
             ? current.map((item) => item.id === file.id ? file : item)
             : [...current, file]);
@@ -273,6 +284,10 @@ export default function DistributedBoardPage() {
         if (tombstone?.fileId && typeof tombstone.version === "number" &&
             typeof tombstone.deletedAt === "number" && typeof tombstone.deletedBy === "string") {
           updateFiles((current) => current.filter((item) => item.id !== tombstone.fileId));
+          for (const attempt of replicationAttemptsRef.current) {
+            if (attempt.startsWith(`${tombstone.fileId}:`)) replicationAttemptsRef.current.delete(attempt);
+          }
+          replicationInFlightRef.current.delete(tombstone.fileId);
           const boardId = boardIdRef.current;
           if (boardId) {
             void storeBoardTombstones(boardId, [tombstone as {

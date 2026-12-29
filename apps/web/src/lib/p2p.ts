@@ -129,7 +129,8 @@ type SessionOptions = {
   reconnectToken: string;
   receiverReconnectToken?: string;
   signalingUrl: string;
-  encryptionKey: CryptoKey;
+  encryptionKey: CryptoKey | null;
+  transferKeyValue?: string;
   onStatus: (status: string) => void;
   onProgress: (progress: TransferProgress | null) => void;
   onReceived: (file: ReceivedFile) => void;
@@ -238,6 +239,8 @@ export class P2PSession {
   private readonly maxReconnectAttempts = 3;
   private pendingResume: { transferId: string; offset: number; hashChain: string; resolve: () => void; reject: (error: Error) => void } | null = null;
   private heartbeatTimer: number | null = null;
+  private sessionKeyReady = false;
+  private transferReadyWaiters: Array<{ resolve: () => void; reject: (error: Error) => void }> = [];
 
   constructor(options: SessionOptions) {
     this.options = options;
@@ -373,7 +376,15 @@ export class P2PSession {
     channel.binaryType = "arraybuffer";
     channel.bufferedAmountLowThreshold = BUFFER_LIMIT / 2;
     channel.onopen = () => {
-      this.options.onStatus("Connected — ready to transfer");
+      if (this.options.role === "sender" && this.options.transferKeyValue) {
+        channel.send(JSON.stringify({ type: "session-key", key: this.options.transferKeyValue }));
+        this.options.onStatus("Connected — securing the receiver…");
+      } else if (this.options.encryptionKey) {
+        this.markTransferReady();
+        this.options.onStatus(this.options.role === "sender" ? "Connected — ready to transfer" : "Connected — ready to receive");
+      } else {
+        this.options.onStatus("Connected — waiting for sender security setup…");
+      }
       if (this.options.role === "receiver") void this.advertiseResumeCheckpoints();
     };
     channel.onclose = () => {
@@ -414,8 +425,20 @@ export class P2PSession {
     if (typeof data === "string") {
       let messageType: string | null = null;
       try {
-        const message = JSON.parse(data) as { type: string; transferId?: string; name?: string; size?: number; mimeType?: string; sha256Chain?: string; offset?: number; hashChain?: string; checkpoints?: unknown };
+        const message = JSON.parse(data) as { type: string; transferId?: string; name?: string; size?: number; mimeType?: string; sha256Chain?: string; offset?: number; hashChain?: string; checkpoints?: unknown; key?: string };
         messageType = message.type;
+        if (message.type === "session-key" && this.options.role === "receiver" && typeof message.key === "string") {
+          this.options.encryptionKey = await importTransferKey(message.key);
+          this.markTransferReady();
+          this.channel?.send(JSON.stringify({ type: "session-key-ready" }));
+          this.options.onStatus("Connected — ready to receive");
+          return;
+        }
+        if (message.type === "session-key-ready" && this.options.role === "sender") {
+          this.markTransferReady();
+          this.options.onStatus("Connected — ready to transfer");
+          return;
+        }
         if (message.type === "resume-offers" && this.options.role === "sender" && Array.isArray(message.checkpoints)) {
           const offers = message.checkpoints.filter((item): item is ResumeOffer => {
             if (!isRecord(item)) return false;
@@ -538,10 +561,12 @@ export class P2PSession {
     }
 
     if (!this.incoming || !this.receiveWriter) return;
+    const encryptionKey = this.options.encryptionKey;
+    if (!encryptionKey) throw new Error("The sender has not established the secure transfer key.");
     if (data.byteLength <= GCM_IV_SIZE + 16) throw new Error("Encrypted chunk is too small.");
     const iv = data.slice(0, GCM_IV_SIZE);
     const ciphertext = data.slice(GCM_IV_SIZE);
-    const plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, this.options.encryptionKey, ciphertext);
+    const plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, encryptionKey, ciphertext);
     if (this.incoming.received + plaintext.byteLength > this.incoming.size) {
       await this.discardIncoming();
       this.options.onProgress(null);
@@ -622,9 +647,36 @@ export class P2PSession {
     });
   }
 
+  private markTransferReady() {
+    this.sessionKeyReady = true;
+    for (const waiter of this.transferReadyWaiters.splice(0)) waiter.resolve();
+  }
+
+  private waitForTransferReady(timeoutMs = 120_000): Promise<void> {
+    if (this.sessionKeyReady && this.channel?.readyState === "open") return Promise.resolve();
+    if (this.closed) return Promise.reject(new Error("Session was disconnected."));
+    return new Promise<void>((resolve, reject) => {
+      let finish: () => void = () => undefined;
+      const timeout = window.setTimeout(() => {
+        this.transferReadyWaiters = this.transferReadyWaiters.filter((waiter) => waiter.resolve !== finish);
+        reject(new Error("No receiver connected in time. Keep the receiver page open and try again."));
+      }, timeoutMs);
+      finish = () => {
+        window.clearTimeout(timeout);
+        resolve();
+      };
+      this.transferReadyWaiters.push({
+        resolve: finish,
+        reject: (error) => { window.clearTimeout(timeout); reject(error); }
+      });
+    });
+  }
+
   async resumeFile(file: File, offer: ResumeOffer) {
     const channel = this.channel;
     if (!channel || channel.readyState !== "open") throw new Error("Wait until the other device is connected.");
+    const encryptionKey = this.options.encryptionKey;
+    if (!encryptionKey) throw new Error("The secure transfer key has not been established.");
     if (file.name !== offer.name || file.size !== offer.size || (file.type || "application/octet-stream") !== offer.mimeType) {
       throw new Error("Selected file metadata does not match the interrupted transfer.");
     }
@@ -658,7 +710,7 @@ export class P2PSession {
       const chunk = await file.slice(offset, offset + CHUNK_SIZE).arrayBuffer();
       hashChain = await updateHashChain(hashChain, chunk);
       const iv = crypto.getRandomValues(new Uint8Array(GCM_IV_SIZE));
-      const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, this.options.encryptionKey, chunk);
+      const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, encryptionKey, chunk);
       const frame = new Uint8Array(GCM_IV_SIZE + encrypted.byteLength);
       frame.set(iv, 0); frame.set(new Uint8Array(encrypted), GCM_IV_SIZE);
       channel.send(frame.buffer);
@@ -671,9 +723,16 @@ export class P2PSession {
   }
 
   async sendFiles(files: File[]) {
-    const channel = this.channel;
-    if (!channel || channel.readyState !== "open") throw new Error("Wait until the other device is connected.");
+    if (!files.length) throw new Error("Choose at least one file first.");
     this.transferCancelled = false;
+    if (!this.sessionKeyReady || this.channel?.readyState !== "open") {
+      this.options.onStatus("Waiting for receiver to join…");
+      await this.waitForTransferReady();
+    }
+    const channel = this.channel;
+    if (!channel || channel.readyState !== "open") throw new Error("The receiver disconnected before transfer started.");
+    const encryptionKey = this.options.encryptionKey;
+    if (!encryptionKey) throw new Error("The secure transfer key has not been established.");
     for (const file of files) {
       if (this.transferCancelled) throw new Error("Transfer cancelled.");
       let hashChain = new Uint8Array(32);
@@ -688,7 +747,7 @@ export class P2PSession {
         const chunk = await file.slice(offset, offset + CHUNK_SIZE).arrayBuffer();
         hashChain = await updateHashChain(hashChain, chunk);
         const iv = crypto.getRandomValues(new Uint8Array(GCM_IV_SIZE));
-        const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, this.options.encryptionKey, chunk);
+        const encrypted = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, encryptionKey, chunk);
         const frame = new Uint8Array(GCM_IV_SIZE + encrypted.byteLength);
         frame.set(iv, 0);
         frame.set(new Uint8Array(encrypted), GCM_IV_SIZE);
@@ -718,6 +777,7 @@ export class P2PSession {
 
   close() {
     this.closed = true;
+    for (const waiter of this.transferReadyWaiters.splice(0)) waiter.reject(new Error("Session disconnected."));
     if (this.reconnectTimer !== null) window.clearTimeout(this.reconnectTimer);
     this.reconnectTimer = null;
     this.transferCancelled = true;
@@ -734,8 +794,9 @@ export class P2PSession {
 }
 
 export function createRoomId() {
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  const bytes = crypto.getRandomValues(new Uint8Array(10));
+  return Array.from(bytes, (byte) => alphabet[byte % alphabet.length]).join("");
 }
 
 export function createReconnectToken() {

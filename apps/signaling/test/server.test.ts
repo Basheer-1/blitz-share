@@ -124,3 +124,38 @@ test("room roles are capability-bound and can rejoin within the reservation wind
   rejoined.socket.close();
   receiver.socket.close();
 });
+
+test("short room codes allow a receiver to claim its own reconnect capability", async () => {
+  const roomId = "B7K4N9Q2MX";
+  const senderToken = "s".repeat(43);
+  const receiverToken = "r".repeat(43);
+
+  const sender = await connectAndJoin({
+    type: "join", roomId, role: "sender", reconnectToken: senderToken
+  });
+  assert.deepEqual(sender.response, { type: "joined", peerCount: 1 });
+
+  const receiver = await connectAndJoin({
+    type: "join", roomId, role: "receiver", reconnectToken: receiverToken
+  });
+  assert.deepEqual(receiver.response, { type: "joined", peerCount: 2 });
+  assert.equal((await waitForMessage(sender.socket)).type, "peer-joined");
+
+  await expectRejected({
+    type: "join", roomId, role: "receiver", reconnectToken: "x".repeat(43)
+  });
+
+  const peerLeft = waitForMessage(receiver.socket);
+  sender.socket.close();
+  await once(sender.socket, "close");
+  assert.equal((await peerLeft).type, "peer-left");
+
+  const rejoined = await connectAndJoin({
+    type: "join", roomId, role: "sender", reconnectToken: senderToken
+  });
+  assert.deepEqual(rejoined.response, { type: "joined", peerCount: 2 });
+  assert.equal((await waitForMessage(receiver.socket)).type, "peer-joined");
+
+  rejoined.socket.close();
+  receiver.socket.close();
+});

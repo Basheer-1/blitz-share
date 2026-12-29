@@ -107,10 +107,10 @@ wss.on("connection", (socket) => {
       const tokenHash = createHash("sha256").update(reconnectToken).digest("hex");
       const reservation = room.reservations.get(roleKey);
       if (reservation && reservation.tokenHash !== tokenHash) { socket.close(1008, "Room role is reserved"); return; }
-      if (roleKey === "sender") {
+      if (roleKey === "sender" && data.receiverReconnectToken !== undefined) {
         const receiverToken = data.receiverReconnectToken;
         if (typeof receiverToken !== "string" || !TOKEN_PATTERN.test(receiverToken)) {
-          socket.close(1008, "Missing receiver invitation capability"); return;
+          socket.close(1008, "Invalid receiver invitation capability"); return;
         }
         const receiverHash = createHash("sha256").update(receiverToken).digest("hex");
         const receiverReservation = room.reservations.get("receiver");
@@ -118,8 +118,8 @@ wss.on("connection", (socket) => {
           socket.close(1008, "Receiver invitation does not match room"); return;
         }
         if (!receiverReservation) room.reservations.set("receiver", { tokenHash: receiverHash, disconnectedAt: null });
-      } else if (!reservation) {
-        socket.close(1008, "Room invitation is not initialized"); return;
+      } else if (roleKey === "receiver" && !reservation && !room.reservations.has("sender")) {
+        socket.close(1008, "Create the room on the sender first"); return;
       }
       if (reservation?.disconnectedAt !== null && reservation?.disconnectedAt !== undefined && now - reservation.disconnectedAt > RECONNECT_GRACE_MS) {
         socket.close(1008, "Reconnect window expired"); return;

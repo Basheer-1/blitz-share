@@ -8,15 +8,16 @@ Blitz Share is a browser-based file transfer project built around WebRTC DataCha
 
 ## Project principles
 
-- **Peer-to-peer by design:** the signaling server never receives file contents or the application encryption key.
+- **Peer-to-peer by design:** the signaling server never receives file contents or the application encryption key. In room-code mode, the sender transfers the key only over the DTLS-protected WebRTC DataChannel after the peers connect.
 - **Privacy first:** no central file storage, no analytics by default, and minimal signaling metadata.
-- **Secure transport:** WebRTC DTLS protects DataChannel traffic. Each chunk is additionally encrypted with AES-256-GCM; the application key is carried in the share URL fragment, not in signaling messages.
+- **Secure transport:** WebRTC DTLS protects DataChannel traffic. Each chunk is additionally encrypted with AES-256-GCM; in room-code mode, the application key is exchanged over the DTLS-protected DataChannel; legacy invite links keep it in the URL fragment, never in signaling messages.
 - **Integrity:** AES-GCM authenticates each chunk; a chained SHA-256 digest is checked across the completed transfer and used to verify a resumed source-file prefix.
 - **Honest networking:** direct connectivity depends on NAT/firewall conditions. TURN relaying may be required and can relay encrypted traffic.
 
 ## Current capabilities
 
-- Direct-link rooms with separate sender and receiver reconnect capabilities.
+- Short, human-readable room codes with sender/receiver reconnect capabilities.
+- Sender-side queued sends: select files and start sending before the receiver joins; transfer begins automatically once the secure channel is ready.
 - WebRTC DataChannel transfer with chunking, backpressure, progress, multi-file support, and cancellation.
 - AES-256-GCM encryption per chunk with a fresh random IV.
 - OPFS disk-backed receive staging and save-to-device flow.

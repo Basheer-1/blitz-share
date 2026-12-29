@@ -3,8 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
-  ArrowLeft, Check, Copy, Download, File as FileIcon, FilePlus2,
-  HardDrive, LoaderCircle, Trash2, Users, Wifi, X
+  ArrowLeft, Download, File as FileIcon, FilePlus2, LoaderCircle, Trash2, Wifi
 } from "lucide-react";
 import {
   ANONYMOUS_DROP_ID, ANONYMOUS_DROP_TOKEN, DistributedBoardClient,
@@ -40,12 +39,8 @@ export default function DistributedBoardPage() {
   const boardIdRef = useRef("");
   const peersRef = useRef<BoardPeer[]>([]);
   const expectedRequestsRef = useRef(new Set<string>());
-  const pendingOfferRef = useRef<PendingOffer | null>(null);
   const replicationAttemptsRef = useRef(new Set<string>());
   const replicationInFlightRef = useRef(new Set<string>());
-  const [invitation, setInvitation] = useState<ReturnType<typeof readBoardInvitation>>(null);
-  const [inviteUrl, setInviteUrl] = useState("");
-  const [name, setName] = useState("");
   const [peerId, setPeerId] = useState("");
   const [peers, setPeers] = useState<BoardPeer[]>([]);
   const [files, setFiles] = useState<BoardFileRecord[]>([]);
@@ -54,19 +49,14 @@ export default function DistributedBoardPage() {
   const [error, setError] = useState("");
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState("");
-  const [copied, setCopied] = useState(false);
-  const [pendingOffer, setPendingOffer] = useState<PendingOffer | null>(null);
   const [peerStatuses, setPeerStatuses] = useState<Record<string, string>>({});
   const [busyFiles, setBusyFiles] = useState<string[]>([]);
 
   useEffect(() => {
-    setInvitation(null);
     setPeerId(getPersistentPeerId());
-    setName("Device");
     return () => {
       managerRef.current?.close();
       clientRef.current?.close();
-      pendingOfferRef.current?.resolve(false);
     };
   }, []);
 
@@ -91,8 +81,7 @@ export default function DistributedBoardPage() {
       if (!expected) throw new Error("This file was removed from the shared board before the transfer completed.");
       await storeReceivedBoardFile(boardId, received, expected.sha256);
       clientRef.current?.advertiseReplica(fileId);
-      setStatus(`Verified and stored ${received.name}`);
-      window.setTimeout(() => { for (const peer of peersRef.current) void replicateToPeer(peer); }, 1_200);
+      setStatus(`Downloaded ${received.name}`);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not store the received board file.");
     } finally {
@@ -101,17 +90,12 @@ export default function DistributedBoardPage() {
     void sourcePeerId;
   };
 
-  const askToAccept = (sourcePeerId: string, offer: IncomingFileOffer) => {
-    const peerName = peersRef.current.find((peer) => peer.id === sourcePeerId)?.name ?? "Another participant";
+  const askToAccept = (_sourcePeerId: string, offer: IncomingFileOffer) => {
     if (offer.fileId && expectedRequestsRef.current.has(offer.fileId)) {
       expectedRequestsRef.current.delete(offer.fileId);
       return Promise.resolve(true);
     }
-    return new Promise<boolean>((resolve) => {
-      const pending = { id: crypto.randomUUID(), peerName, offer, resolve };
-      pendingOfferRef.current = pending;
-      setPendingOffer(pending);
-    });
+    return Promise.resolve(false);
   };
 
   const replicateToPeer = async (peer: BoardPeer) => {
@@ -243,8 +227,7 @@ export default function DistributedBoardPage() {
         const peer = event.peer as BoardPeer | undefined;
         if (peer?.id) {
           setPeers((current) => current.some((item) => item.id === peer.id) ? current : [...current, peer]);
-          setStatus(`${peer.name} joined the board`);
-          window.setTimeout(() => { void replicateToPeer(peer); }, 700);
+          setStatus("A device connected");
         }
         break;
       }
@@ -273,7 +256,6 @@ export default function DistributedBoardPage() {
           const boardId = boardIdRef.current;
           if (boardId) void storeBoardCatalogue(boardId, [file]).catch((cause) =>
             setError(cause instanceof Error ? cause.message : "Could not persist board catalogue metadata."));
-          window.setTimeout(() => { for (const peer of peersRef.current) void replicateToPeer(peer); }, 900);
         }
         break;
       }
@@ -386,7 +368,6 @@ export default function DistributedBoardPage() {
     clientRef.current = null;
     setPeers([]);
     setFiles([]);
-    setInviteUrl("");
     setStatus("Disconnected");
   };
 
@@ -410,8 +391,7 @@ export default function DistributedBoardPage() {
         storedFiles.push(await storeBoardFile(boardId, file));
       }
       client.publishFiles(storedFiles);
-      setUploadProgress(`Published ${storedFiles.length} file(s) · attempting verified second copies…`);
-      window.setTimeout(() => { for (const peer of peersRef.current) void replicateToPeer(peer); }, 800);
+      setUploadProgress(`Added ${storedFiles.length} file(s) to the drop.`);
       window.setTimeout(() => setUploadProgress(""), 2_500);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not upload these files to the board.");
@@ -457,16 +437,7 @@ export default function DistributedBoardPage() {
     clientRef.current.removeFile(file.id);
   };
 
-  const resolveOffer = (accepted: boolean) => {
-    pendingOfferRef.current?.resolve(accepted);
-    pendingOfferRef.current = null;
-    setPendingOffer(null);
-  };
-
   const isConnected = connected;
-  const onlineReplicaCount = (file: BoardFileRecord) =>
-    file.replicaPeerIds.filter((id) => id === peerId || peers.some((peer) => peer.id === id)).length;
-
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-5xl flex-col px-5 py-7 sm:px-8">
       <header className="flex items-center justify-between border-b border-white/10 pb-6">
@@ -512,25 +483,11 @@ export default function DistributedBoardPage() {
               )}
             </div>
 
-            <div className="rounded-2xl border border-white/10 bg-white/[0.025] p-5">
-              <div className="flex items-center justify-between"><h2 className="flex items-center gap-2 font-semibold"><Users size={16} /> Participants</h2><span className="text-xs text-slate-500">{peers.length + 1} connected</span></div>
-              <div className="mt-3 flex items-center justify-between rounded-xl bg-black/20 p-3 text-sm"><span className="flex items-center gap-2"><span className="size-2 rounded-full bg-lime-300" />{name} (you)</span><span className="text-xs text-slate-500">Online</span></div>
-              {peers.map((peer) => <div key={peer.id} className="mt-2 flex items-center justify-between rounded-xl bg-black/20 p-3 text-sm"><span className="flex min-w-0 items-center gap-2 truncate"><span className="size-2 shrink-0 rounded-full bg-lime-300" />{peer.name}</span><span className="ml-2 flex shrink-0 items-center gap-2 text-xs text-slate-500"><span>{peerStatuses[peer.id] ?? "Online"}</span><span className="flex items-center gap-1"><HardDrive size={12} />{formatSize(peer.storageBytes)} free</span></span></div>)}
-            </div>
-            <button onClick={disconnect} className="flex items-center gap-2 text-xs text-slate-500 hover:text-white"><X size={14} /> Leave shared board</button>
           </div>
         )}
 
-        {pendingOffer && <div className="fixed inset-0 z-50 grid place-items-center bg-black/70 p-5">
-          <div className="w-full max-w-md rounded-2xl border border-white/10 bg-slate-950 p-6 shadow-2xl">
-            <h2 className="text-lg font-semibold">Store a shared copy?</h2>
-            <p className="mt-2 text-sm leading-6 text-slate-400">{pendingOffer.peerName} wants to store <span className="text-white">{pendingOffer.offer.name}</span> on your device ({formatSize(pendingOffer.offer.size)}). Your browser storage quota applies.</p>
-            <div className="mt-5 flex gap-3"><button onClick={() => resolveOffer(true)} className="flex-1 rounded-xl bg-lime-300 px-4 py-3 text-sm font-semibold text-slate-950"><Check className="mr-2 inline" size={15} />Accept</button><button onClick={() => resolveOffer(false)} className="flex-1 rounded-xl border border-white/10 px-4 py-3 text-sm text-slate-300">Decline</button></div>
-          </div>
-        </div>}
-
         {error && <div role="alert" className="mt-5 rounded-xl border border-red-400/20 bg-red-400/[0.06] px-4 py-3 text-sm text-red-200">{error}</div>}
-        <div className="mt-8 rounded-xl border border-amber-300/15 bg-amber-300/[0.04] p-4 text-xs leading-5 text-amber-100/80">Files stay in browser-local storage and move directly between peers when a direct connection succeeds. Replication needs another participant to accept storage. If every device holding a file goes offline, it is temporarily unavailable. The board catalogue is coordinated by the signaling service; file contents are not uploaded there.</div>
+        <div className="mt-8 rounded-xl border border-amber-300/15 bg-amber-300/[0.04] p-4 text-xs leading-5 text-amber-100/80">File contents stay in browser-local storage and transfer directly between devices. The drop automatically clears after 10 minutes without activity, or 10 minutes after everyone disconnects.</div>
       </section>
     </main>
   );

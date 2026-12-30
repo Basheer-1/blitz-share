@@ -76,7 +76,7 @@ export async function createZipBlob(entries: ZipEntry[]): Promise<Blob> {
     lv.setUint16(26, nameBytes.length, true);
     lv.setUint16(28, 0, true);
     local.set(nameBytes, 30);
-    localParts.push(local.buffer, data);
+    localParts.push(local.buffer as ArrayBuffer, data);
     localOffset += local.byteLength + size;
 
     const central = new Uint8Array(46 + nameBytes.length);
@@ -99,7 +99,7 @@ export async function createZipBlob(entries: ZipEntry[]): Promise<Blob> {
     cv.setUint32(38, 0, true);
     cv.setUint32(42, localOffset - local.byteLength - size, true);
     central.set(nameBytes, 46);
-    centralParts.push(central.buffer);
+    centralParts.push(central.buffer as ArrayBuffer);
     centralSize += central.byteLength;
   }
 
@@ -116,5 +116,5 @@ export async function createZipBlob(entries: ZipEntry[]): Promise<Blob> {
   ev.setUint32(12, centralSize, true);
   ev.setUint32(16, localOffset, true);
   ev.setUint16(20, 0, true);
-  return new Blob([...localParts, ...centralParts, end.buffer], { type: "application/zip" });
+  return new Blob([...localParts, ...centralParts, end.buffer as ArrayBuffer], { type: "application/zip" });
 }

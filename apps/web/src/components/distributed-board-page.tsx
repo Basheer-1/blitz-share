@@ -386,6 +386,7 @@ export default function DistributedBoardPage() {
     if (!selected?.length) return;
     setUploading(true);
     setError("");
+    let activityTimer: number | null = null;
     try {
       // Android/iOS may suspend the WebSocket while the native file picker is open.
       // Rejoin before touching the signaling socket or storing/publishing the files.
@@ -395,12 +396,13 @@ export default function DistributedBoardPage() {
       if (!boardId || !client?.isConnected()) {
         throw new Error("Could not reconnect to the local drop. Please try uploading again.");
       }
+
       client.activity();
-    const activityTimer = window.setInterval(() => {
-      try { client.activity(); } catch { /* The socket may close while the file is being stored. */ }
-    }, 60_000);
-    const batch = Array.from(selected);
-    try {
+      activityTimer = window.setInterval(() => {
+        try { client.activity(); } catch { /* The socket may close while the file is being stored. */ }
+      }, 60_000);
+
+      const batch = Array.from(selected);
       const storedFiles = [];
       for (let index = 0; index < batch.length; index += 1) {
         const file = batch[index];
@@ -412,10 +414,8 @@ export default function DistributedBoardPage() {
       window.setTimeout(() => setUploadProgress(""), 2_500);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not upload these files to the board.");
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not upload these files to the board.");
     } finally {
-      window.clearInterval(activityTimer);
+      if (activityTimer !== null) window.clearInterval(activityTimer);
       setUploading(false);
     }
   };

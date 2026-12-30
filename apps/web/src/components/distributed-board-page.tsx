@@ -404,6 +404,7 @@ export default function DistributedBoardPage() {
             throw new Error(`"${item.name}" is unavailable because no online device has a verified copy.`);
           }
           const received = waitForBulkFile(item);
+          void received.catch(() => undefined);
           expectedRequestsRef.current.add(item.id);
           await managerRef.current.requestFile(source.id, source.name, item.id);
           await received;

@@ -269,7 +269,6 @@ export default function DistributedBoardPage() {
   };
 
   useEffect(() => {
-    let cancelled = false;
     const warmupTimer = window.setInterval(() => {
       void warmSignalingService().catch(() => undefined);
     }, 8 * 60_000);
@@ -278,7 +277,6 @@ export default function DistributedBoardPage() {
     void warmSignalingService().catch(() => undefined);
     void connect().catch(() => undefined);
     return () => {
-      cancelled = true;
       window.clearInterval(warmupTimer);
     };
     // This is a one-time automatic connection on page entry.
@@ -299,7 +297,9 @@ export default function DistributedBoardPage() {
 
     const attempt = (async () => {
       setError("");
-      setConnected(false);
+      // Keep the upload input mounted while a native mobile picker is returning.
+      // The old socket is replaced below; the status still shows reconnection.
+      if (!force) setConnected(false);
       setStatus("Connecting to local drop…");
       // Warm-up is deliberately non-blocking; the WebSocket can connect immediately.
       void warmSignalingService().catch(() => undefined);

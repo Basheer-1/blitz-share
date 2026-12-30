@@ -17,7 +17,7 @@ import {
   storeReceivedBoardFile, prepareBoardFile
 } from "@/lib/board-storage";
 import { createZipBlob } from "@/lib/zip";
-import type { IncomingFileOffer, ReceivedFile, ResumeOffer, TransferProgress } from "@/lib/p2p";
+import { listReceiveCheckpoints, type IncomingFileOffer, type ReceivedFile, type ResumeOffer, type TransferProgress } from "@/lib/p2p";
 
 const formatSize = (bytes: number) => {
   if (bytes < 1024) return `${bytes} B`;
@@ -339,6 +339,23 @@ export default function DistributedBoardPage() {
             ...current.filter((item) => item.peerId !== sourcePeerId),
             ...offers.map((offer) => ({ peerId: sourcePeerId, offer }))
           ]);
+          const sourcePeer = peersRef.current.find((peer) => peer.id === sourcePeerId);
+          for (const offer of offers) {
+            const boardFile = filesRef.current.find((file) =>
+              file.name === offer.name && file.size === offer.size && file.mimeType === offer.mimeType
+            );
+            if (!boardFile || !sourcePeer) continue;
+            void (async () => {
+              const activeSource = managerRef.current?.getSourceFile(boardFile.id);
+              const storedSource = activeSource ? null : await getStoredBoardFile(boardIdRef.current, boardFile.id);
+              const sourceFile = activeSource ?? storedSource?.file;
+              if (!sourceFile || !managerRef.current) throw new Error("Original source file is unavailable for resume.");
+              await managerRef.current.resumeFile(sourcePeer.id, sourcePeer.name, sourceFile, offer);
+              setResumeOffers((current) => current.filter((item) =>
+                !(item.peerId === sourcePeerId && item.offer.transferId === offer.transferId)
+              ));
+            })().catch((cause) => setError(cause instanceof Error ? cause.message : `Could not resume ${offer.name}.`));
+          }
         },
         onReceived: (id, file) => { void handleReceived(id, file); },
         onIncomingOffer: askToAccept,
@@ -537,6 +554,16 @@ export default function DistributedBoardPage() {
     void received.catch(() => undefined);
     expectedRequestsRef.current.add(file.id);
     try {
+      const checkpoints = await listReceiveCheckpoints().catch(() => []);
+      const checkpointExists = checkpoints.some((item) =>
+        item.name === file.name && item.size === file.size && item.mimeType === file.mimeType
+      );
+      if (checkpointExists) {
+        // Establish the peer channel first. The receiver advertises its durable
+        // checkpoint and the source automatically resumes from the verified offset.
+        await managerRef.current.connectToPeer(source.id, source.name);
+        return;
+      }
       await managerRef.current.requestFile(source.id, source.name, file.id);
       await received;
     } catch (cause) {

@@ -270,17 +270,18 @@ export class DistributedBoardClient {
 
   private startHeartbeat() {
     if (this.heartbeatTimer !== null) window.clearInterval(this.heartbeatTimer);
+    // Mobile networks and browser WebViews can expire idle WebSockets quickly.
+    // Keep the signaling channel active with a tiny, synchronous heartbeat;
+    // storage estimation is deliberately excluded from this time-critical path.
     this.heartbeatTimer = window.setInterval(() => {
-      if (!this.joined || this.socket?.readyState !== WebSocket.OPEN) return;
-      void navigator.storage.estimate().then((estimate) => {
-        if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify({
-          type: "heartbeat",
-          storageBytes: Math.max(0, Math.floor((estimate.quota ?? 0) - (estimate.usage ?? 0)))
-        }));
-      }).catch(() => {
-        if (this.socket?.readyState === WebSocket.OPEN) this.socket.send(JSON.stringify({ type: "heartbeat", storageBytes: 0 }));
-      });
-    }, 20_000);
+      const socket = this.socket;
+      if (!this.joined || socket?.readyState !== WebSocket.OPEN) return;
+      try {
+        socket.send(JSON.stringify({ type: "heartbeat", storageBytes: 0 }));
+      } catch {
+        // The close handler and resume probe will recover a dropped connection.
+      }
+    }, 5_000);
   }
 
   private send(message: Record<string, unknown>) {

@@ -105,6 +105,31 @@ function getBoardSignalingUrl() {
   return url.toString();
 }
 
+let signalingWarmup: Promise<void> | null = null;
+let signalingWarmAt = 0;
+
+/** Wake and keep Render's free signaling instance warm before a user enters Local Wi-Fi. */
+export function warmSignalingService(): Promise<void> {
+  if (Date.now() - signalingWarmAt < 7 * 60_000) return Promise.resolve();
+  if (signalingWarmup) return signalingWarmup;
+  const configured = process.env.NEXT_PUBLIC_SIGNALING_URL;
+  if (!configured) return Promise.reject(new Error("Signaling server is not configured."));
+  const healthUrl = new URL(configured);
+  if (healthUrl.protocol === "wss:") healthUrl.protocol = "https:";
+  else if (healthUrl.protocol === "ws:") healthUrl.protocol = "http:";
+  healthUrl.pathname = "/health";
+  healthUrl.search = "";
+  healthUrl.hash = "";
+  signalingWarmup = fetch(healthUrl.toString(), { cache: "no-store", credentials: "omit", mode: "no-cors" })
+    .then(() => {
+      // no-cors avoids requiring a public CORS policy on the tiny health endpoint;
+      // the completed opaque GET is enough to confirm the wake-up request was sent.
+      signalingWarmAt = Date.now();
+    })
+    .finally(() => { signalingWarmup = null; });
+  return signalingWarmup;
+}
+
 export class DistributedBoardClient {
   private socket: WebSocket | null = null;
   private heartbeatTimer: number | null = null;

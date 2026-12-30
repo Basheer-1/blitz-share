@@ -47,8 +47,6 @@ export default function DistributedBoardPage() {
   const [uploadProgress, setUploadProgress] = useState("");
   const [busyFiles, setBusyFiles] = useState<string[]>([]);
   const [downloadingAll, setDownloadingAll] = useState(false);
-  const lastForcedReconnectAtRef = useRef(0);
-  const filePickerOpenedAtRef = useRef(0);
 
   useEffect(() => {
     setPeerId(getPersistentPeerId());
@@ -286,16 +284,10 @@ export default function DistributedBoardPage() {
 
   const connect = async (force = false): Promise<void> => {
     if (connectionPromiseRef.current) return connectionPromiseRef.current;
-    if (force && Date.now() - lastForcedReconnectAtRef.current < 5_000 && clientRef.current?.isConnected()) {
-      setConnected(true);
-      return;
-    }
     if (!force && clientRef.current?.isConnected()) {
       setConnected(true);
       return;
     }
-    if (force) lastForcedReconnectAtRef.current = Date.now();
-
     const attempt = (async () => {
       setError("");
       // Keep the upload input mounted while a native mobile picker is returning.
@@ -369,6 +361,17 @@ export default function DistributedBoardPage() {
 
   useEffect(() => {
     let wasHidden = false;
+    const verifyOnResume = async () => {
+      const current = clientRef.current;
+      if (!current) {
+        if (!connectionPromiseRef.current) await connect().catch(() => undefined);
+        return;
+      }
+      // A readyState=OPEN socket may still be dead on the server after Android
+      // suspends Chrome. Verify with an acknowledged heartbeat before reconnecting.
+      const alive = await current.verifyConnection();
+      if (!alive && !connectionPromiseRef.current) await connect(true).catch(() => undefined);
+    };
     const onVisibilityChange = () => {
       if (document.visibilityState === "hidden") {
         wasHidden = true;
@@ -376,19 +379,13 @@ export default function DistributedBoardPage() {
       }
       if (document.visibilityState === "visible" && wasHidden) {
         wasHidden = false;
-        // A mobile file picker can leave a half-open WebSocket behind. Force a
-        // new server-side join instead of trusting readyState === OPEN.
-        void connect(true).catch(() => undefined);
+        void verifyOnResume();
       }
     };
     const onFocus = () => {
-      if (!clientRef.current?.isConnected() && !connectionPromiseRef.current) {
-        void connect().catch(() => undefined);
-      }
+      if (!clientRef.current || !clientRef.current.isConnected()) void verifyOnResume();
     };
-    const onOnline = () => {
-      if (!clientRef.current?.isConnected()) void connect(true).catch(() => undefined);
-    };
+    const onOnline = () => { void verifyOnResume(); };
     document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("focus", onFocus);
     window.addEventListener("online", onOnline);
@@ -401,19 +398,17 @@ export default function DistributedBoardPage() {
   }, []);
 
 
-  const uploadFiles = async (selected: File[] | null, fromFilePicker = false) => {
+  const uploadFiles = async (selected: File[] | null) => {
     if (!selected?.length) return;
     setUploading(true);
     setError("");
     let activityTimer: number | null = null;
     try {
-      // Android/iOS may suspend the WebSocket while the native file picker is open.
-      // Rejoin before touching the signaling socket or storing/publishing the files.
-      const resumedAfterPicker = fromFilePicker &&
-        lastForcedReconnectAtRef.current >= filePickerOpenedAtRef.current &&
-        clientRef.current?.isConnected();
-      if (fromFilePicker && !resumedAfterPicker) await connect(true);
-      else if (!clientRef.current?.isConnected()) await connect();
+      // Check the actual server-side session. Keep a healthy socket; reconnect only
+      // if its heartbeat is not acknowledged (common after mobile picker suspension).
+      const previousClient = clientRef.current;
+      const alive = previousClient ? await previousClient.verifyConnection() : false;
+      if (!alive) await connect(Boolean(previousClient));
       const boardId = boardIdRef.current;
       const client = clientRef.current;
       if (!boardId || !client?.isConnected()) {
@@ -602,7 +597,7 @@ export default function DistributedBoardPage() {
                 </button>
                 <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-lime-300 px-4 py-2.5 text-xs font-semibold text-slate-950">
                   <FilePlus2 size={15} /> Upload files
-                  <input type="file" multiple className="sr-only" disabled={uploading} onClick={() => { filePickerOpenedAtRef.current = Date.now(); }} onChange={(event) => { const list = event.currentTarget.files ? Array.from(event.currentTarget.files) : []; event.currentTarget.value = ""; void uploadFiles(list, true); }} />
+                  <input type="file" multiple className="sr-only" disabled={uploading} onChange={(event) => { const list = event.currentTarget.files ? Array.from(event.currentTarget.files) : []; event.currentTarget.value = ""; void uploadFiles(list); }} />
                 </label>
                 </div>
               </div>

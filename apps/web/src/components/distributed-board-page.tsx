@@ -35,6 +35,7 @@ export default function DistributedBoardPage() {
   const expectedRequestsRef = useRef(new Set<string>());
   const lastActivitySignalRef = useRef(0);
   const bulkReceiversRef = useRef(new Map<string, (file: File) => void>());
+  const bulkPromisesRef = useRef(new Map<string, Promise<File>>());
   const [peerId, setPeerId] = useState("");
   const [peers, setPeers] = useState<BoardPeer[]>([]);
   const [files, setFiles] = useState<BoardFileRecord[]>([]);
@@ -390,17 +391,26 @@ export default function DistributedBoardPage() {
     }
   };
 
-  const waitForBulkFile = (file: BoardFileRecord): Promise<File> => new Promise((resolve, reject) => {
-    const timeout = window.setTimeout(() => {
-      bulkReceiversRef.current.delete(file.id);
-      expectedRequestsRef.current.delete(file.id);
-      reject(new Error(`Timed out while downloading ${file.name}.`));
-    }, 45_000);
-    bulkReceiversRef.current.set(file.id, (received) => {
-      window.clearTimeout(timeout);
-      resolve(received);
+  const waitForBulkFile = (file: BoardFileRecord): Promise<File> => {
+    const existing = bulkPromisesRef.current.get(file.id);
+    if (existing) return existing;
+    const promise = new Promise<File>((resolve, reject) => {
+      const timeout = window.setTimeout(() => {
+        bulkReceiversRef.current.delete(file.id);
+        bulkPromisesRef.current.delete(file.id);
+        expectedRequestsRef.current.delete(file.id);
+        reject(new Error(`Timed out while downloading ${file.name}.`));
+      }, 180_000);
+      bulkReceiversRef.current.set(file.id, (received) => {
+        window.clearTimeout(timeout);
+        bulkReceiversRef.current.delete(file.id);
+        bulkPromisesRef.current.delete(file.id);
+        resolve(received);
+      });
     });
-  });
+    bulkPromisesRef.current.set(file.id, promise);
+    return promise;
+  };
 
   const replicatingRef = useRef(new Set<string>());
 
@@ -446,8 +456,10 @@ export default function DistributedBoardPage() {
           }
           const received = waitForBulkFile(item);
           void received.catch(() => undefined);
-          expectedRequestsRef.current.add(item.id);
-          await managerRef.current.requestFile(source.id, source.name, item.id);
+          if (!replicatingRef.current.has(item.id)) {
+            expectedRequestsRef.current.add(item.id);
+            await managerRef.current.requestFile(source.id, source.name, item.id);
+          }
           await received;
           local = await getStoredBoardFile(boardIdRef.current, item.id);
         }
@@ -466,7 +478,10 @@ export default function DistributedBoardPage() {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not create the ZIP archive.");
     } finally {
-      for (const item of files) bulkReceiversRef.current.delete(item.id);
+      for (const item of files) {
+        bulkReceiversRef.current.delete(item.id);
+        bulkPromisesRef.current.delete(item.id);
+      }
       setDownloadingAll(false);
     }
   };

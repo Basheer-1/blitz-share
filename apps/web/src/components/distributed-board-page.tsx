@@ -585,10 +585,12 @@ export default function DistributedBoardPage() {
         <h1 className="text-4xl font-semibold tracking-tight sm:text-5xl">Drop files. <span className="text-lime-300">Share instantly.</span></h1>
         <p className="mt-4 max-w-2xl text-sm leading-6 text-slate-400">Devices on the same public network automatically see this drop. Upload, download, or delete files — no accounts, names, rooms, or invitations.</p>
 
-        {!isConnected ? (
-          <div className="mt-8 rounded-3xl border border-white/10 bg-white/[0.025] p-8 text-center text-sm text-slate-400">Connecting to your local network drop…</div>
-        ) : (
-          <div className="mt-8 space-y-5">
+        {!isConnected && (
+          <div className="mt-5 rounded-xl border border-amber-300/20 bg-amber-300/[0.05] px-4 py-3 text-sm text-amber-100/90">
+            Reconnecting to the local drop… Your selected file will be kept and uploaded when the connection returns.
+          </div>
+        )}
+        <div className="mt-8 space-y-5">
             <div className="rounded-2xl border border-dashed border-white/15 bg-white/[0.025] p-5" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); void uploadFiles(Array.from(event.dataTransfer.files)); }}>
               <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">Shared drop</h2><p className="mt-1 text-xs text-slate-500">Anyone on this network can add, download, or remove files.</p></div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -621,8 +623,7 @@ export default function DistributedBoardPage() {
               )}
             </div>
 
-          </div>
-        )}
+        </div>
 
         {error && <div role="alert" className="mt-5 rounded-xl border border-red-400/20 bg-red-400/[0.06] px-4 py-3 text-sm text-red-200">{error}</div>}
         <div className="mt-8 rounded-xl border border-amber-300/15 bg-amber-300/[0.04] p-4 text-xs leading-5 text-amber-100/80">File contents stay in browser-local storage and transfer directly between devices. Files remain while at least one device is connected. After the last device leaves, the drop clears in 10 minutes.</div>

@@ -473,7 +473,7 @@ export class P2PSession {
     const now = Date.now();
     if (progress === null || force || progress.sent >= progress.total || now - this.lastProgressAt >= 200) {
       this.lastProgressAt = now;
-      this.reportProgress(progress);
+      this.options.onProgress(progress);
     }
   }
 

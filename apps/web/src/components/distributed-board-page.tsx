@@ -76,15 +76,21 @@ export default function DistributedBoardPage() {
       await storeReceivedBoardFile(boardId, received, expected.sha256);
       clientRef.current?.advertiseReplica(fileId);
       const saved = await getStoredBoardFile(boardId, fileId);
-      const downloadUrl = URL.createObjectURL(saved.file);
-      const anchor = document.createElement("a");
-      anchor.href = downloadUrl;
-      anchor.download = saved.record.name;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 60_000);
-      setStatus(`Downloaded ${received.name}`);
+      const bulkReceiver = bulkReceiversRef.current.get(fileId);
+      if (bulkReceiver) {
+        bulkReceiversRef.current.delete(fileId);
+        bulkReceiver(saved.file);
+      } else {
+        const downloadUrl = URL.createObjectURL(saved.file);
+        const anchor = document.createElement("a");
+        anchor.href = downloadUrl;
+        anchor.download = saved.record.name;
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 60_000);
+        setStatus(`Downloaded ${received.name}`);
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not store the received board file.");
     } finally {
@@ -382,8 +388,9 @@ export default function DistributedBoardPage() {
   const waitForBulkFile = (file: BoardFileRecord): Promise<File> => new Promise((resolve, reject) => {
     const timeout = window.setTimeout(() => {
       bulkReceiversRef.current.delete(file.id);
+      expectedRequestsRef.current.delete(file.id);
       reject(new Error(`Timed out while downloading ${file.name}.`));
-    }, 180_000);
+    }, 45_000);
     bulkReceiversRef.current.set(file.id, (received) => {
       window.clearTimeout(timeout);
       resolve(received);
@@ -399,7 +406,6 @@ export default function DistributedBoardPage() {
     try {
       for (let index = 0; index < files.length; index += 1) {
         const item = files[index];
-        setUploadProgress(`Preparing ZIP ${index + 1}/${files.length}: ${item.name}`);
         let local = await getStoredBoardFile(boardIdRef.current, item.id).catch(() => null);
         if (!local) {
           const source = peersRef.current.find((peer) => peer.id !== peerId && item.replicaPeerIds.includes(peer.id));
@@ -415,7 +421,6 @@ export default function DistributedBoardPage() {
         }
         entries.push({ name: local.record.name, file: local.file });
       }
-      setUploadProgress("Building ZIP archive…");
       const archive = await createZipBlob(entries);
       const url = URL.createObjectURL(archive);
       const anchor = document.createElement("a");
@@ -426,10 +431,8 @@ export default function DistributedBoardPage() {
       anchor.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
       setStatus(`Downloaded ${entries.length} files as ZIP`);
-      setUploadProgress("");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not create the ZIP archive.");
-      setUploadProgress("");
     } finally {
       for (const item of files) bulkReceiversRef.current.delete(item.id);
       setDownloadingAll(false);
@@ -463,7 +466,7 @@ export default function DistributedBoardPage() {
               <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">Shared drop</h2><p className="mt-1 text-xs text-slate-500">Anyone on this network can add, download, or remove files.</p></div>
                 <div className="flex flex-wrap items-center gap-2">
                 <button type="button" onClick={() => void downloadAll()} disabled={!files.length || downloadingAll} className="inline-flex items-center gap-2 rounded-xl border border-white/10 px-4 py-2.5 text-xs font-semibold text-slate-200 hover:bg-white/5 disabled:opacity-40">
-                  {downloadingAll ? <LoaderCircle size={15} className="animate-spin" /> : <Archive size={15} />} Download all
+                  <Archive size={15} /> Download all
                 </button>
                 <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-lime-300 px-4 py-2.5 text-xs font-semibold text-slate-950">
                   <FilePlus2 size={15} /> Upload files

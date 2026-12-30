@@ -28,7 +28,7 @@ function dosTimestamp(date: Date): { time: number; day: number } {
 }
 
 function uniqueName(rawName: string, used: Set<string>): string {
-  const clean = rawName.replace(/[\\/\\u0000-\\u001f]/g, "_").slice(0, 240) || "file";
+  const clean = rawName.replaceAll("/", "_").replaceAll("\\", "_").replace(/[\x00-\x1f]/g, "_").slice(0, 240) || "file";
   if (!used.has(clean.toLowerCase())) {
     used.add(clean.toLowerCase());
     return clean;

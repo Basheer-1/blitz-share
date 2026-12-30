@@ -120,9 +120,10 @@ export function warmSignalingService(): Promise<void> {
   healthUrl.pathname = "/health";
   healthUrl.search = "";
   healthUrl.hash = "";
-  signalingWarmup = fetch(healthUrl.toString(), { cache: "no-store", credentials: "omit" })
-    .then((response) => {
-      if (!response.ok) throw new Error(`Signaling service health check failed (HTTP ${response.status}).`);
+  signalingWarmup = fetch(healthUrl.toString(), { cache: "no-store", credentials: "omit", mode: "no-cors" })
+    .then(() => {
+      // no-cors avoids requiring a public CORS policy on the tiny health endpoint;
+      // the completed opaque GET is enough to confirm the wake-up request was sent.
       signalingWarmAt = Date.now();
     })
     .finally(() => { signalingWarmup = null; });

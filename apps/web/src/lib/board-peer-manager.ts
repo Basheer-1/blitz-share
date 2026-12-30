@@ -30,14 +30,16 @@ export class BoardPeerManager {
   private readonly localPeerId = getPersistentPeerId();
   private readonly sessions = new Map<string, P2PSession>();
   private readonly names = new Map<string, string>();
-  private readonly initiated = new Set<string>();\n  private readonly sourceFiles = new Map<string, File>();
+  private readonly initiated = new Set<string>();
+  private readonly sourceFiles = new Map<string, File>();
 
   constructor(private readonly options: {
     boardId: string;
     boardToken: string;
     client: DistributedBoardClient;
     onStatus: (peerId: string, status: string) => void;
-    onProgress: (peerId: string, progress: TransferProgress | null) => void;\n    onResumeOffers?: (peerId: string, offers: ResumeOffer[]) => void;
+    onProgress: (peerId: string, progress: TransferProgress | null) => void;
+    onResumeOffers?: (peerId: string, offers: ResumeOffer[]) => void;
     onReceived: (peerId: string, file: ReceivedFile) => void;
     onIncomingOffer: (peerId: string, offer: IncomingFileOffer) => Promise<boolean>;
     onError: (message: string) => void;

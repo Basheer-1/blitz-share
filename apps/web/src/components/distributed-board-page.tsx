@@ -48,6 +48,7 @@ export default function DistributedBoardPage() {
   const [busyFiles, setBusyFiles] = useState<string[]>([]);
   const [downloadingAll, setDownloadingAll] = useState(false);
   const lastForcedReconnectAtRef = useRef(0);
+  const filePickerOpenedAtRef = useRef(0);
 
   useEffect(() => {
     setPeerId(getPersistentPeerId());
@@ -408,7 +409,10 @@ export default function DistributedBoardPage() {
     try {
       // Android/iOS may suspend the WebSocket while the native file picker is open.
       // Rejoin before touching the signaling socket or storing/publishing the files.
-      if (fromFilePicker) await connect(true);
+      const resumedAfterPicker = fromFilePicker &&
+        lastForcedReconnectAtRef.current >= filePickerOpenedAtRef.current &&
+        clientRef.current?.isConnected();
+      if (fromFilePicker && !resumedAfterPicker) await connect(true);
       else if (!clientRef.current?.isConnected()) await connect();
       const boardId = boardIdRef.current;
       const client = clientRef.current;
@@ -598,7 +602,7 @@ export default function DistributedBoardPage() {
                 </button>
                 <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-lime-300 px-4 py-2.5 text-xs font-semibold text-slate-950">
                   <FilePlus2 size={15} /> Upload files
-                  <input type="file" multiple className="sr-only" disabled={uploading} onChange={(event) => { const list = event.currentTarget.files ? Array.from(event.currentTarget.files) : []; event.currentTarget.value = ""; void uploadFiles(list, true); }} />
+                  <input type="file" multiple className="sr-only" disabled={uploading} onClick={() => { filePickerOpenedAtRef.current = Date.now(); }} onChange={(event) => { const list = event.currentTarget.files ? Array.from(event.currentTarget.files) : []; event.currentTarget.value = ""; void uploadFiles(list, true); }} />
                 </label>
                 </div>
               </div>

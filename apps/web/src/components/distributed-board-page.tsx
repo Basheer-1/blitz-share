@@ -550,9 +550,6 @@ export default function DistributedBoardPage() {
     );
     if (!source) return;
     replicatingRef.current.add(file.id);
-    const received = waitForBulkFile(file);
-    void received.catch(() => undefined);
-    expectedRequestsRef.current.add(file.id);
     try {
       const checkpoints = await listReceiveCheckpoints().catch(() => []);
       const checkpointExists = checkpoints.some((item) =>
@@ -564,6 +561,9 @@ export default function DistributedBoardPage() {
         await managerRef.current.connectToPeer(source.id, source.name);
         return;
       }
+      const received = waitForBulkFile(file);
+      void received.catch(() => undefined);
+      expectedRequestsRef.current.add(file.id);
       await managerRef.current.requestFile(source.id, source.name, file.id);
       await received;
     } catch (cause) {
@@ -620,26 +620,6 @@ export default function DistributedBoardPage() {
         bulkPromisesRef.current.delete(item.id);
       }
       setDownloadingAll(false);
-    }
-  };
-
-  const resumeBoardTransfer = async (sourcePeerId: string, offer: ResumeOffer) => {
-    const sourcePeer = peersRef.current.find((peer) => peer.id === sourcePeerId);
-    const boardFile = filesRef.current.find((file) =>
-      file.name === offer.name && file.size === offer.size && file.mimeType === offer.mimeType
-    );
-    if (!sourcePeer || !boardFile || !managerRef.current) {
-      setError(`The original local copy of “${offer.name}” is not available on this device.`);
-      return;
-    }
-    try {
-      const stored = await getStoredBoardFile(boardIdRef.current, boardFile.id);
-      await managerRef.current.resumeFile(sourcePeer.id, sourcePeer.name, stored.file, offer);
-      setResumeOffers((current) => current.filter((item) =>
-        !(item.peerId === sourcePeerId && item.offer.transferId === offer.transferId)
-      ));
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : `Could not resume ${offer.name}.`);
     }
   };
 
@@ -727,15 +707,12 @@ export default function DistributedBoardPage() {
 
         {resumeOffers.length > 0 && (
           <div className="mt-5 rounded-xl border border-amber-300/20 bg-amber-300/[0.04] p-4">
-            <p className="text-sm font-semibold text-amber-100">Interrupted transfers</p>
-            <p className="mt-1 text-xs text-slate-400">Verified receiver checkpoints are available. Resume sends only the remaining data.</p>
+            <p className="text-sm font-semibold text-amber-100">Resuming interrupted transfers</p>
+            <p className="mt-1 text-xs text-slate-400">A verified checkpoint was found. The transfer will continue from the saved position automatically.</p>
             {resumeOffers.map(({ peerId: sourcePeerId, offer }) => (
-              <div key={`${sourcePeerId}:${offer.transferId}`} className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-white/10 px-3 py-3">
-                <div className="min-w-0">
-                  <p className="truncate text-sm font-medium">{offer.name}</p>
-                  <p className="mt-1 text-xs text-slate-500">{formatSize(offer.committedOffset)} of {formatSize(offer.size)} saved</p>
-                </div>
-                <button onClick={() => void resumeBoardTransfer(sourcePeerId, offer)} className="shrink-0 rounded-lg bg-lime-300 px-3 py-2 text-xs font-semibold text-slate-950">Resume</button>
+              <div key={`${sourcePeerId}:${offer.transferId}`} className="mt-3 rounded-lg border border-white/10 px-3 py-3">
+                <p className="truncate text-sm font-medium">{offer.name}</p>
+                <p className="mt-1 text-xs text-slate-500">{formatSize(offer.committedOffset)} of {formatSize(offer.size)} already received</p>
               </div>
             ))}
           </div>

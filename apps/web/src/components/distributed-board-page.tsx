@@ -547,7 +547,7 @@ export default function DistributedBoardPage() {
         )}
 
         {error && <div role="alert" className="mt-5 rounded-xl border border-red-400/20 bg-red-400/[0.06] px-4 py-3 text-sm text-red-200">{error}</div>}
-        <div className="mt-8 rounded-xl border border-amber-300/15 bg-amber-300/[0.04] p-4 text-xs leading-5 text-amber-100/80">File contents stay in browser-local storage and transfer directly between devices. The drop clears as soon as everyone leaves, or after 10 minutes without activity.</div>
+        <div className="mt-8 rounded-xl border border-amber-300/15 bg-amber-300/[0.04] p-4 text-xs leading-5 text-amber-100/80">File contents stay in browser-local storage and transfer directly between devices. Files remain while at least one device is connected. After the last device leaves, the drop clears in 10 minutes.</div>
       </section>
     </main>
   );

@@ -113,8 +113,6 @@ export async function storeBoardFile(boardId: string, file: File, fileId = crypt
     }
   }
   const id = fileId;
-  const dataHandle = await directory.getFileHandle(`${id}.data`, { create: true });
-  const writer = await dataHandle.createWritable();
   if (prepared && (prepared.id !== id || prepared.boardId !== boardId || prepared.name !== file.name ||
       prepared.size !== file.size || prepared.mimeType !== (file.type || "application/octet-stream") ||
       prepared.hashAlgorithm !== "sha256-chunk-manifest-v1" || prepared.chunkSize !== CHUNK_SIZE ||
@@ -122,6 +120,14 @@ export async function storeBoardFile(boardId: string, file: File, fileId = crypt
       prepared.chunkHashes.some((hash) => !HASH_PATTERN.test(hash)) || !HASH_PATTERN.test(prepared.sha256))) {
     throw new Error("Prepared file metadata does not match the selected source file.");
   }
+  if (prepared) {
+    const preparedManifest = JSON.stringify({ size: file.size, chunkSize: CHUNK_SIZE, chunkHashes: prepared.chunkHashes });
+    if (await sha256(new TextEncoder().encode(preparedManifest)) !== prepared.sha256) {
+      throw new Error("Prepared file manifest failed integrity verification.");
+    }
+  }
+  const dataHandle = await directory.getFileHandle(`${id}.data`, { create: true });
+  const writer = await dataHandle.createWritable();
   const chunkHashes: string[] = prepared ? [...prepared.chunkHashes] : [];
   try {
     for (let offset = 0; offset < file.size; offset += CHUNK_SIZE) {

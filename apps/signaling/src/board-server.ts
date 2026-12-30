@@ -219,8 +219,18 @@ export function attachBoardSignaling(server: WebSocketServer) {
           fail(socket, "Invalid board invitation");
           return;
         }
-        if (board.peers.has(peerId)) { fail(socket, "This peer is already connected"); return; }
-        if (board.peers.size >= MAX_PEERS_PER_BOARD) { fail(socket, "Board participant limit reached", 1013); return; }
+        // A page refresh or mobile file picker can leave the previous TCP
+        // socket alive briefly. The persistent peer ID represents the same
+        // browser device, so atomically replace its old socket instead of
+        // rejecting the new session and forcing several client retries.
+        const previousPeer = board.peers.get(peerId);
+        if (!previousPeer && board.peers.size >= MAX_PEERS_PER_BOARD) {
+          fail(socket, "Board participant limit reached", 1013);
+          return;
+        }
+        if (previousPeer && previousPeer.socket !== socket) {
+          previousPeer.socket.close(4001, "Replaced by a newer connection");
+        }
 
         const peer: BoardPeer = {
           id: peerId, name: name.trim(), socket, joinedAt: now, lastSeenAt: now, storageBytes

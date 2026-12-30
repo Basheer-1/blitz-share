@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
-  ArrowLeft, Download, File as FileIcon, FilePlus2, LoaderCircle, Trash2, Wifi
+  ArrowLeft, Download, File as FileIcon, FilePlus2, LoaderCircle, Trash2, Wifi, Archive
 } from "lucide-react";
 import {
   ANONYMOUS_DROP_ID, ANONYMOUS_DROP_TOKEN, DistributedBoardClient,
@@ -16,6 +16,7 @@ import {
   listStoredBoardFiles, storeBoardCatalogue, storeBoardFile, storeBoardTombstones,
   storeReceivedBoardFile
 } from "@/lib/board-storage";
+import { createZipBlob } from "@/lib/zip";
 import type { IncomingFileOffer, ReceivedFile } from "@/lib/p2p";
 
 const formatSize = (bytes: number) => {
@@ -33,6 +34,7 @@ export default function DistributedBoardPage() {
   const peersRef = useRef<BoardPeer[]>([]);
   const expectedRequestsRef = useRef(new Set<string>());
   const lastActivitySignalRef = useRef(0);
+  const bulkReceiversRef = useRef(new Map<string, (file: File) => void>());
   const [peerId, setPeerId] = useState("");
   const [peers, setPeers] = useState<BoardPeer[]>([]);
   const [files, setFiles] = useState<BoardFileRecord[]>([]);
@@ -42,6 +44,7 @@ export default function DistributedBoardPage() {
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState("");
   const [busyFiles, setBusyFiles] = useState<string[]>([]);
+  const [downloadingAll, setDownloadingAll] = useState(false);
 
   useEffect(() => {
     setPeerId(getPersistentPeerId());

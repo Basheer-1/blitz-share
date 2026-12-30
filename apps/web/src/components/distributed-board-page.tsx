@@ -178,6 +178,10 @@ export default function DistributedBoardPage() {
             }
             clientRef.current?.syncReplicas(replicaUpdates);
             clientRef.current?.publishFiles(filesToPublish);
+            // Replicate each newly joined device's missing files while an online source still exists.
+            for (const remote of restoredFiles) {
+              if (!localFileIds.has(remote.id)) void replicateFileIfNeeded(remote);
+            }
           })().catch((cause) => setError(cause instanceof Error ? cause.message : "Could not reconcile durable board metadata."));
         }
         setStatus("Connected to local drop");
@@ -216,6 +220,7 @@ export default function DistributedBoardPage() {
           const boardId = boardIdRef.current;
           if (boardId) void storeBoardCatalogue(boardId, [file]).catch((cause) =>
             setError(cause instanceof Error ? cause.message : "Could not persist board catalogue metadata."));
+          void replicateFileIfNeeded(file);
         }
         break;
       }
@@ -396,6 +401,33 @@ export default function DistributedBoardPage() {
       resolve(received);
     });
   });
+
+  const replicatingRef = useRef(new Set<string>());
+
+  const replicateFileIfNeeded = async (file: BoardFileRecord) => {
+    if (replicatingRef.current.has(file.id)) return;
+    const boardId = boardIdRef.current;
+    if (!boardId || !managerRef.current) return;
+    const local = await getStoredBoardFile(boardId, file.id).catch(() => null);
+    if (local) return;
+    const source = peersRef.current.find((peer) =>
+      peer.id !== peerId && file.replicaPeerIds.includes(peer.id)
+    );
+    if (!source) return;
+    replicatingRef.current.add(file.id);
+    const received = waitForBulkFile(file);
+    expectedRequestsRef.current.add(file.id);
+    try {
+      await managerRef.current.requestFile(source.id, source.name, file.id);
+      await received;
+    } catch (cause) {
+      bulkReceiversRef.current.delete(file.id);
+      expectedRequestsRef.current.delete(file.id);
+      setError(cause instanceof Error ? cause.message : `Could not replicate ${file.name} to this device.`);
+    } finally {
+      replicatingRef.current.delete(file.id);
+    }
+  };
 
   const downloadAll = async () => {
     if (!files.length || downloadingAll) return;

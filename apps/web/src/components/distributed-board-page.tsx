@@ -28,6 +28,7 @@ const formatSize = (bytes: number) => {
 
 export default function DistributedBoardPage() {
   const clientRef = useRef<DistributedBoardClient | null>(null);
+  const connectionPromiseRef = useRef<Promise<void> | null>(null);
   const managerRef = useRef<BoardPeerManager | null>(null);
   const filesRef = useRef<BoardFileRecord[]>([]);
   const boardIdRef = useRef("");
@@ -287,71 +288,121 @@ export default function DistributedBoardPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const connect = async () => {
-    setError("");
-    setStatus("Connecting to local drop…");
-    const client = new DistributedBoardClient({
-      boardId: ANONYMOUS_DROP_ID,
-      boardToken: ANONYMOUS_DROP_TOKEN,
-      dropMode: true,
-      name: "Device",
-      onEvent: handleBoardEvent,
-      onStatus: (value) => {
-        setStatus(value);
-        if (value.startsWith("Local drop connection closed")) setConnected(false);
-      },
-      onError: setError
-    });
-    boardIdRef.current = ANONYMOUS_DROP_ID;
-    clientRef.current = client;
-    const manager = new BoardPeerManager({
-      boardId: ANONYMOUS_DROP_ID,
-      boardToken: ANONYMOUS_DROP_TOKEN,
-      client,
-      onStatus: () => undefined,
-      onProgress: () => {
-        const now = Date.now();
-        if (now - lastActivitySignalRef.current >= 30_000) {
-          lastActivitySignalRef.current = now;
-          try { client.activity(); } catch { /* The signaling socket may close during a transfer. */ }
-        }
-      },
-      onReceived: (id, file) => { void handleReceived(id, file); },
-      onIncomingOffer: askToAccept,
-      onError: setError
-    });
-    managerRef.current = manager;
-    try {
-      await client.connect();
+  const connect = async (): Promise<void> => {
+    if (clientRef.current?.isConnected()) {
       setConnected(true);
-      setPeerId(getPersistentPeerId());
-    } catch (cause) {
+      return;
+    }
+    if (connectionPromiseRef.current) return connectionPromiseRef.current;
+
+    const attempt = (async () => {
+      setError("");
       setConnected(false);
-      manager.close();
-      client.close();
-      managerRef.current = null;
-      clientRef.current = null;
-      setError(cause instanceof Error ? cause.message : "Could not connect to the local drop.");
+      setStatus("Preparing local drop…");
+      await warmSignalingService().catch(() => undefined);
+
+      // A mobile browser may suspend the page while its file picker is open.
+      // Replace any stale socket/peer manager before attempting to rejoin.
+      managerRef.current?.close();
+      clientRef.current?.close();
+
+      const client = new DistributedBoardClient({
+        boardId: ANONYMOUS_DROP_ID,
+        boardToken: ANONYMOUS_DROP_TOKEN,
+        dropMode: true,
+        name: "Device",
+        onEvent: handleBoardEvent,
+        onStatus: (value) => {
+          setStatus(value);
+          if (value.startsWith("Local drop connection closed")) setConnected(false);
+        },
+        onError: setError
+      });
+      boardIdRef.current = ANONYMOUS_DROP_ID;
+      clientRef.current = client;
+      const manager = new BoardPeerManager({
+        boardId: ANONYMOUS_DROP_ID,
+        boardToken: ANONYMOUS_DROP_TOKEN,
+        client,
+        onStatus: () => undefined,
+        onProgress: () => {
+          const now = Date.now();
+          if (now - lastActivitySignalRef.current >= 30_000) {
+            lastActivitySignalRef.current = now;
+            try { client.activity(); } catch { /* The signaling socket may close during a transfer. */ }
+          }
+        },
+        onReceived: (id, file) => { void handleReceived(id, file); },
+        onIncomingOffer: askToAccept,
+        onError: setError
+      });
+      managerRef.current = manager;
+      try {
+        await client.connect();
+        if (clientRef.current !== client) return;
+        setConnected(true);
+        setPeerId(getPersistentPeerId());
+      } catch (cause) {
+        setConnected(false);
+        manager.close();
+        client.close();
+        if (clientRef.current === client) {
+          managerRef.current = null;
+          clientRef.current = null;
+        }
+        setError(cause instanceof Error ? cause.message : "Could not connect to the local drop.");
+        throw cause;
+      }
+    })();
+
+    connectionPromiseRef.current = attempt;
+    try {
+      await attempt;
+    } finally {
+      if (connectionPromiseRef.current === attempt) connectionPromiseRef.current = null;
     }
   };
+
+  useEffect(() => {
+    const reconnectIfNeeded = () => {
+      if (document.visibilityState === "visible" && !clientRef.current?.isConnected()) {
+        void connect().catch(() => undefined);
+      }
+    };
+    document.addEventListener("visibilitychange", reconnectIfNeeded);
+    window.addEventListener("focus", reconnectIfNeeded);
+    window.addEventListener("online", reconnectIfNeeded);
+    return () => {
+      document.removeEventListener("visibilitychange", reconnectIfNeeded);
+      window.removeEventListener("focus", reconnectIfNeeded);
+      window.removeEventListener("online", reconnectIfNeeded);
+    };
+    // Reconnect only when the page returns to the foreground or network comes back.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
 
   const uploadFiles = async (selected: File[] | null) => {
     if (!selected?.length) return;
-    const boardId = boardIdRef.current;
-    const client = clientRef.current;
-    if (!boardId || !client) {
-      setError("Reconnect to the local drop before uploading files.");
-      return;
-    }
     setUploading(true);
     setError("");
-    client.activity();
-    const activityTimer = window.setInterval(() => {
-      try { client.activity(); } catch { /* The socket may close while the file is being stored. */ }
-    }, 60_000);
-    const batch = Array.from(selected);
+    let activityTimer: number | null = null;
     try {
+      // Android/iOS may suspend the WebSocket while the native file picker is open.
+      // Rejoin before touching the signaling socket or storing/publishing the files.
+      if (!clientRef.current?.isConnected()) await connect();
+      const boardId = boardIdRef.current;
+      const client = clientRef.current;
+      if (!boardId || !client?.isConnected()) {
+        throw new Error("Could not reconnect to the local drop. Please try uploading again.");
+      }
+
+      client.activity();
+      activityTimer = window.setInterval(() => {
+        try { client.activity(); } catch { /* The socket may close while the file is being stored. */ }
+      }, 60_000);
+
+      const batch = Array.from(selected);
       const storedFiles = [];
       for (let index = 0; index < batch.length; index += 1) {
         const file = batch[index];
@@ -364,7 +415,7 @@ export default function DistributedBoardPage() {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not upload these files to the board.");
     } finally {
-      window.clearInterval(activityTimer);
+      if (activityTimer !== null) window.clearInterval(activityTimer);
       setUploading(false);
     }
   };

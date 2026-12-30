@@ -148,6 +148,10 @@ export class DistributedBoardClient {
     }
   ) {}
 
+  isConnected(): boolean {
+    return this.joined && this.socket?.readyState === WebSocket.OPEN;
+  }
+
   async connect(): Promise<void> {
     if (!this.options.dropMode && (!BOARD_PATTERN.test(this.options.boardId) || !TOKEN_PATTERN.test(this.options.boardToken))) {
       throw new Error("This board invitation is invalid.");

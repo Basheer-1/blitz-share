@@ -123,13 +123,44 @@ export class DistributedBoardClient {
     }
   ) {}
 
-  connect(): Promise<void> {
+  async connect(): Promise<void> {
     if (!this.options.dropMode && (!BOARD_PATTERN.test(this.options.boardId) || !TOKEN_PATTERN.test(this.options.boardToken))) {
-      return Promise.reject(new Error("This board invitation is invalid."));
+      throw new Error("This board invitation is invalid.");
     }
     if (!this.options.dropMode && (!this.options.name.trim() || this.options.name.length > 48)) {
-      return Promise.reject(new Error("Choose a display name up to 48 characters."));
+      throw new Error("Choose a display name up to 48 characters.");
     }
+
+    // Render's free instance can sleep between visits. A single WebSocket attempt
+    // may race the instance waking up, so retry transient connection failures.
+    const delays = [1_000, 2_000, 4_000, 6_000, 8_000];
+    let lastError: Error | null = null;
+    for (let attempt = 0; attempt <= delays.length; attempt += 1) {
+      if (this.closed) throw new Error("Connection cancelled.");
+      this.options.onStatus(
+        attempt === 0
+          ? "Connecting to local drop…"
+          : `Waking local drop service · retry ${attempt}/${delays.length}…`
+      );
+      try {
+        await this.connectOnce();
+        return;
+      } catch (cause) {
+        lastError = cause instanceof Error ? cause : new Error("Could not connect to the local drop.");
+        const message = lastError.message.toLowerCase();
+        const permanent = message.includes("invalid") ||
+          message.includes("reserved") ||
+          message.includes("full") ||
+          message.includes("policy") ||
+          message.includes("identify this network");
+        if (permanent || attempt === delays.length) break;
+        await new Promise<void>((resolve) => window.setTimeout(resolve, delays[attempt]));
+      }
+    }
+    throw lastError ?? new Error("Could not connect to the local drop.");
+  }
+
+  private connectOnce(): Promise<void> {
     const socket = new WebSocket(getBoardSignalingUrl());
     this.socket = socket;
     return new Promise((resolve, reject) => {
@@ -186,12 +217,11 @@ export class DistributedBoardClient {
         this.options.onEvent(event);
       };
       socket.onerror = () => {
-        const error = new Error(this.options.dropMode ? "Could not reach the local drop service." : "Could not reach the board signaling service.");
-        this.options.onError(error.message);
         if (!settled) {
           settled = true;
           window.clearTimeout(timeout);
-          reject(error);
+          socket.close();
+          reject(new Error(this.options.dropMode ? "Could not reach the local drop service." : "Could not reach the board signaling service."));
         }
       };
       socket.onclose = (event) => {

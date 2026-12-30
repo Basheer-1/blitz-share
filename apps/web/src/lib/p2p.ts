@@ -248,7 +248,7 @@ export class P2PSession {
   private heartbeatTimer: number | null = null;
   private sessionKeyReady = false;
   private transferReadyWaiters: Array<{ resolve: () => void; reject: (error: Error) => void }> = [];
-  private iceServersReady: Promise<void> = Promise.resolve();
+  private iceServersReady: Promise<void> = Promise.resolve();\n  private lastProgressAt = 0;
 
   constructor(options: SessionOptions) {
     this.options = options;
@@ -469,6 +469,14 @@ export class P2PSession {
     this.pendingCandidates = [];
   }
 
+  private reportProgress(progress: TransferProgress | null, force = false) {
+    const now = Date.now();
+    if (progress === null || force || progress.sent >= progress.total || now - this.lastProgressAt >= 200) {
+      this.lastProgressAt = now;
+      this.reportProgress(progress);
+    }
+  }
+
   private attachChannel(channel: RTCDataChannel) {
     this.channel = channel;
     channel.binaryType = "arraybuffer";
@@ -483,7 +491,7 @@ export class P2PSession {
       } else {
         this.options.onStatus("Connected — waiting for sender security setup…");
       }
-      if (this.options.role === "receiver") void this.advertiseResumeCheckpoints();
+      if (this.options.role === "receiver" || this.options.bidirectional) void this.advertiseResumeCheckpoints();
     };
     channel.onclose = () => {
       if (this.channel !== channel) return;
@@ -498,7 +506,7 @@ export class P2PSession {
         .then(() => this.handleData(event.data))
         .catch(() => {
           void this.discardIncoming();
-          this.options.onProgress(null);
+          this.reportProgress(null);
           this.options.onError("Could not decrypt incoming data. The transfer was discarded.");
         });
     };
@@ -611,7 +619,7 @@ export class P2PSession {
           };
           this.channel?.send(JSON.stringify({ type: "resume-ready", transferId: checkpoint.transferId,
             offset: checkpoint.committedOffset, hashChain: checkpoint.hashChain }));
-          this.options.onProgress({ fileName: checkpoint.name, sent: checkpoint.committedOffset, total: checkpoint.size, direction: "receiving" });
+          this.reportProgress({ fileName: checkpoint.name, sent: checkpoint.committedOffset, total: checkpoint.size, direction: "receiving" });
           this.options.onStatus("Verified checkpoint restored — resuming transfer");
           return;
         }
@@ -651,7 +659,7 @@ export class P2PSession {
           this.transferCancelled = true;
           this.rejectBufferWait?.(new Error("Transfer cancelled by the other device."));
           await this.discardIncoming();
-          this.options.onProgress(null);
+          this.reportProgress(null);
           this.options.onStatus("Transfer cancelled by sender");
           return;
         }
@@ -681,12 +689,12 @@ export class P2PSession {
             ...(typeof message.fileId === "string" ? { boardFileId: message.fileId } : {})
           };
           await this.commitReceiveCheckpoint(this.incoming);
-          this.options.onProgress({ fileName: this.incoming.name, sent: 0, total: this.incoming.size, direction: "receiving" });
+          this.reportProgress({ fileName: this.incoming.name, sent: 0, total: this.incoming.size, direction: "receiving" });
         } else if (message.type === "file-end" && this.incoming) {
           const file = this.incoming;
           if (message.transferId !== file.transferId || file.received !== file.size || typeof message.sha256Chain !== "string" || toHex(file.hashChain) !== message.sha256Chain) {
             await this.discardIncoming();
-            this.options.onProgress(null);
+            this.reportProgress(null);
             this.options.onError("File integrity verification failed. The incomplete file was discarded.");
           } else {
             await this.receiveWriter?.close();
@@ -694,7 +702,7 @@ export class P2PSession {
             await this.receiveDirectory?.removeEntry(file.checkpointName).catch(() => undefined);
             this.options.onReceived({ name: file.name, size: file.size, mimeType: file.mimeType, handle: file.handle, storageName: file.storageName, checkpointName: file.checkpointName, ...(file.boardFileId ? { boardFileId: file.boardFileId } : {}) });
             this.incoming = null;
-            this.options.onProgress(null);
+            this.reportProgress(null);
             this.options.onStatus("Received and verified " + file.name);
             void this.advertiseResumeCheckpoints();
           }
@@ -723,7 +731,7 @@ export class P2PSession {
     const plaintext = await crypto.subtle.decrypt({ name: "AES-GCM", iv }, encryptionKey, ciphertext);
     if (this.incoming.received + plaintext.byteLength > this.incoming.size) {
       await this.discardIncoming();
-      this.options.onProgress(null);
+      this.reportProgress(null);
       this.options.onError("Received more data than the announced file size. Transfer discarded.");
       return;
     }
@@ -734,7 +742,7 @@ export class P2PSession {
     if (this.incoming.chunksSinceCheckpoint >= CHECKPOINT_INTERVAL_CHUNKS || this.incoming.received === this.incoming.size) {
       await this.commitReceiveCheckpoint(this.incoming);
     }
-    this.options.onProgress({
+    this.reportProgress({
       fileName: this.incoming.name,
       sent: Math.min(this.incoming.received, this.incoming.size),
       total: this.incoming.size,
@@ -856,7 +864,7 @@ export class P2PSession {
       size: offer.size, mimeType: offer.mimeType, offset: offer.committedOffset, hashChain: offer.hashChain }));
     await ready;
     this.options.onStatus("Resuming verified transfer…");
-    this.options.onProgress({ fileName: file.name, sent: offer.committedOffset, total: file.size, direction: "sending" });
+    this.reportProgress({ fileName: file.name, sent: offer.committedOffset, total: file.size, direction: "sending" });
     for (let offset = offer.committedOffset; offset < file.size; offset += CHUNK_SIZE) {
       if (this.transferCancelled) throw new Error("Transfer cancelled.");
       await this.waitForBuffer();
@@ -868,11 +876,11 @@ export class P2PSession {
       const frame = new Uint8Array(GCM_IV_SIZE + encrypted.byteLength);
       frame.set(iv, 0); frame.set(new Uint8Array(encrypted), GCM_IV_SIZE);
       channel.send(frame.buffer);
-      this.options.onProgress({ fileName: file.name, sent: Math.min(offset + chunk.byteLength, file.size), total: file.size, direction: "sending" });
+      this.reportProgress({ fileName: file.name, sent: Math.min(offset + chunk.byteLength, file.size), total: file.size, direction: "sending" });
     }
     if (this.transferCancelled) throw new Error("Transfer cancelled.");
     channel.send(JSON.stringify({ type: "file-end", transferId: offer.transferId, sha256Chain: toHex(hashChain) }));
-    this.options.onProgress(null);
+    this.reportProgress(null);
     this.options.onStatus("Resumed file sent — awaiting receiver verification");
   }
 
@@ -921,7 +929,7 @@ export class P2PSession {
       });
       if (!accepted) throw new Error("The receiver declined " + file.name + ".");
       channel.send(JSON.stringify({ type: "file-start", transferId, name: file.name, size: file.size, mimeType: file.type || "application/octet-stream", ...(boardFileId ? { fileId: boardFileId } : {}) }));
-      this.options.onProgress({ fileName: file.name, sent: 0, total: file.size, direction: "sending" });
+      this.reportProgress({ fileName: file.name, sent: 0, total: file.size, direction: "sending" });
       for (let offset = 0; offset < file.size; offset += CHUNK_SIZE) {
         if (this.transferCancelled) throw new Error("Transfer cancelled.");
         await this.waitForBuffer();
@@ -935,12 +943,12 @@ export class P2PSession {
         frame.set(iv, 0);
         frame.set(new Uint8Array(encrypted), GCM_IV_SIZE);
         channel.send(frame.buffer);
-        this.options.onProgress({ fileName: file.name, sent: Math.min(offset + chunk.byteLength, file.size), total: file.size, direction: "sending" });
+        this.reportProgress({ fileName: file.name, sent: Math.min(offset + chunk.byteLength, file.size), total: file.size, direction: "sending" });
       }
       if (this.transferCancelled) throw new Error("Transfer cancelled.");
       channel.send(JSON.stringify({ type: "file-end", transferId, sha256Chain: toHex(hashChain) }));
     }
-    this.options.onProgress(null);
+    this.reportProgress(null);
     this.options.onStatus("All selected files sent");
   }
 
@@ -967,7 +975,7 @@ export class P2PSession {
       this.channel.send(JSON.stringify({ type: "transfer-cancel" }));
     }
     void this.discardIncoming();
-    this.options.onProgress(null);
+    this.reportProgress(null);
     this.options.onStatus("Transfer cancelled");
   }
 

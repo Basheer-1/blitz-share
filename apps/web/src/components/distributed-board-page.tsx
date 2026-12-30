@@ -14,7 +14,7 @@ import { BoardPeerManager } from "@/lib/board-peer-manager";
 import {
   clearBoardData, deleteStoredBoardFile, getStoredBoardFile, listBoardCatalogue, listBoardTombstones,
   listStoredBoardFiles, storeBoardCatalogue, storeBoardFile, storeBoardTombstones,
-  storeReceivedBoardFile
+  storeReceivedBoardFile, prepareBoardFile
 } from "@/lib/board-storage";
 import { createZipBlob } from "@/lib/zip";
 import type { IncomingFileOffer, ReceivedFile, ResumeOffer, TransferProgress } from "@/lib/p2p";

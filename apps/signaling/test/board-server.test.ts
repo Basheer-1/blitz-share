@@ -106,12 +106,10 @@ test("anonymous drop groups by observed network IP and expires after inactivity 
   assert.equal((await firstAdded).type, "file-added");
   assert.equal((await secondAdded).type, "file-added");
 
-  const firstCleared = waitForMessage(first.socket);
-  const secondCleared = waitForMessage(second.socket);
-  const [firstExpiry, secondExpiry] = await Promise.all([firstCleared, secondCleared]);
-  assert.equal(firstExpiry.type, "drop-cleared");
-  assert.equal(secondExpiry.type, "drop-cleared");
-  assert.equal(firstExpiry.generation, 1);
+  // A connected peer keeps the drop alive even when there is no activity.
+  await new Promise((resolve) => setTimeout(resolve, 250));
+  assert.equal(first.socket.readyState, WebSocket.OPEN);
+  assert.equal(second.socket.readyState, WebSocket.OPEN);
 
   const firstClosed = once(first.socket, "close");
   const secondClosed = once(second.socket, "close");
@@ -121,8 +119,16 @@ test("anonymous drop groups by observed network IP and expires after inactivity 
   isolated.socket.close();
   await Promise.all([firstClosed, secondClosed, isolatedClosed]);
 
+  // The last disconnect starts the grace period; it must not clear immediately.
+  await new Promise((resolve) => setTimeout(resolve, 75));
+  const duringGrace = await joinDrop("203.0.113.10");
+  assert.equal(duringGrace.response.generation, 0);
+  assert.equal((duringGrace.response.files as unknown[]).length, 1);
+  duringGrace.socket.close();
+  await new Promise((resolve) => setTimeout(resolve, 250));
+
   const afterIdle = await joinDrop("203.0.113.10");
-  assert.equal(afterIdle.response.generation, 2);
+  assert.equal(afterIdle.response.generation, 1);
   assert.deepEqual(afterIdle.response.files, []);
 
   const secondFileId = randomUUID();
@@ -138,7 +144,7 @@ test("anonymous drop groups by observed network IP and expires after inactivity 
 
   await new Promise((resolve) => setTimeout(resolve, 250));
   const afterDisconnect = await joinDrop("203.0.113.10");
-  assert.equal(afterDisconnect.response.generation, 3);
+  assert.equal(afterDisconnect.response.generation, 2);
   assert.deepEqual(afterDisconnect.response.files, []);
   afterDisconnect.socket.close();
 });

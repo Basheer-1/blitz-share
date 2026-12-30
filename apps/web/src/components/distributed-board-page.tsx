@@ -35,6 +35,7 @@ export default function DistributedBoardPage() {
   const expectedRequestsRef = useRef(new Set<string>());
   const lastActivitySignalRef = useRef(0);
   const bulkReceiversRef = useRef(new Map<string, (file: File) => void>());
+  const bulkPromisesRef = useRef(new Map<string, Promise<File>>());
   const [peerId, setPeerId] = useState("");
   const [peers, setPeers] = useState<BoardPeer[]>([]);
   const [files, setFiles] = useState<BoardFileRecord[]>([]);
@@ -76,15 +77,21 @@ export default function DistributedBoardPage() {
       await storeReceivedBoardFile(boardId, received, expected.sha256);
       clientRef.current?.advertiseReplica(fileId);
       const saved = await getStoredBoardFile(boardId, fileId);
-      const downloadUrl = URL.createObjectURL(saved.file);
-      const anchor = document.createElement("a");
-      anchor.href = downloadUrl;
-      anchor.download = saved.record.name;
-      document.body.appendChild(anchor);
-      anchor.click();
-      anchor.remove();
-      window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 60_000);
-      setStatus(`Downloaded ${received.name}`);
+      const bulkReceiver = bulkReceiversRef.current.get(fileId);
+      if (bulkReceiver) {
+        bulkReceiversRef.current.delete(fileId);
+        bulkReceiver(saved.file);
+      } else {
+        const downloadUrl = URL.createObjectURL(saved.file);
+        const anchor = document.createElement("a");
+        anchor.href = downloadUrl;
+        anchor.download = saved.record.name;
+        document.body.appendChild(anchor);
+        anchor.click();
+        anchor.remove();
+        window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 60_000);
+        setStatus(`Downloaded ${received.name}`);
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not store the received board file.");
     } finally {
@@ -172,6 +179,10 @@ export default function DistributedBoardPage() {
             }
             clientRef.current?.syncReplicas(replicaUpdates);
             clientRef.current?.publishFiles(filesToPublish);
+            // Replicate each newly joined device's missing files while an online source still exists.
+            for (const remote of restoredFiles) {
+              if (!localFileIds.has(remote.id)) void replicateFileIfNeeded(remote);
+            }
           })().catch((cause) => setError(cause instanceof Error ? cause.message : "Could not reconcile durable board metadata."));
         }
         setStatus("Connected to local drop");
@@ -210,6 +221,7 @@ export default function DistributedBoardPage() {
           const boardId = boardIdRef.current;
           if (boardId) void storeBoardCatalogue(boardId, [file]).catch((cause) =>
             setError(cause instanceof Error ? cause.message : "Could not persist board catalogue metadata."));
+          void replicateFileIfNeeded(file);
         }
         break;
       }
@@ -379,16 +391,55 @@ export default function DistributedBoardPage() {
     }
   };
 
-  const waitForBulkFile = (file: BoardFileRecord): Promise<File> => new Promise((resolve, reject) => {
-    const timeout = window.setTimeout(() => {
-      bulkReceiversRef.current.delete(file.id);
-      reject(new Error(`Timed out while downloading ${file.name}.`));
-    }, 180_000);
-    bulkReceiversRef.current.set(file.id, (received) => {
-      window.clearTimeout(timeout);
-      resolve(received);
+  const waitForBulkFile = (file: BoardFileRecord): Promise<File> => {
+    const existing = bulkPromisesRef.current.get(file.id);
+    if (existing) return existing;
+    const promise = new Promise<File>((resolve, reject) => {
+      const timeout = window.setTimeout(() => {
+        bulkReceiversRef.current.delete(file.id);
+        bulkPromisesRef.current.delete(file.id);
+        expectedRequestsRef.current.delete(file.id);
+        reject(new Error(`Timed out while downloading ${file.name}.`));
+      }, 180_000);
+      bulkReceiversRef.current.set(file.id, (received) => {
+        window.clearTimeout(timeout);
+        bulkReceiversRef.current.delete(file.id);
+        bulkPromisesRef.current.delete(file.id);
+        resolve(received);
+      });
     });
-  });
+    bulkPromisesRef.current.set(file.id, promise);
+    return promise;
+  };
+
+  const replicatingRef = useRef(new Set<string>());
+
+  const replicateFileIfNeeded = async (file: BoardFileRecord) => {
+    if (replicatingRef.current.has(file.id)) return;
+    const boardId = boardIdRef.current;
+    if (!boardId || !managerRef.current) return;
+    const local = await getStoredBoardFile(boardId, file.id).catch(() => null);
+    if (local) return;
+    const source = peersRef.current.find((peer) =>
+      peer.id !== peerId && file.replicaPeerIds.includes(peer.id)
+    );
+    if (!source) return;
+    replicatingRef.current.add(file.id);
+    const received = waitForBulkFile(file);
+    void received.catch(() => undefined);
+    expectedRequestsRef.current.add(file.id);
+    try {
+      await managerRef.current.requestFile(source.id, source.name, file.id);
+      await received;
+    } catch (cause) {
+      bulkReceiversRef.current.delete(file.id);
+      bulkPromisesRef.current.delete(file.id);
+      expectedRequestsRef.current.delete(file.id);
+      setError(cause instanceof Error ? cause.message : `Could not replicate ${file.name} to this device.`);
+    } finally {
+      replicatingRef.current.delete(file.id);
+    }
+  };
 
   const downloadAll = async () => {
     if (!files.length || downloadingAll) return;
@@ -399,7 +450,6 @@ export default function DistributedBoardPage() {
     try {
       for (let index = 0; index < files.length; index += 1) {
         const item = files[index];
-        setUploadProgress(`Preparing ZIP ${index + 1}/${files.length}: ${item.name}`);
         let local = await getStoredBoardFile(boardIdRef.current, item.id).catch(() => null);
         if (!local) {
           const source = peersRef.current.find((peer) => peer.id !== peerId && item.replicaPeerIds.includes(peer.id));
@@ -408,14 +458,15 @@ export default function DistributedBoardPage() {
           }
           const received = waitForBulkFile(item);
           void received.catch(() => undefined);
-          expectedRequestsRef.current.add(item.id);
-          await managerRef.current.requestFile(source.id, source.name, item.id);
+          if (!replicatingRef.current.has(item.id)) {
+            expectedRequestsRef.current.add(item.id);
+            await managerRef.current.requestFile(source.id, source.name, item.id);
+          }
           await received;
           local = await getStoredBoardFile(boardIdRef.current, item.id);
         }
         entries.push({ name: local.record.name, file: local.file });
       }
-      setUploadProgress("Building ZIP archive…");
       const archive = await createZipBlob(entries);
       const url = URL.createObjectURL(archive);
       const anchor = document.createElement("a");
@@ -426,12 +477,13 @@ export default function DistributedBoardPage() {
       anchor.remove();
       window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
       setStatus(`Downloaded ${entries.length} files as ZIP`);
-      setUploadProgress("");
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not create the ZIP archive.");
-      setUploadProgress("");
     } finally {
-      for (const item of files) bulkReceiversRef.current.delete(item.id);
+      for (const item of files) {
+        bulkReceiversRef.current.delete(item.id);
+        bulkPromisesRef.current.delete(item.id);
+      }
       setDownloadingAll(false);
     }
   };
@@ -463,7 +515,7 @@ export default function DistributedBoardPage() {
               <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">Shared drop</h2><p className="mt-1 text-xs text-slate-500">Anyone on this network can add, download, or remove files.</p></div>
                 <div className="flex flex-wrap items-center gap-2">
                 <button type="button" onClick={() => void downloadAll()} disabled={!files.length || downloadingAll} className="inline-flex items-center gap-2 rounded-xl border border-white/10 px-4 py-2.5 text-xs font-semibold text-slate-200 hover:bg-white/5 disabled:opacity-40">
-                  {downloadingAll ? <LoaderCircle size={15} className="animate-spin" /> : <Archive size={15} />} Download all
+                  <Archive size={15} /> Download all
                 </button>
                 <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-lime-300 px-4 py-2.5 text-xs font-semibold text-slate-950">
                   <FilePlus2 size={15} /> Upload files
@@ -495,7 +547,7 @@ export default function DistributedBoardPage() {
         )}
 
         {error && <div role="alert" className="mt-5 rounded-xl border border-red-400/20 bg-red-400/[0.06] px-4 py-3 text-sm text-red-200">{error}</div>}
-        <div className="mt-8 rounded-xl border border-amber-300/15 bg-amber-300/[0.04] p-4 text-xs leading-5 text-amber-100/80">File contents stay in browser-local storage and transfer directly between devices. The drop clears as soon as everyone leaves, or after 10 minutes without activity.</div>
+        <div className="mt-8 rounded-xl border border-amber-300/15 bg-amber-300/[0.04] p-4 text-xs leading-5 text-amber-100/80">File contents stay in browser-local storage and transfer directly between devices. Files remain while at least one device is connected. After the last device leaves, the drop clears in 10 minutes.</div>
       </section>
     </main>
   );

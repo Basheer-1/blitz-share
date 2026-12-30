@@ -145,11 +145,8 @@ export function attachBoardSignaling(server: WebSocketServer) {
         for (const file of board.files.values()) file.replicas.delete(client.peerId);
         board.touchedAt = Date.now();
         if (board.dropMode && board.peers.size === 0) {
+          // Start the retention window only after the final connected device leaves.
           board.lastActivityAt = Date.now();
-          board.files.clear();
-          board.tombstones.clear();
-          board.version += 1;
-          board.generation += 1;
         }
         broadcast(board, { type: "peer-left", peerId: client.peerId });
         broadcast(board, { type: "catalogue-snapshot", files: [...board.files.values()].map(publicFile) });
@@ -228,7 +225,7 @@ export function attachBoardSignaling(server: WebSocketServer) {
         const peer: BoardPeer = {
           id: peerId, name: name.trim(), socket, joinedAt: now, lastSeenAt: now, storageBytes
         };
-        if (board.dropMode && board.files.size > 0 && now - board.lastActivityAt >= DROP_IDLE_TTL_MS) {
+        if (board.dropMode && board.peers.size === 0 && board.files.size > 0 && now - board.lastActivityAt >= DROP_IDLE_TTL_MS) {
           board.files.clear();
           board.tombstones.clear();
           board.version += 1;
@@ -586,17 +583,14 @@ export function attachBoardSignaling(server: WebSocketServer) {
           for (const file of board.files.values()) file.replicas.delete(peerId);
           peer.socket.close(1001, "Presence lease expired");
           if (board.dropMode && board.peers.size === 0) {
+            // Keep the drop through transient disconnects for the configured grace period.
             board.lastActivityAt = now;
-            board.files.clear();
-            board.tombstones.clear();
-            board.version += 1;
-            board.generation += 1;
           }
           broadcast(board, { type: "peer-left", peerId });
           broadcast(board, { type: "catalogue-snapshot", files: [...board.files.values()].map(publicFile) });
         }
       }
-      if (board.dropMode && board.files.size > 0 && now - board.lastActivityAt >= DROP_IDLE_TTL_MS) {
+      if (board.dropMode && board.peers.size === 0 && board.files.size > 0 && now - board.lastActivityAt >= DROP_IDLE_TTL_MS) {
         board.files.clear();
         board.tombstones.clear();
         board.version += 1;

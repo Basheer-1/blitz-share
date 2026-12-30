@@ -27,7 +27,7 @@ type DirectoryHandle = {
   kind: "directory";
   getDirectoryHandle(name: string, options: { create: boolean }): Promise<DirectoryHandle>;
   getFileHandle(name: string, options: { create: boolean }): Promise<FileHandle>;
-  removeEntry(name: string): Promise<void>;
+  removeEntry(name: string, options?: { recursive?: boolean }): Promise<void>;
   entries(): AsyncIterable<[string, FileHandle | DirectoryHandle]>;
 };
 const CHUNK_SIZE = 1024 * 1024;
@@ -432,7 +432,7 @@ export async function clearBoardData(boardId: string) {
   const storage = navigator.storage as StorageManager & { getDirectory?: () => Promise<unknown> };
   if (storage.getDirectory) {
     const root = await storage.getDirectory() as unknown as DirectoryHandle;
-    await root.removeEntry(`blitz-share-board-${boardId}`).catch((error) => {
+    await root.removeEntry(`blitz-share-board-${boardId}`, { recursive: true }).catch((error) => {
       if (!(error instanceof DOMException && error.name === "NotFoundError")) throw error;
     });
   }

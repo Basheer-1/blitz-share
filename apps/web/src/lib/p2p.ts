@@ -543,7 +543,7 @@ export class P2PSession {
           this.options.onStatus("Connected — ready to transfer");
           return;
         }
-        if (message.type === "resume-offers" && this.options.role === "sender" && Array.isArray(message.checkpoints)) {
+        if (message.type === "resume-offers" && (this.options.role === "sender" || this.options.bidirectional) && Array.isArray(message.checkpoints)) {
           const offers = message.checkpoints.filter((item): item is ResumeOffer => {
             if (!isRecord(item)) return false;
             return typeof item.transferId === "string" && UUID_PATTERN.test(item.transferId) &&
@@ -558,20 +558,20 @@ export class P2PSession {
           this.options.onResumeOffers(offers);
           return;
         }
-        if (message.type === "resume-reject" && this.options.role === "sender" && this.pendingResume &&
+        if (message.type === "resume-reject" && (this.options.role === "sender" || this.options.bidirectional) && this.pendingResume &&
             message.transferId === this.pendingResume.transferId) {
           this.pendingResume.reject(new Error("The receiver declined the resume request."));
           this.pendingResume = null;
           return;
         }
-        if (message.type === "resume-ready" && this.options.role === "sender" && this.pendingResume &&
+        if (message.type === "resume-ready" && (this.options.role === "sender" || this.options.bidirectional) && this.pendingResume &&
             message.transferId === this.pendingResume.transferId && message.offset === this.pendingResume.offset &&
             message.hashChain === this.pendingResume.hashChain) {
           this.pendingResume.resolve();
           this.pendingResume = null;
           return;
         }
-        if (message.type === "resume-start" && this.options.role === "receiver") {
+        if (message.type === "resume-start" && (this.options.role === "receiver" || this.options.bidirectional)) {
           if (this.incoming || typeof message.transferId !== "string" || !UUID_PATTERN.test(message.transferId) ||
               typeof message.name !== "string" || typeof message.mimeType !== "string" ||
               !Number.isSafeInteger(message.size) || !Number.isSafeInteger(message.offset) ||
@@ -699,7 +699,7 @@ export class P2PSession {
             void this.advertiseResumeCheckpoints();
           }
         } else {
-          this.options.onError("Received an invalid transfer message.");
+          this.options.onError(`Received an unsupported transfer message (${typeof message.type === "string" ? message.type : "unknown"}).`);
         }
       } catch (cause) {
         if (messageType === "resume-start") {

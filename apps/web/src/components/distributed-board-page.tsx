@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
-  ArrowLeft, Download, File as FileIcon, FilePlus2, LoaderCircle, Trash2, Wifi
+  ArrowLeft, Download, File as FileIcon, FilePlus2, LoaderCircle, Trash2, Wifi, Archive
 } from "lucide-react";
 import {
   ANONYMOUS_DROP_ID, ANONYMOUS_DROP_TOKEN, DistributedBoardClient,
@@ -16,6 +16,7 @@ import {
   listStoredBoardFiles, storeBoardCatalogue, storeBoardFile, storeBoardTombstones,
   storeReceivedBoardFile
 } from "@/lib/board-storage";
+import { createZipBlob } from "@/lib/zip";
 import type { IncomingFileOffer, ReceivedFile } from "@/lib/p2p";
 
 const formatSize = (bytes: number) => {
@@ -33,6 +34,7 @@ export default function DistributedBoardPage() {
   const peersRef = useRef<BoardPeer[]>([]);
   const expectedRequestsRef = useRef(new Set<string>());
   const lastActivitySignalRef = useRef(0);
+  const bulkReceiversRef = useRef(new Map<string, (file: File) => void>());
   const [peerId, setPeerId] = useState("");
   const [peers, setPeers] = useState<BoardPeer[]>([]);
   const [files, setFiles] = useState<BoardFileRecord[]>([]);
@@ -42,6 +44,7 @@ export default function DistributedBoardPage() {
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState("");
   const [busyFiles, setBusyFiles] = useState<string[]>([]);
+  const [downloadingAll, setDownloadingAll] = useState(false);
 
   useEffect(() => {
     setPeerId(getPersistentPeerId());
@@ -376,6 +379,63 @@ export default function DistributedBoardPage() {
     }
   };
 
+  const waitForBulkFile = (file: BoardFileRecord): Promise<File> => new Promise((resolve, reject) => {
+    const timeout = window.setTimeout(() => {
+      bulkReceiversRef.current.delete(file.id);
+      reject(new Error(`Timed out while downloading ${file.name}.`));
+    }, 180_000);
+    bulkReceiversRef.current.set(file.id, (received) => {
+      window.clearTimeout(timeout);
+      resolve(received);
+    });
+  });
+
+  const downloadAll = async () => {
+    if (!files.length || downloadingAll) return;
+    setDownloadingAll(true);
+    setError("");
+    clientRef.current?.activity();
+    const entries: Array<{ name: string; file: File }> = [];
+    try {
+      for (let index = 0; index < files.length; index += 1) {
+        const item = files[index];
+        setUploadProgress(`Preparing ZIP ${index + 1}/${files.length}: ${item.name}`);
+        let local = await getStoredBoardFile(boardIdRef.current, item.id).catch(() => null);
+        if (!local) {
+          const source = peersRef.current.find((peer) => peer.id !== peerId && item.replicaPeerIds.includes(peer.id));
+          if (!source || !managerRef.current) {
+            throw new Error(`"${item.name}" is unavailable because no online device has a verified copy.`);
+          }
+          const received = waitForBulkFile(item);
+          void received.catch(() => undefined);
+          expectedRequestsRef.current.add(item.id);
+          await managerRef.current.requestFile(source.id, source.name, item.id);
+          await received;
+          local = await getStoredBoardFile(boardIdRef.current, item.id);
+        }
+        entries.push({ name: local.record.name, file: local.file });
+      }
+      setUploadProgress("Building ZIP archive…");
+      const archive = await createZipBlob(entries);
+      const url = URL.createObjectURL(archive);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = `blitz-share-${new Date().toISOString().slice(0, 10)}.zip`;
+      document.body.appendChild(anchor);
+      anchor.click();
+      anchor.remove();
+      window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+      setStatus(`Downloaded ${entries.length} files as ZIP`);
+      setUploadProgress("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not create the ZIP archive.");
+      setUploadProgress("");
+    } finally {
+      for (const item of files) bulkReceiversRef.current.delete(item.id);
+      setDownloadingAll(false);
+    }
+  };
+
   const removeFile = (file: BoardFileRecord) => {
     if (!clientRef.current) return;
     clientRef.current.activity();
@@ -400,11 +460,16 @@ export default function DistributedBoardPage() {
         ) : (
           <div className="mt-8 space-y-5">
             <div className="rounded-2xl border border-dashed border-white/15 bg-white/[0.025] p-5" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); void uploadFiles(Array.from(event.dataTransfer.files)); }}>
-              <div className="flex items-center justify-between gap-3"><div><h2 className="font-semibold">Shared drop</h2><p className="mt-1 text-xs text-slate-500">Anyone on this network can add, download, or remove files.</p></div>
+              <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">Shared drop</h2><p className="mt-1 text-xs text-slate-500">Anyone on this network can add, download, or remove files.</p></div>
+                <div className="flex flex-wrap items-center gap-2">
+                <button type="button" onClick={() => void downloadAll()} disabled={!files.length || downloadingAll} className="inline-flex items-center gap-2 rounded-xl border border-white/10 px-4 py-2.5 text-xs font-semibold text-slate-200 hover:bg-white/5 disabled:opacity-40">
+                  {downloadingAll ? <LoaderCircle size={15} className="animate-spin" /> : <Archive size={15} />} Download all
+                </button>
                 <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-lime-300 px-4 py-2.5 text-xs font-semibold text-slate-950">
                   <FilePlus2 size={15} /> Upload files
                   <input type="file" multiple className="sr-only" disabled={uploading} onChange={(event) => { const list = event.currentTarget.files ? Array.from(event.currentTarget.files) : []; event.currentTarget.value = ""; void uploadFiles(list); }} />
                 </label>
+                </div>
               </div>
               {uploadProgress && <p className="mt-3 flex items-center gap-2 text-xs text-lime-200"><LoaderCircle size={14} className="animate-spin" />{uploadProgress}</p>}
               {files.length === 0 ? <div className="mt-5 rounded-xl border border-dashed border-white/10 p-8 text-center text-sm text-slate-500">Nothing here yet. Drop a file to share it with this network.</div> : (

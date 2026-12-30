@@ -1,6 +1,6 @@
 "use client";
 
-import { P2PSession, type IncomingFileOffer, type ReceivedFile, type TransferProgress } from "@/lib/p2p";
+import { P2PSession, type IncomingFileOffer, type ReceivedFile, type TransferProgress, type ResumeOffer } from "@/lib/p2p";
 import { getStoredBoardFile } from "@/lib/board-storage";
 import { getPersistentPeerId, type DistributedBoardClient } from "@/lib/distributed-board";
 
@@ -30,14 +30,14 @@ export class BoardPeerManager {
   private readonly localPeerId = getPersistentPeerId();
   private readonly sessions = new Map<string, P2PSession>();
   private readonly names = new Map<string, string>();
-  private readonly initiated = new Set<string>();
+  private readonly initiated = new Set<string>();\n  private readonly sourceFiles = new Map<string, File>();
 
   constructor(private readonly options: {
     boardId: string;
     boardToken: string;
     client: DistributedBoardClient;
     onStatus: (peerId: string, status: string) => void;
-    onProgress: (peerId: string, progress: TransferProgress | null) => void;
+    onProgress: (peerId: string, progress: TransferProgress | null) => void;\n    onResumeOffers?: (peerId: string, offers: ResumeOffer[]) => void;
     onReceived: (peerId: string, file: ReceivedFile) => void;
     onIncomingOffer: (peerId: string, offer: IncomingFileOffer) => Promise<boolean>;
     onError: (message: string) => void;
@@ -72,27 +72,41 @@ export class BoardPeerManager {
           this.options.onError("Received an invalid shared-file request.");
           return;
         }
-        let stored: Awaited<ReturnType<typeof getStoredBoardFile>>;
-        try {
-          stored = await getStoredBoardFile(this.options.boardId, message.fileId);
-        } catch (error) {
-          // The catalogue claim must be withdrawn if this browser no longer has a verified copy.
-          this.options.client.withdrawReplica(message.fileId);
-          this.options.onError(error instanceof Error ? error.message : "This browser no longer has a verified local copy.");
-          return;
+        let sourceFile = this.sourceFiles.get(message.fileId);
+        let sourceName = sourceFile?.name ?? "";
+        if (!sourceFile) {
+          try {
+            const stored = await getStoredBoardFile(this.options.boardId, message.fileId);
+            sourceFile = stored.file;
+            sourceName = stored.record.name;
+          } catch (error) {
+            // The catalogue claim must be withdrawn if this browser no longer has a verified copy.
+            this.options.client.withdrawReplica(message.fileId);
+            this.options.onError(error instanceof Error ? error.message : "This browser no longer has a verified local copy.");
+            return;
+          }
         }
         try {
-          await session.sendFiles([stored.file], stored.record.id);
-          this.options.onStatus(peerId, `Sent ${stored.record.name}`);
+          await session.sendFiles([sourceFile], message.fileId);
+          this.options.onStatus(peerId, `Sent ${sourceName}`);
         } catch (error) {
           this.options.onError(error instanceof Error ? error.message : "Could not serve this shared file.");
         }
       },
-      onResumeOffers: () => undefined
+      onResumeOffers: (offers) => this.options.onResumeOffers?.(peerId, offers)
     });
     this.sessions.set(peerId, session);
     this.options.onStatus(peerId, "Preparing direct connection");
     return session;
+  }
+
+  registerSourceFile(fileId: string, file: File) {
+    if (!UUID_PATTERN.test(fileId)) throw new Error("Invalid shared file identifier.");
+    this.sourceFiles.set(fileId, file);
+  }
+
+  forgetSourceFile(fileId: string) {
+    this.sourceFiles.delete(fileId);
   }
 
   private async startOfferIfInitiator(peerId: string, session: P2PSession) {
@@ -141,6 +155,13 @@ export class BoardPeerManager {
     this.options.client.requestConnection(peerId);
     await this.startOfferIfInitiator(peerId, session);
     await session.requestBoardFile(fileId);
+  }
+
+  async resumeFile(peerId: string, peerName: string, file: File, offer: ResumeOffer) {
+    const session = await this.ensureSession(peerId, peerName);
+    this.options.client.requestConnection(peerId);
+    await this.startOfferIfInitiator(peerId, session);
+    await session.resumeFile(file, offer);
   }
 
   async sendFile(peerId: string, peerName: string, file: File, fileId: string) {

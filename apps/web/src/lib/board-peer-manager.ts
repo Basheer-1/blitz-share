@@ -111,6 +111,10 @@ export class BoardPeerManager {
     this.sourceFiles.delete(fileId);
   }
 
+  getSourceFile(fileId: string) {
+    return this.sourceFiles.get(fileId);
+  }
+
   private async startOfferIfInitiator(peerId: string, session: P2PSession) {
     if (this.localPeerId.localeCompare(peerId) >= 0 || this.initiated.has(peerId)) return;
     this.initiated.add(peerId);

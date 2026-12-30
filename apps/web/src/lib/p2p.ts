@@ -248,7 +248,8 @@ export class P2PSession {
   private heartbeatTimer: number | null = null;
   private sessionKeyReady = false;
   private transferReadyWaiters: Array<{ resolve: () => void; reject: (error: Error) => void }> = [];
-  private iceServersReady: Promise<void> = Promise.resolve();\n  private lastProgressAt = 0;
+  private iceServersReady: Promise<void> = Promise.resolve();
+  private lastProgressAt = 0;
 
   constructor(options: SessionOptions) {
     this.options = options;

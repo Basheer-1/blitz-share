@@ -432,6 +432,8 @@ export default function DistributedBoardPage() {
     setUploading(true);
     setError("");
     let activityTimer: number | null = null;
+    const preparedFileIds: string[] = [];
+    const storedFileIds = new Set<string>();
     try {
       // Check the actual server-side session. Keep a healthy socket; reconnect only
       // if its heartbeat is not acknowledged (common after mobile picker suspension).
@@ -456,6 +458,7 @@ export default function DistributedBoardPage() {
         setUploadProgress(`Preparing ${index + 1}/${batch.length}: ${file.name}`);
         const prepared = await prepareBoardFile(boardId, file);
         preparedFiles.push(prepared);
+        preparedFileIds.push(prepared.id);
         managerRef.current?.registerSourceFile(prepared.id, file);
       }
 
@@ -468,11 +471,10 @@ export default function DistributedBoardPage() {
         const prepared = preparedFiles[index];
         try {
           await storeBoardFile(boardId, file, prepared.id, prepared);
+          storedFileIds.add(prepared.id);
         } catch (cause) {
           client.withdrawReplica(prepared.id);
           throw cause;
-        } finally {
-          managerRef.current?.forgetSourceFile(prepared.id);
         }
       }
       setUploadProgress(`Added ${preparedFiles.length} file(s) to the drop.`);
@@ -480,6 +482,12 @@ export default function DistributedBoardPage() {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not upload these files to the board.");
     } finally {
+      for (const fileId of preparedFileIds) {
+        managerRef.current?.forgetSourceFile(fileId);
+        if (!storedFileIds.has(fileId)) {
+          try { clientRef.current?.withdrawReplica(fileId); } catch { /* Best-effort cleanup after a failed publish or save. */ }
+        }
+      }
       if (activityTimer !== null) window.clearInterval(activityTimer);
       setUploading(false);
     }

@@ -47,6 +47,7 @@ export default function DistributedBoardPage() {
   const [uploadProgress, setUploadProgress] = useState("");
   const [busyFiles, setBusyFiles] = useState<string[]>([]);
   const [downloadingAll, setDownloadingAll] = useState(false);
+  const lastForcedReconnectAtRef = useRef(0);
 
   useEffect(() => {
     setPeerId(getPersistentPeerId());
@@ -272,14 +273,10 @@ export default function DistributedBoardPage() {
     const warmupTimer = window.setInterval(() => {
       void warmSignalingService().catch(() => undefined);
     }, 8 * 60_000);
-    const start = async () => {
-      setStatus("Preparing local drop…");
-      // Health-check the service first; on a cold Render instance this wakes it
-      // before the WebSocket join, avoiding the first-click connection race.
-      await warmSignalingService().catch(() => undefined);
-      if (!cancelled) await connect();
-    };
-    void start();
+    setStatus("Connecting to local drop…");
+    // Wake Render in parallel; never make a healthy WebSocket wait for HTTP warm-up.
+    void warmSignalingService().catch(() => undefined);
+    void connect().catch(() => undefined);
     return () => {
       cancelled = true;
       window.clearInterval(warmupTimer);
@@ -288,18 +285,24 @@ export default function DistributedBoardPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const connect = async (): Promise<void> => {
-    if (clientRef.current?.isConnected()) {
+  const connect = async (force = false): Promise<void> => {
+    if (connectionPromiseRef.current) return connectionPromiseRef.current;
+    if (force && Date.now() - lastForcedReconnectAtRef.current < 5_000 && clientRef.current?.isConnected()) {
       setConnected(true);
       return;
     }
-    if (connectionPromiseRef.current) return connectionPromiseRef.current;
+    if (!force && clientRef.current?.isConnected()) {
+      setConnected(true);
+      return;
+    }
+    if (force) lastForcedReconnectAtRef.current = Date.now();
 
     const attempt = (async () => {
       setError("");
       setConnected(false);
-      setStatus("Preparing local drop…");
-      await warmSignalingService().catch(() => undefined);
+      setStatus("Connecting to local drop…");
+      // Warm-up is deliberately non-blocking; the WebSocket can connect immediately.
+      void warmSignalingService().catch(() => undefined);
 
       // A mobile browser may suspend the page while its file picker is open.
       // Replace any stale socket/peer manager before attempting to rejoin.
@@ -364,25 +367,40 @@ export default function DistributedBoardPage() {
   };
 
   useEffect(() => {
-    const reconnectIfNeeded = () => {
-      if (document.visibilityState === "visible" && !clientRef.current?.isConnected()) {
+    let wasHidden = false;
+    const onVisibilityChange = () => {
+      if (document.visibilityState === "hidden") {
+        wasHidden = true;
+        return;
+      }
+      if (document.visibilityState === "visible" && wasHidden) {
+        wasHidden = false;
+        // A mobile file picker can leave a half-open WebSocket behind. Force a
+        // new server-side join instead of trusting readyState === OPEN.
+        void connect(true).catch(() => undefined);
+      }
+    };
+    const onFocus = () => {
+      if (!clientRef.current?.isConnected() && !connectionPromiseRef.current) {
         void connect().catch(() => undefined);
       }
     };
-    document.addEventListener("visibilitychange", reconnectIfNeeded);
-    window.addEventListener("focus", reconnectIfNeeded);
-    window.addEventListener("online", reconnectIfNeeded);
-    return () => {
-      document.removeEventListener("visibilitychange", reconnectIfNeeded);
-      window.removeEventListener("focus", reconnectIfNeeded);
-      window.removeEventListener("online", reconnectIfNeeded);
+    const onOnline = () => {
+      if (!clientRef.current?.isConnected()) void connect(true).catch(() => undefined);
     };
-    // Reconnect only when the page returns to the foreground or network comes back.
+    document.addEventListener("visibilitychange", onVisibilityChange);
+    window.addEventListener("focus", onFocus);
+    window.addEventListener("online", onOnline);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
+      window.removeEventListener("focus", onFocus);
+      window.removeEventListener("online", onOnline);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
 
-  const uploadFiles = async (selected: File[] | null) => {
+  const uploadFiles = async (selected: File[] | null, fromFilePicker = false) => {
     if (!selected?.length) return;
     setUploading(true);
     setError("");
@@ -390,7 +408,8 @@ export default function DistributedBoardPage() {
     try {
       // Android/iOS may suspend the WebSocket while the native file picker is open.
       // Rejoin before touching the signaling socket or storing/publishing the files.
-      if (!clientRef.current?.isConnected()) await connect();
+      if (fromFilePicker) await connect(true);
+      else if (!clientRef.current?.isConnected()) await connect();
       const boardId = boardIdRef.current;
       const client = clientRef.current;
       if (!boardId || !client?.isConnected()) {
@@ -579,7 +598,7 @@ export default function DistributedBoardPage() {
                 </button>
                 <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-lime-300 px-4 py-2.5 text-xs font-semibold text-slate-950">
                   <FilePlus2 size={15} /> Upload files
-                  <input type="file" multiple className="sr-only" disabled={uploading} onChange={(event) => { const list = event.currentTarget.files ? Array.from(event.currentTarget.files) : []; event.currentTarget.value = ""; void uploadFiles(list); }} />
+                  <input type="file" multiple className="sr-only" disabled={uploading} onChange={(event) => { const list = event.currentTarget.files ? Array.from(event.currentTarget.files) : []; event.currentTarget.value = ""; void uploadFiles(list, true); }} />
                 </label>
                 </div>
               </div>

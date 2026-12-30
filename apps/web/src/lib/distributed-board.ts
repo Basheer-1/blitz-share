@@ -162,7 +162,7 @@ export class DistributedBoardClient {
 
     // Render's free instance can sleep between visits. A single WebSocket attempt
     // may race the instance waking up, so retry transient connection failures.
-    const delays = [1_000, 2_000, 4_000, 6_000, 8_000];
+    const delays = [750, 1_500, 3_000, 5_000];
     let lastError: Error | null = null;
     for (let attempt = 0; attempt <= delays.length; attempt += 1) {
       if (this.closed) throw new Error("Connection cancelled.");
@@ -200,25 +200,16 @@ export class DistributedBoardClient {
           socket.close();
           reject(new Error(this.options.dropMode ? "The local drop service did not respond in time." : "The board service did not respond in time."));
         }
-      }, 15_000);
+      }, 8_000);
       socket.onopen = () => {
-        void navigator.storage.estimate().then((estimate) => {
-          if (socket.readyState !== WebSocket.OPEN) return;
-          socket.send(JSON.stringify({
-            type: this.options.dropMode ? "join-drop" : "join-board",
-            ...(this.options.dropMode ? {} : { boardId: this.options.boardId, boardToken: this.options.boardToken, name: this.options.name.trim() }),
-            peerId: getPersistentPeerId(),
-            storageBytes: Math.max(0, Math.floor((estimate.quota ?? 0) - (estimate.usage ?? 0)))
-          }));
-        }).catch(() => {
-          if (socket.readyState === WebSocket.OPEN) {
-            socket.send(JSON.stringify({
-              type: this.options.dropMode ? "join-drop" : "join-board",
-              ...(this.options.dropMode ? {} : { boardId: this.options.boardId, boardToken: this.options.boardToken, name: this.options.name.trim() }),
-              peerId: getPersistentPeerId(), storageBytes: 0
-            }));
-          }
-        });
+        // Join immediately. navigator.storage.estimate() can be slow or suspended
+        // on mobile browsers, and must not sit in front of the connection handshake.
+        socket.send(JSON.stringify({
+          type: this.options.dropMode ? "join-drop" : "join-board",
+          ...(this.options.dropMode ? {} : { boardId: this.options.boardId, boardToken: this.options.boardToken, name: this.options.name.trim() }),
+          peerId: getPersistentPeerId(),
+          storageBytes: 0
+        }));
       };
       socket.onmessage = (message) => {
         let event: BoardEvent;

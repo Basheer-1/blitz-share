@@ -44,7 +44,9 @@ export default function DistributedBoardPage() {
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState("");
   const [uploading, setUploading] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState("");\n  const [transferProgress, setTransferProgress] = useState<Array<{ peerId: string; progress: TransferProgress }>>([]);\n  const [resumeOffers, setResumeOffers] = useState<Array<{ peerId: string; offer: ResumeOffer }>>([]);
+  const [uploadProgress, setUploadProgress] = useState("");
+  const [transferProgress, setTransferProgress] = useState<Array<{ peerId: string; progress: TransferProgress }>>([]);
+  const [resumeOffers, setResumeOffers] = useState<Array<{ peerId: string; offer: ResumeOffer }>>([]);
   const [busyFiles, setBusyFiles] = useState<string[]>([]);
   const [downloadingAll, setDownloadingAll] = useState(false);
 

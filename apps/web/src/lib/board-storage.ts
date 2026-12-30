@@ -72,6 +72,11 @@ export async function prepareBoardFile(boardId: string, file: File, fileId = cry
   if (!(file instanceof File)) throw new Error("Choose a valid file.");
   if (!BOARD_ID_PATTERN.test(boardId) || !UUID_PATTERN.test(fileId)) throw new Error("Invalid shared file identity.");
   if (!file.name || file.name.length > 255) throw new Error("File name must be between 1 and 255 characters.");
+  const estimate = await navigator.storage.estimate();
+  if (typeof estimate.quota === "number" && typeof estimate.usage === "number" &&
+      file.size > Math.max(0, estimate.quota - estimate.usage)) {
+    throw new Error("Not enough browser storage is available to keep this file on your device.");
+  }
   const chunkHashes: string[] = [];
   for (let offset = 0; offset < file.size; offset += CHUNK_SIZE) {
     const chunk = await file.slice(offset, Math.min(offset + CHUNK_SIZE, file.size)).arrayBuffer();
@@ -110,11 +115,18 @@ export async function storeBoardFile(boardId: string, file: File, fileId = crypt
   const id = fileId;
   const dataHandle = await directory.getFileHandle(`${id}.data`, { create: true });
   const writer = await dataHandle.createWritable();
-  const chunkHashes: string[] = [];
+  if (prepared && (prepared.id !== id || prepared.boardId !== boardId || prepared.name !== file.name ||
+      prepared.size !== file.size || prepared.mimeType !== (file.type || "application/octet-stream") ||
+      prepared.hashAlgorithm !== "sha256-chunk-manifest-v1" || prepared.chunkSize !== CHUNK_SIZE ||
+      prepared.chunkHashes.length !== Math.ceil(file.size / CHUNK_SIZE) ||
+      prepared.chunkHashes.some((hash) => !HASH_PATTERN.test(hash)) || !HASH_PATTERN.test(prepared.sha256))) {
+    throw new Error("Prepared file metadata does not match the selected source file.");
+  }
+  const chunkHashes: string[] = prepared ? [...prepared.chunkHashes] : [];
   try {
     for (let offset = 0; offset < file.size; offset += CHUNK_SIZE) {
       const chunk = await file.slice(offset, Math.min(offset + CHUNK_SIZE, file.size)).arrayBuffer();
-      chunkHashes.push(await sha256(chunk));
+      if (!prepared) chunkHashes.push(await sha256(chunk));
       await writer.write(chunk);
     }
     await writer.close();

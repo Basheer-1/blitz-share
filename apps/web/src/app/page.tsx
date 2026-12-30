@@ -8,6 +8,7 @@ import {
   Upload, X, Zap
 } from "lucide-react";
 import { createRoomId, createReconnectToken, createTransferKey, deleteReceiveCheckpoint, importTransferKey, listReceiveCheckpoints, P2PSession, ReceiveCheckpoint, ResumeOffer, saveReceivedFile } from "@/lib/p2p";
+import { warmSignalingService } from "@/lib/distributed-board";
 
 type Progress = { fileName: string; sent: number; total: number; direction: "sending" | "receiving" };
 type Download = Parameters<typeof saveReceivedFile>[0];
@@ -138,6 +139,13 @@ export default function Home() {
 
   useEffect(() => {
     void refreshCheckpoints();
+    // Start waking the Local Wi-Fi signaling service as soon as the website opens.
+    // Keep it warm while this tab remains open so the Local Wi-Fi page is ready.
+    void warmSignalingService().catch(() => undefined);
+    const warmupTimer = window.setInterval(() => {
+      void warmSignalingService().catch(() => undefined);
+    }, 8 * 60_000);
+    return () => window.clearInterval(warmupTimer);
   }, []);
 
   const discardCheckpoint = async (checkpoint: ReceiveCheckpoint) => {

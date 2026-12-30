@@ -135,6 +135,8 @@ export class DistributedBoardClient {
   private heartbeatTimer: number | null = null;
   private closed = false;
   private joined = false;
+  private pendingProbe: ((alive: boolean) => void) | null = null;
+  private probePromise: Promise<boolean> | null = null;
 
   constructor(
     private readonly options: {
@@ -221,6 +223,9 @@ export class DistributedBoardClient {
           this.options.onError("The board service sent an invalid event.");
           return;
         }
+        if (event.type === "heartbeat-ack" && this.pendingProbe) {
+          this.pendingProbe(true);
+        }
         if (event.type === "board-joined") {
           this.joined = true;
           this.options.onStatus(this.options.dropMode ? "Connected to local drop" : "Connected to shared board");
@@ -248,6 +253,8 @@ export class DistributedBoardClient {
         if (this.heartbeatTimer !== null) window.clearInterval(this.heartbeatTimer);
         this.heartbeatTimer = null;
         this.joined = false;
+        this.pendingProbe?.(false);
+        this.pendingProbe = null;
         if (!this.closed) {
           const detail = event.reason ? `: ${event.reason}` : "";
           this.options.onStatus(`${this.options.dropMode ? "Local drop" : "Board"} connection closed (${event.code})${detail}`);
@@ -281,6 +288,35 @@ export class DistributedBoardClient {
       throw new Error(this.options.dropMode ? "You are not connected to the local drop." : "You are not connected to the shared board.");
     }
     this.socket.send(JSON.stringify(message));
+  }
+
+  async verifyConnection(timeoutMs = 1_800): Promise<boolean> {
+    if (!this.isConnected()) return false;
+    if (this.probePromise) return this.probePromise;
+    const socket = this.socket;
+    const probe = new Promise<boolean>((resolve) => {
+      let settled = false;
+      const finish = (alive: boolean) => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timeout);
+        if (this.pendingProbe === finish) this.pendingProbe = null;
+        resolve(alive);
+      };
+      const timeout = window.setTimeout(() => finish(false), timeoutMs);
+      this.pendingProbe = finish;
+      try {
+        socket?.send(JSON.stringify({ type: "heartbeat", storageBytes: 0 }));
+      } catch {
+        finish(false);
+      }
+    });
+    this.probePromise = probe;
+    try {
+      return await probe;
+    } finally {
+      if (this.probePromise === probe) this.probePromise = null;
+    }
   }
 
   activity() { this.send({ type: "activity" }); }

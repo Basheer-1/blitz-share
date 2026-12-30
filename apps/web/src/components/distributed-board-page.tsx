@@ -7,7 +7,7 @@ import {
 } from "lucide-react";
 import {
   ANONYMOUS_DROP_ID, ANONYMOUS_DROP_TOKEN, DistributedBoardClient,
-  getPersistentPeerId, type BoardEvent, type BoardFileRecord,
+  getPersistentPeerId, warmSignalingService, type BoardEvent, type BoardFileRecord,
   type BoardPeer
 } from "@/lib/distributed-board";
 import { BoardPeerManager } from "@/lib/board-peer-manager";
@@ -268,12 +268,21 @@ export default function DistributedBoardPage() {
 
   useEffect(() => {
     let cancelled = false;
+    const warmupTimer = window.setInterval(() => {
+      void warmSignalingService().catch(() => undefined);
+    }, 8 * 60_000);
     const start = async () => {
-      if (cancelled) return;
-      await connect();
+      setStatus("Preparing local drop…");
+      // Health-check the service first; on a cold Render instance this wakes it
+      // before the WebSocket join, avoiding the first-click connection race.
+      await warmSignalingService().catch(() => undefined);
+      if (!cancelled) await connect();
     };
     void start();
-    return () => { cancelled = true; };
+    return () => {
+      cancelled = true;
+      window.clearInterval(warmupTimer);
+    };
     // This is a one-time automatic connection on page entry.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

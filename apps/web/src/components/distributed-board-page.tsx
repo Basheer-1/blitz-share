@@ -17,7 +17,7 @@ import {
   storeReceivedBoardFile
 } from "@/lib/board-storage";
 import { createZipBlob } from "@/lib/zip";
-import type { IncomingFileOffer, ReceivedFile } from "@/lib/p2p";
+import type { IncomingFileOffer, ReceivedFile, ResumeOffer, TransferProgress } from "@/lib/p2p";
 
 const formatSize = (bytes: number) => {
   if (bytes < 1024) return `${bytes} B`;
@@ -44,7 +44,7 @@ export default function DistributedBoardPage() {
   const [connected, setConnected] = useState(false);
   const [error, setError] = useState("");
   const [uploading, setUploading] = useState(false);
-  const [uploadProgress, setUploadProgress] = useState("");
+  const [uploadProgress, setUploadProgress] = useState("");\n  const [transferProgress, setTransferProgress] = useState<Array<{ peerId: string; progress: TransferProgress }>>([]);\n  const [resumeOffers, setResumeOffers] = useState<Array<{ peerId: string; offer: ResumeOffer }>>([]);
   const [busyFiles, setBusyFiles] = useState<string[]>([]);
   const [downloadingAll, setDownloadingAll] = useState(false);
 
@@ -321,12 +321,22 @@ export default function DistributedBoardPage() {
         boardToken: ANONYMOUS_DROP_TOKEN,
         client,
         onStatus: () => undefined,
-        onProgress: () => {
+        onProgress: (sourcePeerId, progress) => {
+          setTransferProgress((current) => {
+            const remaining = current.filter((item) => item.peerId !== sourcePeerId);
+            return progress ? [...remaining, { peerId: sourcePeerId, progress }] : remaining;
+          });
           const now = Date.now();
           if (now - lastActivitySignalRef.current >= 30_000) {
             lastActivitySignalRef.current = now;
             try { client.activity(); } catch { /* The signaling socket may close during a transfer. */ }
           }
+        },
+        onResumeOffers: (sourcePeerId, offers) => {
+          setResumeOffers((current) => [
+            ...current.filter((item) => item.peerId !== sourcePeerId),
+            ...offers.map((offer) => ({ peerId: sourcePeerId, offer }))
+          ]);
         },
         onReceived: (id, file) => { void handleReceived(id, file); },
         onIncomingOffer: askToAccept,
@@ -421,14 +431,32 @@ export default function DistributedBoardPage() {
       }, 60_000);
 
       const batch = Array.from(selected);
-      const storedFiles = [];
+      const preparedFiles = [];
       for (let index = 0; index < batch.length; index += 1) {
         const file = batch[index];
-        setUploadProgress(`Storing ${index + 1}/${batch.length}: ${file.name}`);
-        storedFiles.push(await storeBoardFile(boardId, file));
+        setUploadProgress(`Preparing ${index + 1}/${batch.length}: ${file.name}`);
+        const prepared = await prepareBoardFile(boardId, file);
+        preparedFiles.push(prepared);
+        managerRef.current?.registerSourceFile(prepared.id, file);
       }
-      client.publishFiles(storedFiles);
-      setUploadProgress(`Added ${storedFiles.length} file(s) to the drop.`);
+
+      // Publish the verified manifest first. Peers can now request the file directly
+      // from the selected File object while this device persists its own local copy.
+      client.publishFiles(preparedFiles);
+      setUploadProgress(`Streaming to connected devices and saving local copies…`);
+      for (let index = 0; index < batch.length; index += 1) {
+        const file = batch[index];
+        const prepared = preparedFiles[index];
+        try {
+          await storeBoardFile(boardId, file, prepared.id, prepared);
+        } catch (cause) {
+          client.withdrawReplica(prepared.id);
+          throw cause;
+        } finally {
+          managerRef.current?.forgetSourceFile(prepared.id);
+        }
+      }
+      setUploadProgress(`Added ${preparedFiles.length} file(s) to the drop.`);
       window.setTimeout(() => setUploadProgress(""), 2_500);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not upload these files to the board.");
@@ -566,6 +594,26 @@ export default function DistributedBoardPage() {
     }
   };
 
+  const resumeBoardTransfer = async (sourcePeerId: string, offer: ResumeOffer) => {
+    const sourcePeer = peersRef.current.find((peer) => peer.id === sourcePeerId);
+    const boardFile = filesRef.current.find((file) =>
+      file.name === offer.name && file.size === offer.size && file.mimeType === offer.mimeType
+    );
+    if (!sourcePeer || !boardFile || !managerRef.current) {
+      setError(`The original local copy of “${offer.name}” is not available on this device.`);
+      return;
+    }
+    try {
+      const stored = await getStoredBoardFile(boardIdRef.current, boardFile.id);
+      await managerRef.current.resumeFile(sourcePeer.id, sourcePeer.name, stored.file, offer);
+      setResumeOffers((current) => current.filter((item) =>
+        !(item.peerId === sourcePeerId && item.offer.transferId === offer.transferId)
+      ));
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : `Could not resume ${offer.name}.`);
+    }
+  };
+
   const removeFile = (file: BoardFileRecord) => {
     if (!clientRef.current) return;
     clientRef.current.activity();
@@ -624,6 +672,45 @@ export default function DistributedBoardPage() {
             </div>
 
         </div>
+
+        {transferProgress.length > 0 && (
+          <div className="mt-5 space-y-3">
+            {transferProgress.map(({ peerId: sourcePeerId, progress }) => {
+              const percent = progress.total > 0 ? Math.min(100, Math.round(progress.sent / progress.total * 100)) : 100;
+              const peerName = peersRef.current.find((peer) => peer.id === sourcePeerId)?.name ?? "Another device";
+              return (
+                <div key={sourcePeerId} className="rounded-xl border border-white/10 bg-white/[0.035] p-4">
+                  <div className="flex items-center justify-between gap-3 text-sm">
+                    <span className="min-w-0 truncate font-medium">{progress.fileName} · {peerName}</span>
+                    <span className="shrink-0 text-xs text-slate-400">{percent}%</span>
+                  </div>
+                  <div className="mt-3 h-2 overflow-hidden rounded-full bg-white/10">
+                    <div className="h-full rounded-full bg-lime-300 transition-all" style={{ width: `${percent}%` }} />
+                  </div>
+                  <p className="mt-2 text-xs text-slate-500">
+                    {progress.direction === "sending" ? "Sending" : "Receiving"} · {formatSize(progress.sent)} of {formatSize(progress.total)}
+                  </p>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {resumeOffers.length > 0 && (
+          <div className="mt-5 rounded-xl border border-amber-300/20 bg-amber-300/[0.04] p-4">
+            <p className="text-sm font-semibold text-amber-100">Interrupted transfers</p>
+            <p className="mt-1 text-xs text-slate-400">Verified receiver checkpoints are available. Resume sends only the remaining data.</p>
+            {resumeOffers.map(({ peerId: sourcePeerId, offer }) => (
+              <div key={`${sourcePeerId}:${offer.transferId}`} className="mt-3 flex items-center justify-between gap-3 rounded-lg border border-white/10 px-3 py-3">
+                <div className="min-w-0">
+                  <p className="truncate text-sm font-medium">{offer.name}</p>
+                  <p className="mt-1 text-xs text-slate-500">{formatSize(offer.committedOffset)} of {formatSize(offer.size)} saved</p>
+                </div>
+                <button onClick={() => void resumeBoardTransfer(sourcePeerId, offer)} className="shrink-0 rounded-lg bg-lime-300 px-3 py-2 text-xs font-semibold text-slate-950">Resume</button>
+              </div>
+            ))}
+          </div>
+        )}
 
         {error && <div role="alert" className="mt-5 rounded-xl border border-red-400/20 bg-red-400/[0.06] px-4 py-3 text-sm text-red-200">{error}</div>}
         <div className="mt-8 rounded-xl border border-amber-300/15 bg-amber-300/[0.04] p-4 text-xs leading-5 text-amber-100/80">File contents stay in browser-local storage and transfer directly between devices. Files remain while at least one device is connected. After the last device leaves, the drop clears in 10 minutes.</div>

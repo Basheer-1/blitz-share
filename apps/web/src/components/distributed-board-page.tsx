@@ -426,12 +426,14 @@ export default function DistributedBoardPage() {
     if (!source) return;
     replicatingRef.current.add(file.id);
     const received = waitForBulkFile(file);
+    void received.catch(() => undefined);
     expectedRequestsRef.current.add(file.id);
     try {
       await managerRef.current.requestFile(source.id, source.name, file.id);
       await received;
     } catch (cause) {
       bulkReceiversRef.current.delete(file.id);
+      bulkPromisesRef.current.delete(file.id);
       expectedRequestsRef.current.delete(file.id);
       setError(cause instanceof Error ? cause.message : `Could not replicate ${file.name} to this device.`);
     } finally {

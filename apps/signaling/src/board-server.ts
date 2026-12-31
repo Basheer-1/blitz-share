@@ -54,6 +54,8 @@ type Board = {
   dropMode: boolean;
   lastActivityAt: number;
   generation: number;
+  notepad: string;
+  notepadRevision: number;
 };
 type BoardClient = { boardId: string; peerId: string };
 
@@ -212,7 +214,8 @@ export function attachBoardSignaling(server: WebSocketServer) {
           board = {
             id: boardId, tokenHash: digest, peers: new Map(), files: new Map(),
             tombstones: new Map(), version: 0, touchedAt: now,
-            dropMode: data.dropMode === true, lastActivityAt: now, generation: 0
+            dropMode: data.dropMode === true, lastActivityAt: now, generation: 0,
+            notepad: "", notepadRevision: 0
           };
           boards.set(boardId, board);
         } else if (board.tokenHash !== digest) {
@@ -238,6 +241,8 @@ export function attachBoardSignaling(server: WebSocketServer) {
         if (board.dropMode && board.peers.size === 0 && board.files.size > 0 && now - board.lastActivityAt >= DROP_IDLE_TTL_MS) {
           board.files.clear();
           board.tombstones.clear();
+          board.notepad = "";
+          board.notepadRevision += 1;
           board.version += 1;
           board.generation += 1;
         }
@@ -256,6 +261,8 @@ export function attachBoardSignaling(server: WebSocketServer) {
           version: board.version,
           dropMode: board.dropMode,
           generation: board.generation,
+          notepad: board.notepad,
+          notepadRevision: board.notepadRevision,
           dropEpoch: DROP_EPOCH
         });
         broadcast(board, { type: "peer-joined", peer: publicPeer(peer) }, peerId);
@@ -534,6 +541,41 @@ export function attachBoardSignaling(server: WebSocketServer) {
         return;
       }
 
+      if (data.type === "save-notepad") {
+        if (!board.dropMode || !hasOnlyKeys(data, ["type", "text"]) ||
+            typeof data.text !== "string" || Buffer.byteLength(data.text, "utf8") > 48 * 1024) {
+          fail(socket, "Invalid shared notepad content");
+          return;
+        }
+        board.notepad = data.text;
+        board.notepadRevision += 1;
+        board.lastActivityAt = now;
+        broadcast(board, {
+          type: "notepad-updated",
+          text: board.notepad,
+          revision: board.notepadRevision,
+          updatedAt: now
+        });
+        return;
+      }
+
+      if (data.type === "clear-notepad") {
+        if (!board.dropMode || !hasOnlyKeys(data, ["type"])) {
+          fail(socket, "Invalid shared notepad clear request");
+          return;
+        }
+        board.notepad = "";
+        board.notepadRevision += 1;
+        board.lastActivityAt = now;
+        broadcast(board, {
+          type: "notepad-updated",
+          text: "",
+          revision: board.notepadRevision,
+          updatedAt: now
+        });
+        return;
+      }
+
       if (data.type === "remove-file") {
         if (!hasOnlyKeys(data, ["type", "fileId"])) { fail(socket, "Invalid deletion payload"); return; }
         const fileId = data.fileId;
@@ -603,6 +645,8 @@ export function attachBoardSignaling(server: WebSocketServer) {
       if (board.dropMode && board.peers.size === 0 && board.files.size > 0 && now - board.lastActivityAt >= DROP_IDLE_TTL_MS) {
         board.files.clear();
         board.tombstones.clear();
+        board.notepad = "";
+        board.notepadRevision += 1;
         board.version += 1;
         board.generation += 1;
         board.lastActivityAt = now;

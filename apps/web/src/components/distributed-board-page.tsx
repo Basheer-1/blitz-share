@@ -49,7 +49,6 @@ export default function DistributedBoardPage() {
   const [resumeOffers, setResumeOffers] = useState<Array<{ peerId: string; offer: ResumeOffer }>>([]);
   const [busyFiles, setBusyFiles] = useState<string[]>([]);
   const [downloadingAll, setDownloadingAll] = useState(false);
-  const [noteTitle, setNoteTitle] = useState("Shared note");
   const [noteText, setNoteText] = useState("");
   const [copyStatus, setCopyStatus] = useState("");
 
@@ -508,9 +507,7 @@ export default function DistributedBoardPage() {
 
   const saveNote = async () => {
     if (!noteText.trim()) return;
-    const safeTitle = noteTitle.trim().replace(/[\\/:*?"<>|]/g, "-").slice(0, 80) || "Shared note";
-    const fileName = safeTitle.toLowerCase().endsWith(".txt") ? safeTitle : `${safeTitle}.txt`;
-    const noteFile = new File([noteText], fileName, { type: "text/plain;charset=utf-8", lastModified: Date.now() });
+    const noteFile = new File([noteText], "Shared note.txt", { type: "text/plain;charset=utf-8", lastModified: Date.now() });
     await uploadFiles([noteFile]);
   };
 
@@ -685,15 +682,14 @@ export default function DistributedBoardPage() {
                   <p className="mt-1 text-xs text-slate-500">Write or paste text, then save it to the drop for everyone.</p>
                 </div>
               </div>
-              <label htmlFor="shared-note-title" className="mb-1.5 block text-xs font-medium text-slate-400">Note name</label>
-              <input id="shared-note-title" value={noteTitle} onChange={(event) => setNoteTitle(event.target.value)} maxLength={80} placeholder="Shared note" className="mb-3 w-full rounded-xl border border-white/10 bg-black/20 px-3 py-2.5 text-sm text-slate-100 outline-none placeholder:text-slate-600 focus:border-lime-300/40" />
               <label htmlFor="shared-note-text" className="mb-1.5 block text-xs font-medium text-slate-400">Text</label>
               <textarea id="shared-note-text" value={noteText} onChange={(event) => setNoteText(event.target.value)} placeholder="Type or paste anything here…" rows={8} className="w-full resize-y rounded-xl border border-white/10 bg-black/20 px-3 py-3 font-mono text-sm leading-6 text-slate-100 outline-none placeholder:text-slate-600 focus:border-lime-300/40" />
               <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
                 <span className="text-xs text-slate-500">{noteText.length.toLocaleString()} characters{copyStatus ? ` · ${copyStatus}` : ""}</span>
                 <div className="flex flex-wrap gap-2">
                   <button type="button" onClick={() => void copyNote()} disabled={!noteText} className="inline-flex items-center gap-2 rounded-xl border border-white/10 px-3.5 py-2.5 text-xs font-semibold text-slate-200 hover:bg-white/5 disabled:opacity-40"><Copy size={14} /> Copy</button>
-                  <button type="button" onClick={() => void saveNote()} disabled={!noteText.trim() || uploading || !isConnected} className="inline-flex items-center gap-2 rounded-xl bg-lime-300 px-3.5 py-2.5 text-xs font-semibold text-slate-950 hover:bg-lime-200 disabled:opacity-40"><Save size={14} /> Save to drop</button>
+                  <button type="button" onClick={() => void saveNote()} disabled={!noteText.trim() || uploading || !isConnected} className="inline-flex items-center gap-2 rounded-xl bg-lime-300 px-3.5 py-2.5 text-xs font-semibold text-slate-950 hover:bg-lime-200 disabled:opacity-40"><Save size={14} /> Save</button>
+                  <button type="button" onClick={() => setNoteText("")} disabled={!noteText} className="inline-flex items-center gap-2 rounded-xl border border-red-400/20 px-3.5 py-2.5 text-xs font-semibold text-red-200 hover:bg-red-400/10 disabled:opacity-40"><Trash2 size={14} /> Clear</button>
                 </div>
               </div>
             </section>

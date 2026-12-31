@@ -238,7 +238,7 @@ export function attachBoardSignaling(server: WebSocketServer) {
         const peer: BoardPeer = {
           id: peerId, name: name.trim(), socket, joinedAt: now, lastSeenAt: now, storageBytes
         };
-        if (board.dropMode && board.peers.size === 0 && board.files.size > 0 && now - board.lastActivityAt >= DROP_IDLE_TTL_MS) {
+        if (board.dropMode && board.peers.size === 0 && (board.files.size > 0 || board.notepad.length > 0) && now - board.lastActivityAt >= DROP_IDLE_TTL_MS) {
           board.files.clear();
           board.tombstones.clear();
           board.notepad = "";
@@ -642,7 +642,7 @@ export function attachBoardSignaling(server: WebSocketServer) {
           broadcast(board, { type: "catalogue-snapshot", files: [...board.files.values()].map(publicFile) });
         }
       }
-      if (board.dropMode && board.peers.size === 0 && board.files.size > 0 && now - board.lastActivityAt >= DROP_IDLE_TTL_MS) {
+      if (board.dropMode && board.peers.size === 0 && (board.files.size > 0 || board.notepad.length > 0) && now - board.lastActivityAt >= DROP_IDLE_TTL_MS) {
         board.files.clear();
         board.tombstones.clear();
         board.notepad = "";

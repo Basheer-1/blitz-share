@@ -424,7 +424,11 @@ test("Local Wi-Fi notepad is shared, restored to new peers, and cleared for ever
   assert.equal(secondSaved.text, "Shared across the network");
   assert.equal(firstSaved.revision, 1);
 
+  const firstThirdJoined = waitForMessage(first.socket);
+  const secondThirdJoined = waitForMessage(second.socket);
   const third = await joinDrop("192.0.2.44");
+  assert.equal((await firstThirdJoined).type, "peer-joined");
+  assert.equal((await secondThirdJoined).type, "peer-joined");
   assert.equal(third.response.notepad, "Shared across the network");
   assert.equal(third.response.notepadRevision, 1);
 

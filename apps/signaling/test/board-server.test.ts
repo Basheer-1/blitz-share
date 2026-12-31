@@ -403,3 +403,42 @@ test("batched local file manifests are published to every board participant", as
   publisher.socket.close();
   returning.socket.close();
 });
+
+
+test("Local Wi-Fi notepad is shared, restored to new peers, and cleared for everyone", async () => {
+  const first = await joinDrop("192.0.2.44");
+  assert.equal(first.response.notepad, "");
+  assert.equal(first.response.notepadRevision, 0);
+
+  const firstPeerJoined = waitForMessage(first.socket);
+  const second = await joinDrop("192.0.2.44");
+  assert.equal((await firstPeerJoined).type, "peer-joined");
+
+  const firstUpdate = waitForMessage(first.socket);
+  const secondUpdate = waitForMessage(second.socket);
+  second.socket.send(JSON.stringify({ type: "save-notepad", text: "Shared across the network" }));
+  const firstSaved = await firstUpdate;
+  const secondSaved = await secondUpdate;
+  assert.equal(firstSaved.type, "notepad-updated");
+  assert.equal(firstSaved.text, "Shared across the network");
+  assert.equal(secondSaved.text, "Shared across the network");
+  assert.equal(firstSaved.revision, 1);
+
+  const third = await joinDrop("192.0.2.44");
+  assert.equal(third.response.notepad, "Shared across the network");
+  assert.equal(third.response.notepadRevision, 1);
+
+  const firstCleared = waitForMessage(first.socket);
+  const secondCleared = waitForMessage(second.socket);
+  const thirdCleared = waitForMessage(third.socket);
+  first.socket.send(JSON.stringify({ type: "clear-notepad" }));
+  for (const event of await Promise.all([firstCleared, secondCleared, thirdCleared])) {
+    assert.equal(event.type, "notepad-updated");
+    assert.equal(event.text, "");
+    assert.equal(event.revision, 2);
+  }
+
+  first.socket.close();
+  second.socket.close();
+  third.socket.close();
+});

@@ -51,9 +51,14 @@ export default function DistributedBoardPage() {
   const [downloadingAll, setDownloadingAll] = useState(false);
   const [noteText, setNoteText] = useState("");
   const [copyStatus, setCopyStatus] = useState("");
+  const [saveStatus, setSaveStatus] = useState("");
 
   useEffect(() => {
     setPeerId(getPersistentPeerId());
+    try {
+      const savedNote = localStorage.getItem("blitz-share:local-drop-notepad");
+      if (savedNote !== null) setNoteText(savedNote);
+    } catch { /* Notepad remains usable when browser storage is unavailable. */ }
     return () => {
       managerRef.current?.close();
       clientRef.current?.close();
@@ -505,10 +510,21 @@ export default function DistributedBoardPage() {
     window.setTimeout(() => setCopyStatus(""), 2_000);
   };
 
-  const saveNote = async () => {
+  const saveNote = () => {
     if (!noteText.trim()) return;
-    const noteFile = new File([noteText], "Shared note.txt", { type: "text/plain;charset=utf-8", lastModified: Date.now() });
-    await uploadFiles([noteFile]);
+    try {
+      localStorage.setItem("blitz-share:local-drop-notepad", noteText);
+      setSaveStatus("Saved in this notepad");
+    } catch {
+      setError("Could not save this note in browser storage. Free some space and try again.");
+    }
+    window.setTimeout(() => setSaveStatus(""), 2_000);
+  };
+
+  const clearNote = () => {
+    setNoteText("");
+    setSaveStatus("");
+    try { localStorage.removeItem("blitz-share:local-drop-notepad"); } catch { /* The visible note is still cleared. */ }
   };
 
   const downloadFile = async (file: BoardFileRecord) => {
@@ -685,11 +701,11 @@ export default function DistributedBoardPage() {
               <label htmlFor="shared-note-text" className="mb-1.5 block text-xs font-medium text-slate-400">Text</label>
               <textarea id="shared-note-text" value={noteText} onChange={(event) => setNoteText(event.target.value)} placeholder="Type or paste anything here…" rows={8} className="w-full resize-y rounded-xl border border-white/10 bg-black/20 px-3 py-3 font-mono text-sm leading-6 text-slate-100 outline-none placeholder:text-slate-600 focus:border-lime-300/40" />
               <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-                <span className="text-xs text-slate-500">{noteText.length.toLocaleString()} characters{copyStatus ? ` · ${copyStatus}` : ""}</span>
+                <span className="text-xs text-slate-500">{noteText.length.toLocaleString()} characters{copyStatus ? ` · ${copyStatus}` : saveStatus ? ` · ${saveStatus}` : ""}</span>
                 <div className="flex flex-wrap gap-2">
                   <button type="button" onClick={() => void copyNote()} disabled={!noteText} className="inline-flex items-center gap-2 rounded-xl border border-white/10 px-3.5 py-2.5 text-xs font-semibold text-slate-200 hover:bg-white/5 disabled:opacity-40"><Copy size={14} /> Copy</button>
-                  <button type="button" onClick={() => void saveNote()} disabled={!noteText.trim() || uploading || !isConnected} className="inline-flex items-center gap-2 rounded-xl bg-lime-300 px-3.5 py-2.5 text-xs font-semibold text-slate-950 hover:bg-lime-200 disabled:opacity-40"><Save size={14} /> Save</button>
-                  <button type="button" onClick={() => setNoteText("")} disabled={!noteText} className="inline-flex items-center gap-2 rounded-xl border border-red-400/20 px-3.5 py-2.5 text-xs font-semibold text-red-200 hover:bg-red-400/10 disabled:opacity-40"><Trash2 size={14} /> Clear</button>
+                  <button type="button" onClick={saveNote} disabled={!noteText.trim()} className="inline-flex items-center gap-2 rounded-xl bg-lime-300 px-3.5 py-2.5 text-xs font-semibold text-slate-950 hover:bg-lime-200 disabled:opacity-40"><Save size={14} /> Save</button>
+                  <button type="button" onClick={clearNote} disabled={!noteText} className="inline-flex items-center gap-2 rounded-xl border border-red-400/20 px-3.5 py-2.5 text-xs font-semibold text-red-200 hover:bg-red-400/10 disabled:opacity-40"><Trash2 size={14} /> Clear</button>
                 </div>
               </div>
             </section>

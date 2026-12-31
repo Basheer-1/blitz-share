@@ -55,10 +55,6 @@ export default function DistributedBoardPage() {
 
   useEffect(() => {
     setPeerId(getPersistentPeerId());
-    try {
-      const savedNote = localStorage.getItem("blitz-share:local-drop-notepad");
-      if (savedNote !== null) setNoteText(savedNote);
-    } catch { /* Notepad remains usable when browser storage is unavailable. */ }
     return () => {
       managerRef.current?.close();
       clientRef.current?.close();
@@ -129,6 +125,7 @@ export default function DistributedBoardPage() {
           : [];
         setPeers(joinedPeers);
         setFiles(joinedFiles);
+        setNoteText(typeof event.notepad === "string" ? event.notepad : "");
         peersRef.current = joinedPeers;
         filesRef.current = joinedFiles;
         const boardId = boardIdRef.current;
@@ -207,6 +204,14 @@ export default function DistributedBoardPage() {
         }
         updateFiles(() => []);
         setStatus("Drop automatically cleared after 10 minutes of inactivity.");
+        break;
+      }
+      case "notepad-updated": {
+        if (typeof event.text === "string" && typeof event.revision === "number") {
+          setNoteText(event.text);
+          setSaveStatus("Shared with everyone");
+          window.setTimeout(() => setSaveStatus(""), 2_000);
+        }
         break;
       }
       case "peer-joined": {
@@ -512,19 +517,31 @@ export default function DistributedBoardPage() {
 
   const saveNote = () => {
     if (!noteText.trim()) return;
-    try {
-      localStorage.setItem("blitz-share:local-drop-notepad", noteText);
-      setSaveStatus("Saved in this notepad");
-    } catch {
-      setError("Could not save this note in browser storage. Free some space and try again.");
+    if (new TextEncoder().encode(noteText).byteLength > 48 * 1024) {
+      setError("The shared notepad is limited to 48 KB of text.");
+      return;
     }
-    window.setTimeout(() => setSaveStatus(""), 2_000);
+    try {
+      if (!clientRef.current?.isConnected()) throw new Error("Reconnect to the local drop before saving the shared note.");
+      clientRef.current.saveNotepad(noteText);
+      setSaveStatus("Saving for everyone…");
+      setError("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not save the shared note.");
+    }
   };
 
   const clearNote = () => {
-    setNoteText("");
-    setSaveStatus("");
-    try { localStorage.removeItem("blitz-share:local-drop-notepad"); } catch { /* The visible note is still cleared. */ }
+    try {
+      if (!clientRef.current?.isConnected()) throw new Error("Reconnect to the local drop before clearing the shared note.");
+      clientRef.current.clearNotepad();
+      setNoteText("");
+      setSaveStatus("Cleared for everyone");
+      setError("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not clear the shared note.");
+    }
+    window.setTimeout(() => setSaveStatus(""), 2_000);
   };
 
   const downloadFile = async (file: BoardFileRecord) => {
@@ -695,7 +712,7 @@ export default function DistributedBoardPage() {
                 <span className="grid size-10 place-items-center rounded-xl bg-lime-300/10 text-lime-200"><NotebookPen size={19} /></span>
                 <div>
                   <h2 className="font-semibold">Shared notepad</h2>
-                  <p className="mt-1 text-xs text-slate-500">Write or paste text, then save it to the drop for everyone.</p>
+                  <p className="mt-1 text-xs text-slate-500">Write or paste text, then save it for everyone on this network.</p>
                 </div>
               </div>
               <label htmlFor="shared-note-text" className="mb-1.5 block text-xs font-medium text-slate-400">Text</label>

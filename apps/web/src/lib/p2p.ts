@@ -144,8 +144,10 @@ export type SessionOptions = {
   onError: (message: string) => void;
 };
 
-const CHUNK_SIZE = 16 * 1024;
-const BUFFER_LIMIT = 1024 * 1024;
+// Keep each encrypted SCTP message below the widely supported 64 KiB limit,
+// while reducing per-message hashing, encryption, and storage overhead.
+const CHUNK_SIZE = 48 * 1024;
+const BUFFER_LIMIT = 4 * 1024 * 1024;
 const GCM_IV_SIZE = 12;
 const CHECKPOINT_INTERVAL_CHUNKS = 32;
 

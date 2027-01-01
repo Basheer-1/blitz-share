@@ -76,28 +76,30 @@ export class BoardPeerManager {
           this.options.onError("Received an invalid shared-file request.");
           return;
         }
+        const fileId = message.fileId;
         // A peer can emit duplicate requests when a user clicks Download while
         // background replication is already running. One ordered RTCDataChannel
         // must serve only one copy of a given board file at a time.
-        const sendKey = `${peerId}:${message.fileId}`;
+        const sendKey = `${peerId}:${fileId}`;
         if (this.activeFileSends.has(sendKey)) return;
         this.activeFileSends.add(sendKey);
         const previous = this.peerSendQueues.get(peerId) ?? Promise.resolve();
         const task = previous.catch(() => undefined).then(async () => {
-          let sourceFile = this.sourceFiles.get(message.fileId);
+          let sourceFile = this.sourceFiles.get(fileId);
           let sourceName = sourceFile?.name ?? "";
           if (!sourceFile) {
             try {
-              const stored = await getStoredBoardFile(this.options.boardId, message.fileId);
+              const stored = await getStoredBoardFile(this.options.boardId, fileId);
               sourceFile = stored.file;
               sourceName = stored.record.name;
             } catch (error) {
               // The catalogue claim must be withdrawn if this browser no longer has a verified copy.
-              this.options.client.withdrawReplica(message.fileId);
+              this.options.client.withdrawReplica(fileId);
               throw error;
             }
           }
-          await session.sendFiles([sourceFile], message.fileId);
+          if (!sourceFile) throw new Error("This browser no longer has a verified local copy.");
+          await session.sendFiles([sourceFile], fileId);
           this.options.onStatus(peerId, `Sent ${sourceName}`);
         });
         this.peerSendQueues.set(peerId, task);

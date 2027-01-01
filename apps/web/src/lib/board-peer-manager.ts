@@ -32,6 +32,7 @@ export class BoardPeerManager {
   private readonly names = new Map<string, string>();
   private readonly initiated = new Set<string>();
   private readonly sourceFiles = new Map<string, File>();
+  private readonly activeFileSends = new Set<string>();
 
   constructor(private readonly options: {
     boardId: string;
@@ -74,25 +75,32 @@ export class BoardPeerManager {
           this.options.onError("Received an invalid shared-file request.");
           return;
         }
-        let sourceFile = this.sourceFiles.get(message.fileId);
-        let sourceName = sourceFile?.name ?? "";
-        if (!sourceFile) {
-          try {
-            const stored = await getStoredBoardFile(this.options.boardId, message.fileId);
-            sourceFile = stored.file;
-            sourceName = stored.record.name;
-          } catch (error) {
-            // The catalogue claim must be withdrawn if this browser no longer has a verified copy.
-            this.options.client.withdrawReplica(message.fileId);
-            this.options.onError(error instanceof Error ? error.message : "This browser no longer has a verified local copy.");
-            return;
-          }
-        }
+        // A peer can emit duplicate requests when a user clicks Download while
+        // background replication is already running. One ordered RTCDataChannel
+        // must serve only one copy of a given board file at a time.
+        if (this.activeFileSends.has(message.fileId)) return;
+        this.activeFileSends.add(message.fileId);
         try {
+          let sourceFile = this.sourceFiles.get(message.fileId);
+          let sourceName = sourceFile?.name ?? "";
+          if (!sourceFile) {
+            try {
+              const stored = await getStoredBoardFile(this.options.boardId, message.fileId);
+              sourceFile = stored.file;
+              sourceName = stored.record.name;
+            } catch (error) {
+              // The catalogue claim must be withdrawn if this browser no longer has a verified copy.
+              this.options.client.withdrawReplica(message.fileId);
+              this.options.onError(error instanceof Error ? error.message : "This browser no longer has a verified local copy.");
+              return;
+            }
+          }
           await session.sendFiles([sourceFile], message.fileId);
           this.options.onStatus(peerId, `Sent ${sourceName}`);
         } catch (error) {
           this.options.onError(error instanceof Error ? error.message : "Could not serve this shared file.");
+        } finally {
+          this.activeFileSends.delete(message.fileId);
         }
       },
       onResumeOffers: (offers) => this.options.onResumeOffers?.(peerId, offers)

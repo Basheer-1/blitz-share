@@ -146,10 +146,10 @@ export type SessionOptions = {
 
 // Keep each encrypted SCTP message below the widely supported 64 KiB limit,
 // while reducing per-message hashing, encryption, and storage overhead.
-const CHUNK_SIZE = 48 * 1024;
+const CHUNK_SIZE = 60 * 1024;
 const BUFFER_LIMIT = 4 * 1024 * 1024;
 const GCM_IV_SIZE = 12;
-const CHECKPOINT_INTERVAL_CHUNKS = 32;
+const CHECKPOINT_INTERVAL_CHUNKS = 128;
 
 function toBase64Url(bytes: Uint8Array) {
   let binary = "";
@@ -236,7 +236,7 @@ export class P2PSession {
   private pendingCandidates: RTCIceCandidateInit[] = [];
   private receiveWriter: LocalWritable | null = null;
   private receiveDirectory: LocalDirectoryHandle | null = null;
-  private incoming: { transferId: string; name: string; size: number; mimeType: string; received: number; hashChain: Uint8Array; storageName: string; checkpointName: string; chunksSinceCheckpoint: number; handle: LocalFileHandle; boardFileId?: string } | null = null;
+  private incoming: { transferId: string; name: string; size: number; mimeType: string; received: number; hashChain: Uint8Array; storageName: string; checkpointName: string; chunksSinceCheckpoint: number; pendingChunks: Uint8Array[]; pendingBytes: number; handle: LocalFileHandle; boardFileId?: string } | null = null;
   private dataQueue: Promise<void> = Promise.resolve();
   private closed = false;
   private transferCancelled = false;
@@ -618,7 +618,7 @@ export class P2PSession {
             mimeType: checkpoint.mimeType, received: checkpoint.committedOffset,
             hashChain: Uint8Array.from(checkpoint.hashChain.match(/../g) ?? [], (byte) => parseInt(byte, 16)),
             storageName: checkpoint.storageName, checkpointName: `blitz-share-${checkpoint.transferId}.json`,
-            chunksSinceCheckpoint: 0, handle
+            chunksSinceCheckpoint: 0, pendingChunks: [], pendingBytes: 0, handle
           };
           this.channel?.send(JSON.stringify({ type: "resume-ready", transferId: checkpoint.transferId,
             offset: checkpoint.committedOffset, hashChain: checkpoint.hashChain }));
@@ -688,7 +688,7 @@ export class P2PSession {
             name: message.name,
             size: message.size as number,
             mimeType: typeof message.mimeType === "string" ? message.mimeType : "application/octet-stream",
-            received: 0, hashChain: new Uint8Array(32), storageName, checkpointName, chunksSinceCheckpoint: 0, handle,
+            received: 0, hashChain: new Uint8Array(32), storageName, checkpointName, chunksSinceCheckpoint: 0, pendingChunks: [], pendingBytes: 0, handle,
             ...(typeof message.fileId === "string" ? { boardFileId: message.fileId } : {})
           };
           await this.commitReceiveCheckpoint(this.incoming);
@@ -700,6 +700,7 @@ export class P2PSession {
             this.reportProgress(null);
             this.options.onError("File integrity verification failed. The incomplete file was discarded.");
           } else {
+            await this.flushIncoming(file);
             await this.receiveWriter?.close();
             this.receiveWriter = null;
             await this.receiveDirectory?.removeEntry(file.checkpointName).catch(() => undefined);
@@ -739,10 +740,14 @@ export class P2PSession {
       return;
     }
     this.incoming.hashChain = await updateHashChain(this.incoming.hashChain, plaintext);
-    await this.receiveWriter.write(plaintext);
+    this.incoming.pendingChunks.push(new Uint8Array(plaintext));
+    this.incoming.pendingBytes += plaintext.byteLength;
     this.incoming.received += plaintext.byteLength;
     this.incoming.chunksSinceCheckpoint += 1;
-    if (this.incoming.chunksSinceCheckpoint >= CHECKPOINT_INTERVAL_CHUNKS || this.incoming.received === this.incoming.size) {
+    // OPFS writes are much more efficient in ~1 MiB batches than one 48–60 KiB
+    // write per SCTP message. Keep the in-memory batch bounded.
+    if (this.incoming.pendingBytes >= 1024 * 1024) await this.flushIncoming(this.incoming);
+    if (this.incoming.chunksSinceCheckpoint >= CHECKPOINT_INTERVAL_CHUNKS) {
       await this.commitReceiveCheckpoint(this.incoming);
     }
     this.reportProgress({
@@ -753,8 +758,23 @@ export class P2PSession {
     });
   }
 
+  private async flushIncoming(file: NonNullable<P2PSession["incoming"]>) {
+    if (file.pendingBytes === 0) return;
+    if (!this.receiveWriter) throw new Error("Receiver storage is not ready.");
+    const batch = new Uint8Array(file.pendingBytes);
+    let offset = 0;
+    for (const chunk of file.pendingChunks) {
+      batch.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    await this.receiveWriter.write(batch.buffer);
+    file.pendingChunks = [];
+    file.pendingBytes = 0;
+  }
+
   private async commitReceiveCheckpoint(file: NonNullable<P2PSession["incoming"]>) {
     if (!this.receiveDirectory || !this.receiveWriter) throw new Error("Receiver storage is not ready.");
+    await this.flushIncoming(file);
     await this.receiveWriter.close();
     this.receiveWriter = null;
     const checkpoint = {
@@ -779,6 +799,16 @@ export class P2PSession {
 
   private async suspendIncoming() {
     await this.dataQueue.catch(() => undefined);
+    const file = this.incoming;
+    if (file && this.receiveWriter) {
+      try {
+        // Commit every successfully received byte before the peer disconnects,
+        // so larger periodic checkpoints do not sacrifice resume reliability.
+        await this.commitReceiveCheckpoint(file);
+      } catch {
+        // Keep the last durable checkpoint if the final flush itself fails.
+      }
+    }
     try { await this.receiveWriter?.close(); } catch { /* preserve the last committed checkpoint */ }
     this.receiveWriter = null;
     this.incoming = null;

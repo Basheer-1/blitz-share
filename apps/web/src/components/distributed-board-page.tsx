@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
-  ArrowLeft, Download, File as FileIcon, FilePlus2, LoaderCircle, Trash2, Wifi, Archive
+  ArrowLeft, Download, File as FileIcon, FilePlus2, LoaderCircle, Trash2, Wifi, Archive, NotebookPen, Copy, Save
 } from "lucide-react";
 import {
   ANONYMOUS_DROP_ID, ANONYMOUS_DROP_TOKEN, DistributedBoardClient,
@@ -49,6 +49,9 @@ export default function DistributedBoardPage() {
   const [resumeOffers, setResumeOffers] = useState<Array<{ peerId: string; offer: ResumeOffer }>>([]);
   const [busyFiles, setBusyFiles] = useState<string[]>([]);
   const [downloadingAll, setDownloadingAll] = useState(false);
+  const [noteText, setNoteText] = useState("");
+  const [copyStatus, setCopyStatus] = useState("");
+  const [saveStatus, setSaveStatus] = useState("");
 
   useEffect(() => {
     setPeerId(getPersistentPeerId());
@@ -122,6 +125,7 @@ export default function DistributedBoardPage() {
           : [];
         setPeers(joinedPeers);
         setFiles(joinedFiles);
+        setNoteText(typeof event.notepad === "string" ? event.notepad : "");
         peersRef.current = joinedPeers;
         filesRef.current = joinedFiles;
         const boardId = boardIdRef.current;
@@ -200,6 +204,14 @@ export default function DistributedBoardPage() {
         }
         updateFiles(() => []);
         setStatus("Drop automatically cleared after 10 minutes of inactivity.");
+        break;
+      }
+      case "notepad-updated": {
+        if (typeof event.text === "string" && typeof event.revision === "number") {
+          setNoteText(event.text);
+          setSaveStatus("Shared with everyone");
+          window.setTimeout(() => setSaveStatus(""), 2_000);
+        }
         break;
       }
       case "peer-joined": {
@@ -462,22 +474,23 @@ export default function DistributedBoardPage() {
         managerRef.current?.registerSourceFile(prepared.id, file);
       }
 
-      // Publish the verified manifest first. Peers can now request the file directly
-      // from the selected File object while this device persists its own local copy.
-      client.publishFiles(preparedFiles);
-      setUploadProgress(`Streaming to connected devices and saving local copies…`);
+      // Keep files private to this device while the complete local copy is being
+      // written. Publish each file only after its save succeeds, so no peer can
+      // start a download from a partial/incomplete source.
       for (let index = 0; index < batch.length; index += 1) {
         const file = batch[index];
         const prepared = preparedFiles[index];
         try {
+          setUploadProgress(`Saving ${index + 1}/${batch.length}: ${file.name}`);
           await storeBoardFile(boardId, file, prepared.id, prepared);
           storedFileIds.add(prepared.id);
+          client.publishFiles([prepared]);
         } catch (cause) {
           client.withdrawReplica(prepared.id);
           throw cause;
         }
       }
-      setUploadProgress(`Added ${preparedFiles.length} file(s) to the drop.`);
+      setUploadProgress(`Added ${storedFileIds.size} file(s) to the drop.`);
       window.setTimeout(() => setUploadProgress(""), 2_500);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not upload these files to the board.");
@@ -491,6 +504,45 @@ export default function DistributedBoardPage() {
       if (activityTimer !== null) window.clearInterval(activityTimer);
       setUploading(false);
     }
+  };
+
+  const copyNote = async () => {
+    try {
+      await navigator.clipboard.writeText(noteText);
+      setCopyStatus("Copied to clipboard");
+    } catch {
+      setError("Clipboard access was blocked by this browser. Select the text and copy it manually.");
+    }
+    window.setTimeout(() => setCopyStatus(""), 2_000);
+  };
+
+  const saveNote = () => {
+    if (!noteText.trim()) return;
+    if (new TextEncoder().encode(noteText).byteLength > 48 * 1024) {
+      setError("The shared notepad is limited to 48 KB of text.");
+      return;
+    }
+    try {
+      if (!clientRef.current?.isConnected()) throw new Error("Reconnect to the local drop before saving the shared note.");
+      clientRef.current.saveNotepad(noteText);
+      setSaveStatus("Saving for everyone…");
+      setError("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not save the shared note.");
+    }
+  };
+
+  const clearNote = () => {
+    try {
+      if (!clientRef.current?.isConnected()) throw new Error("Reconnect to the local drop before clearing the shared note.");
+      clientRef.current.clearNotepad();
+      setNoteText("");
+      setSaveStatus("Cleared for everyone");
+      setError("");
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : "Could not clear the shared note.");
+    }
+    window.setTimeout(() => setSaveStatus(""), 2_000);
   };
 
   const downloadFile = async (file: BoardFileRecord) => {
@@ -656,6 +708,25 @@ export default function DistributedBoardPage() {
           </div>
         )}
         <div className="mt-8 space-y-5">
+            <section className="rounded-2xl border border-white/10 bg-white/[0.025] p-5">
+              <div className="mb-4 flex items-center gap-3">
+                <span className="grid size-10 place-items-center rounded-xl bg-lime-300/10 text-lime-200"><NotebookPen size={19} /></span>
+                <div>
+                  <h2 className="font-semibold">Shared notepad</h2>
+                  <p className="mt-1 text-xs text-slate-500">Write or paste text, then save it for everyone on this network.</p>
+                </div>
+              </div>
+              <label htmlFor="shared-note-text" className="mb-1.5 block text-xs font-medium text-slate-400">Text</label>
+              <textarea id="shared-note-text" value={noteText} onChange={(event) => setNoteText(event.target.value)} placeholder="Type or paste anything here…" rows={8} className="w-full resize-y rounded-xl border border-white/10 bg-black/20 px-3 py-3 font-mono text-sm leading-6 text-slate-100 outline-none placeholder:text-slate-600 focus:border-lime-300/40" />
+              <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                <span className="text-xs text-slate-500">{noteText.length.toLocaleString()} characters{copyStatus ? ` · ${copyStatus}` : saveStatus ? ` · ${saveStatus}` : ""}</span>
+                <div className="flex flex-wrap gap-2">
+                  <button type="button" onClick={() => void copyNote()} disabled={!noteText} className="inline-flex items-center gap-2 rounded-xl border border-white/10 px-3.5 py-2.5 text-xs font-semibold text-slate-200 hover:bg-white/5 disabled:opacity-40"><Copy size={14} /> Copy</button>
+                  <button type="button" onClick={saveNote} disabled={!noteText.trim()} className="inline-flex items-center gap-2 rounded-xl bg-lime-300 px-3.5 py-2.5 text-xs font-semibold text-slate-950 hover:bg-lime-200 disabled:opacity-40"><Save size={14} /> Save</button>
+                  <button type="button" onClick={clearNote} disabled={!noteText} className="inline-flex items-center gap-2 rounded-xl border border-red-400/20 px-3.5 py-2.5 text-xs font-semibold text-red-200 hover:bg-red-400/10 disabled:opacity-40"><Trash2 size={14} /> Clear</button>
+                </div>
+              </div>
+            </section>
             <div className="rounded-2xl border border-dashed border-white/15 bg-white/[0.025] p-5" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); void uploadFiles(Array.from(event.dataTransfer.files)); }}>
               <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">Shared drop</h2><p className="mt-1 text-xs text-slate-500">Anyone on this network can add, download, or remove files.</p></div>
                 <div className="flex flex-wrap items-center gap-2">

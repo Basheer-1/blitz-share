@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { test } from "node:test";
 import { computeHashChainPrefix } from "../../web/src/lib/p2p";
 
-const CHUNK_SIZE = 16 * 1024;
+const CHUNK_SIZE = 48 * 1024;
 
 function referenceHashChain(bytes: Uint8Array, endOffset: number) {
   let previous = Buffer.alloc(32);

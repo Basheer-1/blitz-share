@@ -80,18 +80,21 @@ export default function DistributedBoardPage() {
       if (!fileId) throw new Error("Received file is not associated with a board entry.");
       const expected = filesRef.current.find((file) => file.id === fileId);
       if (!expected) throw new Error("This file was removed from the shared board before the transfer completed.");
+      // Keep the completed OPFS file handle alive before storeReceivedBoardFile
+      // moves the verified copy into the shared board directory and removes the
+      // temporary transfer file. Avoid re-reading and re-hashing the saved copy.
+      const completedFile = await received.handle.getFile();
       await storeReceivedBoardFile(boardId, received, expected.sha256);
       clientRef.current?.advertiseReplica(fileId);
-      const saved = await getStoredBoardFile(boardId, fileId);
       const bulkReceiver = bulkReceiversRef.current.get(fileId);
       if (bulkReceiver) {
         bulkReceiversRef.current.delete(fileId);
-        bulkReceiver(saved.file);
+        bulkReceiver(completedFile);
       } else {
-        const downloadUrl = URL.createObjectURL(saved.file);
+        const downloadUrl = URL.createObjectURL(completedFile);
         const anchor = document.createElement("a");
         anchor.href = downloadUrl;
-        anchor.download = saved.record.name;
+        anchor.download = received.name;
         document.body.appendChild(anchor);
         anchor.click();
         anchor.remove();
@@ -472,19 +475,19 @@ export default function DistributedBoardPage() {
         preparedFiles.push(prepared);
         preparedFileIds.push(prepared.id);
         managerRef.current?.registerSourceFile(prepared.id, file);
+        // Publish as soon as the verified manifest exists. Peers can request
+        // the original File immediately while this device persists its replica.
+        client.publishFiles([prepared]);
       }
 
-      // Keep files private to this device while the complete local copy is being
-      // written. Publish each file only after its save succeeds, so no peer can
-      // start a download from a partial/incomplete source.
+      // Persist this device's own replica concurrently with peer-to-peer sends.
       for (let index = 0; index < batch.length; index += 1) {
         const file = batch[index];
         const prepared = preparedFiles[index];
         try {
-          setUploadProgress(`Saving ${index + 1}/${batch.length}: ${file.name}`);
+          setUploadProgress(`Saving locally ${index + 1}/${batch.length}: ${file.name}`);
           await storeBoardFile(boardId, file, prepared.id, prepared);
           storedFileIds.add(prepared.id);
-          client.publishFiles([prepared]);
         } catch (cause) {
           client.withdrawReplica(prepared.id);
           throw cause;
@@ -549,30 +552,50 @@ export default function DistributedBoardPage() {
     setError("");
     clientRef.current?.activity();
     setBusyFiles((current) => current.includes(file.id) ? current : [...current, file.id]);
+    let ownsTransferLock = false;
     try {
-      const local = await getStoredBoardFile(boardIdRef.current, file.id).catch(() => null);
-      if (!local && file.replicaPeerIds.includes(getPersistentPeerId())) {
-        clientRef.current?.withdrawReplica(file.id);
-      }
-      if (local) {
-        const url = URL.createObjectURL(local.file);
+      const downloadToDevice = (sourceFile: File) => {
+        const url = URL.createObjectURL(sourceFile);
         const anchor = document.createElement("a");
         anchor.href = url;
         anchor.download = file.name;
+        document.body.appendChild(anchor);
         anchor.click();
+        anchor.remove();
         window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
-        setBusyFiles((current) => current.filter((id) => id !== file.id));
+        setStatus(`Downloaded ${file.name}`);
+      };
+      const local = await getStoredBoardFile(boardIdRef.current, file.id).catch(() => null);
+      if (local) {
+        downloadToDevice(local.file);
         return;
+      }
+      if (file.replicaPeerIds.includes(getPersistentPeerId())) {
+        clientRef.current?.withdrawReplica(file.id);
       }
       const source = peersRef.current.find((peer) => peer.id !== peerId && file.replicaPeerIds.includes(peer.id));
       if (!source) throw new Error("No online peer currently has a verified copy of this file.");
-      expectedRequestsRef.current.add(file.id);
-      await managerRef.current?.requestFile(source.id, source.name, file.id);
-      setStatus(`Requesting ${file.name} from ${source.name}…`);
+      if (!replicatingRef.current.has(file.id)) {
+        replicatingRef.current.add(file.id);
+        ownsTransferLock = true;
+      }
+      // A new file is already being replicated in the background. Reuse that
+      // exact receive promise instead of issuing a second request over the same
+      // ordered data channel (which used to collide with the active file offer).
+      const received = waitForBulkFile(file);
+      void received.catch(() => undefined);
+      if (ownsTransferLock) {
+        expectedRequestsRef.current.add(file.id);
+        await managerRef.current?.requestFile(source.id, source.name, file.id);
+      }
+      const completed = await received;
+      downloadToDevice(completed);
     } catch (cause) {
       expectedRequestsRef.current.delete(file.id);
-      setBusyFiles((current) => current.filter((id) => id !== file.id));
       setError(cause instanceof Error ? cause.message : "Could not download this file.");
+    } finally {
+      if (ownsTransferLock) replicatingRef.current.delete(file.id);
+      setBusyFiles((current) => current.filter((id) => id !== file.id));
     }
   };
 
@@ -603,26 +626,35 @@ export default function DistributedBoardPage() {
     if (replicatingRef.current.has(file.id)) return;
     const boardId = boardIdRef.current;
     if (!boardId || !managerRef.current) return;
-    const local = await getStoredBoardFile(boardId, file.id).catch(() => null);
-    if (local) return;
-    const source = peersRef.current.find((peer) =>
-      peer.id !== peerId && file.replicaPeerIds.includes(peer.id)
-    );
-    if (!source) return;
+    // Claim the file synchronously before the first await so a simultaneous
+    // Download click cannot start a second receive operation.
     replicatingRef.current.add(file.id);
     try {
+      const local = await getStoredBoardFile(boardId, file.id).catch(() => null);
+      if (local) {
+        const waiting = bulkReceiversRef.current.get(file.id);
+        if (waiting) {
+          bulkReceiversRef.current.delete(file.id);
+          waiting(local.file);
+        }
+        return;
+      }
+      const source = peersRef.current.find((peer) =>
+        peer.id !== peerId && file.replicaPeerIds.includes(peer.id)
+      );
+      if (!source) return;
+      const received = waitForBulkFile(file);
+      void received.catch(() => undefined);
       const checkpoints = await listReceiveCheckpoints().catch(() => []);
       const checkpointExists = checkpoints.some((item) =>
         item.name === file.name && item.size === file.size && item.mimeType === file.mimeType
       );
       if (checkpointExists) {
-        // Establish the peer channel first. The receiver advertises its durable
-        // checkpoint and the source automatically resumes from the verified offset.
+        // The same receive promise is shared with an explicit Download click.
         await managerRef.current.connectToPeer(source.id, source.name);
+        await received;
         return;
       }
-      const received = waitForBulkFile(file);
-      void received.catch(() => undefined);
       expectedRequestsRef.current.add(file.id);
       await managerRef.current.requestFile(source.id, source.name, file.id);
       await received;

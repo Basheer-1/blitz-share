@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main, feat/local-wifi-sharing, feat/distributed-lan-board, fix/webrtc-connection-reliability]
+    branches: [main, feat/local-wifi-sharing, feat/distributed-lan-board, fix/webrtc-connection-reliability, feat/local-wifi-shared-notepad]
   pull_request:
-    branches: [main, feat/local-wifi-sharing, fix/webrtc-connection-reliability]
+    branches: [main, feat/local-wifi-sharing, fix/webrtc-connection-reliability, feat/streaming-transfer-both-modes]
 
 jobs:
   verify:

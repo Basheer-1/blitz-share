@@ -647,7 +647,6 @@ export default function DistributedBoardPage() {
         bulkPromisesRef.current.delete(file.id);
         expectedRequestsRef.current.delete(file.id);
         throw failure;
-      } finally {
       }
     })().catch(() => undefined);
     return received;

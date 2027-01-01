@@ -605,15 +605,12 @@ export default function DistributedBoardPage() {
     return promise;
   };
 
-  const replicatingRef = useRef(new Set<string>());
-
   // One shared promise owns the complete receive operation for each file.
   // Background replication, Download, and Download all all reuse it.
   const ensureLocalFile = (file: BoardFileRecord): Promise<File> => {
     const existing = bulkPromisesRef.current.get(file.id);
     if (existing) return existing;
     const received = waitForBulkFile(file);
-    replicatingRef.current.add(file.id);
     void (async () => {
       try {
         const boardId = boardIdRef.current;
@@ -651,7 +648,6 @@ export default function DistributedBoardPage() {
         expectedRequestsRef.current.delete(file.id);
         throw failure;
       } finally {
-        replicatingRef.current.delete(file.id);
       }
     })().catch(() => undefined);
     return received;
@@ -676,17 +672,7 @@ export default function DistributedBoardPage() {
         const item = files[index];
         let local = await getStoredBoardFile(boardIdRef.current, item.id).catch(() => null);
         if (!local) {
-          const source = peersRef.current.find((peer) => peer.id !== peerId && item.replicaPeerIds.includes(peer.id));
-          if (!source || !managerRef.current) {
-            throw new Error(`"${item.name}" is unavailable because no online device has a verified copy.`);
-          }
-          const received = waitForBulkFile(item);
-          void received.catch(() => undefined);
-          if (!replicatingRef.current.has(item.id)) {
-            expectedRequestsRef.current.add(item.id);
-            await managerRef.current.requestFile(source.id, source.name, item.id);
-          }
-          await received;
+          await ensureLocalFile(item);
           local = await getStoredBoardFile(boardIdRef.current, item.id);
         }
         entries.push({ name: local.record.name, file: local.file });

@@ -78,8 +78,9 @@ export class BoardPeerManager {
         // A peer can emit duplicate requests when a user clicks Download while
         // background replication is already running. One ordered RTCDataChannel
         // must serve only one copy of a given board file at a time.
-        if (this.activeFileSends.has(message.fileId)) return;
-        this.activeFileSends.add(message.fileId);
+        const sendKey = `${peerId}:${message.fileId}`;
+        if (this.activeFileSends.has(sendKey)) return;
+        this.activeFileSends.add(sendKey);
         try {
           let sourceFile = this.sourceFiles.get(message.fileId);
           let sourceName = sourceFile?.name ?? "";
@@ -100,7 +101,7 @@ export class BoardPeerManager {
         } catch (error) {
           this.options.onError(error instanceof Error ? error.message : "Could not serve this shared file.");
         } finally {
-          this.activeFileSends.delete(message.fileId);
+          this.activeFileSends.delete(sendKey);
         }
       },
       onResumeOffers: (offers) => this.options.onResumeOffers?.(peerId, offers)

@@ -33,6 +33,7 @@ export class BoardPeerManager {
   private readonly initiated = new Set<string>();
   private readonly sourceFiles = new Map<string, File>();
   private readonly activeFileSends = new Set<string>();
+  private readonly peerSendQueues = new Map<string, Promise<void>>();
 
   constructor(private readonly options: {
     boardId: string;
@@ -81,7 +82,8 @@ export class BoardPeerManager {
         const sendKey = `${peerId}:${message.fileId}`;
         if (this.activeFileSends.has(sendKey)) return;
         this.activeFileSends.add(sendKey);
-        try {
+        const previous = this.peerSendQueues.get(peerId) ?? Promise.resolve();
+        const task = previous.catch(() => undefined).then(async () => {
           let sourceFile = this.sourceFiles.get(message.fileId);
           let sourceName = sourceFile?.name ?? "";
           if (!sourceFile) {
@@ -92,16 +94,20 @@ export class BoardPeerManager {
             } catch (error) {
               // The catalogue claim must be withdrawn if this browser no longer has a verified copy.
               this.options.client.withdrawReplica(message.fileId);
-              this.options.onError(error instanceof Error ? error.message : "This browser no longer has a verified local copy.");
-              return;
+              throw error;
             }
           }
           await session.sendFiles([sourceFile], message.fileId);
           this.options.onStatus(peerId, `Sent ${sourceName}`);
+        });
+        this.peerSendQueues.set(peerId, task);
+        try {
+          await task;
         } catch (error) {
           this.options.onError(error instanceof Error ? error.message : "Could not serve this shared file.");
         } finally {
           this.activeFileSends.delete(sendKey);
+          if (this.peerSendQueues.get(peerId) === task) this.peerSendQueues.delete(peerId);
         }
       },
       onResumeOffers: (offers) => this.options.onResumeOffers?.(peerId, offers)

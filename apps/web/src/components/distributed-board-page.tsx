@@ -474,22 +474,23 @@ export default function DistributedBoardPage() {
         managerRef.current?.registerSourceFile(prepared.id, file);
       }
 
-      // Publish the verified manifest first. Peers can now request the file directly
-      // from the selected File object while this device persists its own local copy.
-      client.publishFiles(preparedFiles);
-      setUploadProgress(`Streaming to connected devices and saving local copies…`);
+      // Keep files private to this device while the complete local copy is being
+      // written. Publish each file only after its save succeeds, so no peer can
+      // start a download from a partial/incomplete source.
       for (let index = 0; index < batch.length; index += 1) {
         const file = batch[index];
         const prepared = preparedFiles[index];
         try {
+          setUploadProgress(`Saving ${index + 1}/${batch.length}: ${file.name}`);
           await storeBoardFile(boardId, file, prepared.id, prepared);
           storedFileIds.add(prepared.id);
+          client.publishFiles([prepared]);
         } catch (cause) {
           client.withdrawReplica(prepared.id);
           throw cause;
         }
       }
-      setUploadProgress(`Added ${preparedFiles.length} file(s) to the drop.`);
+      setUploadProgress(`Added ${storedFileIds.size} file(s) to the drop.`);
       window.setTimeout(() => setUploadProgress(""), 2_500);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not upload these files to the board.");

@@ -112,6 +112,9 @@ export default function DistributedBoardPage() {
   };
 
   const askToAccept = (_sourcePeerId: string, offer: IncomingFileOffer) => {
+    // Resume offers refer to a previously verified local checkpoint and do not
+    // carry a board file ID. Accept them automatically for this shared drop.
+    if (offer.resume) return Promise.resolve(true);
     if (offer.fileId && expectedRequestsRef.current.has(offer.fileId)) {
       expectedRequestsRef.current.delete(offer.fileId);
       return Promise.resolve(true);
@@ -587,8 +590,16 @@ export default function DistributedBoardPage() {
       const received = waitForBulkFile(file);
       void received.catch(() => undefined);
       if (ownsTransferLock) {
-        expectedRequestsRef.current.add(file.id);
-        await managerRef.current?.requestFile(source.id, source.name, file.id);
+        const checkpoints = await listReceiveCheckpoints().catch(() => []);
+        const hasCheckpoint = checkpoints.some((item) =>
+          item.name === file.name && item.size === file.size && item.mimeType === file.mimeType
+        );
+        if (hasCheckpoint) {
+          await managerRef.current?.connectToPeer(source.id, source.name);
+        } else {
+          expectedRequestsRef.current.add(file.id);
+          await managerRef.current?.requestFile(source.id, source.name, file.id);
+        }
       }
       const completed = await received;
       downloadToDevice(completed);

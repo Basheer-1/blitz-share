@@ -104,7 +104,14 @@ export default function DistributedBoardPage() {
         setStatus(`Downloaded ${received.name}`);
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "Could not store the received board file.");
+      const failure = cause instanceof Error ? cause : new Error("Could not store the received board file.");
+      if (received.boardFileId) {
+        bulkRejectorsRef.current.get(received.boardFileId)?.(failure);
+        bulkReceiversRef.current.delete(received.boardFileId);
+        bulkRejectorsRef.current.delete(received.boardFileId);
+        bulkPromisesRef.current.delete(received.boardFileId);
+      }
+      setError(failure.message);
     } finally {
       setBusyFiles((current) => current.filter((id) => id !== received.boardFileId));
     }

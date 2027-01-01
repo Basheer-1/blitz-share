@@ -36,6 +36,7 @@ export default function DistributedBoardPage() {
   const expectedRequestsRef = useRef(new Set<string>());
   const lastActivitySignalRef = useRef(0);
   const bulkReceiversRef = useRef(new Map<string, (file: File) => void>());
+  const bulkRejectorsRef = useRef(new Map<string, (error: Error) => void>());
   const bulkPromisesRef = useRef(new Map<string, Promise<File>>());
   const [peerId, setPeerId] = useState("");
   const [peers, setPeers] = useState<BoardPeer[]>([]);
@@ -89,6 +90,7 @@ export default function DistributedBoardPage() {
       const bulkReceiver = bulkReceiversRef.current.get(fileId);
       if (bulkReceiver) {
         bulkReceiversRef.current.delete(fileId);
+        bulkRejectorsRef.current.delete(fileId);
         bulkReceiver(completedFile);
       } else {
         const downloadUrl = URL.createObjectURL(completedFile);
@@ -592,7 +594,12 @@ export default function DistributedBoardPage() {
       downloadToDevice(completed);
     } catch (cause) {
       expectedRequestsRef.current.delete(file.id);
-      setError(cause instanceof Error ? cause.message : "Could not download this file.");
+      const failure = cause instanceof Error ? cause : new Error("Could not download this file.");
+      bulkRejectorsRef.current.get(file.id)?.(failure);
+      bulkReceiversRef.current.delete(file.id);
+      bulkRejectorsRef.current.delete(file.id);
+      bulkPromisesRef.current.delete(file.id);
+      setError(failure.message);
     } finally {
       if (ownsTransferLock) replicatingRef.current.delete(file.id);
       setBusyFiles((current) => current.filter((id) => id !== file.id));
@@ -605,13 +612,22 @@ export default function DistributedBoardPage() {
     const promise = new Promise<File>((resolve, reject) => {
       const timeout = window.setTimeout(() => {
         bulkReceiversRef.current.delete(file.id);
+        bulkRejectorsRef.current.delete(file.id);
         bulkPromisesRef.current.delete(file.id);
         expectedRequestsRef.current.delete(file.id);
         reject(new Error(`Timed out while downloading ${file.name}.`));
       }, 180_000);
+      bulkRejectorsRef.current.set(file.id, (error) => {
+        window.clearTimeout(timeout);
+        bulkReceiversRef.current.delete(file.id);
+        bulkRejectorsRef.current.delete(file.id);
+        bulkPromisesRef.current.delete(file.id);
+        reject(error);
+      });
       bulkReceiversRef.current.set(file.id, (received) => {
         window.clearTimeout(timeout);
         bulkReceiversRef.current.delete(file.id);
+        bulkRejectorsRef.current.delete(file.id);
         bulkPromisesRef.current.delete(file.id);
         resolve(received);
       });
@@ -659,10 +675,13 @@ export default function DistributedBoardPage() {
       await managerRef.current.requestFile(source.id, source.name, file.id);
       await received;
     } catch (cause) {
+      const failure = cause instanceof Error ? cause : new Error(`Could not replicate ${file.name} to this device.`);
+      bulkRejectorsRef.current.get(file.id)?.(failure);
       bulkReceiversRef.current.delete(file.id);
+      bulkRejectorsRef.current.delete(file.id);
       bulkPromisesRef.current.delete(file.id);
       expectedRequestsRef.current.delete(file.id);
-      setError(cause instanceof Error ? cause.message : `Could not replicate ${file.name} to this device.`);
+      setError(failure.message);
     } finally {
       replicatingRef.current.delete(file.id);
     }
@@ -709,6 +728,8 @@ export default function DistributedBoardPage() {
     } finally {
       for (const item of files) {
         bulkReceiversRef.current.delete(item.id);
+        bulkRejectorsRef.current.get(item.id)?.(new Error("Bulk download was cancelled."));
+        bulkRejectorsRef.current.delete(item.id);
         bulkPromisesRef.current.delete(item.id);
       }
       setDownloadingAll(false);

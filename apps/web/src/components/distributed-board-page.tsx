@@ -81,22 +81,18 @@ export default function DistributedBoardPage() {
       if (!fileId) throw new Error("Received file is not associated with a board entry.");
       const expected = filesRef.current.find((file) => file.id === fileId);
       if (!expected) throw new Error("This file was removed from the shared board before the transfer completed.");
-      // Keep the completed OPFS file handle alive before storeReceivedBoardFile
-      // moves the verified copy into the shared board directory and removes the
-      // temporary transfer file. Avoid re-reading and re-hashing the saved copy.
-      const completedFile = await received.handle.getFile();
-      await storeReceivedBoardFile(boardId, received, expected.sha256);
+      const saved = await storeReceivedBoardFile(boardId, received, expected.sha256);
       clientRef.current?.advertiseReplica(fileId);
       const bulkReceiver = bulkReceiversRef.current.get(fileId);
       if (bulkReceiver) {
         bulkReceiversRef.current.delete(fileId);
         bulkRejectorsRef.current.delete(fileId);
-        bulkReceiver(completedFile);
+        bulkReceiver(saved.file);
       } else {
-        const downloadUrl = URL.createObjectURL(completedFile);
+        const downloadUrl = URL.createObjectURL(saved.file);
         const anchor = document.createElement("a");
         anchor.href = downloadUrl;
-        anchor.download = received.name;
+        anchor.download = saved.record.name;
         document.body.appendChild(anchor);
         anchor.click();
         anchor.remove();

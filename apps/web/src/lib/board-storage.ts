@@ -180,7 +180,7 @@ export async function storeReceivedBoardFile(
   boardId: string,
   received: { name: string; mimeType: string; storageName: string; checkpointName: string; boardFileId?: string; handle: { getFile(): Promise<File> } },
   expectedSha256: string
-): Promise<StoredBoardFile> {
+): Promise<{ record: StoredBoardFile; file: File }> {
   if (!received.boardFileId || !UUID_PATTERN.test(received.boardFileId) || !HASH_PATTERN.test(expectedSha256)) {
     throw new Error("The incoming board file is missing its verified identity.");
   }
@@ -225,7 +225,16 @@ export async function storeReceivedBoardFile(
     await root.removeEntry(received.checkpointName).catch(() => undefined);
   }
   if (!stored) throw new Error("The received board file could not be stored.");
-  return stored;
+  // Return a File backed by the final shared-board entry, not the temporary
+  // transfer entry that was removed above. File objects from a removed OPFS
+  // entry can become unreadable in Chromium before the browser download starts.
+  const boardDirectory = await getBoardDirectory(boardId);
+  const savedHandle = await boardDirectory.getFileHandle(`${fileId}.data`, { create: false });
+  const savedData = await savedHandle.getFile();
+  return {
+    record: stored,
+    file: new File([savedData], stored.name, { type: stored.mimeType, lastModified: stored.storedAt })
+  };
 }
 
 export async function getStoredBoardFile(boardId: string, fileId: string): Promise<{ record: StoredBoardFile; file: File }> {

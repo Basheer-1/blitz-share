@@ -2,7 +2,7 @@ use crate::discovery::TransportCapabilities;
 use crate::transport::{negotiate_direct_transport, DirectTransport};
 use crate::transfer::{ScheduledTransfer, TransferScheduler, TransferStatus};
 use jni::objects::{JObject, JString};
-use jni::sys::{jboolean, jlong, jstring, JNI_FALSE, JNI_TRUE};
+use jni::sys::{jboolean, jint, jlong, jstring, JNI_FALSE, JNI_TRUE};
 use std::sync::{Mutex, OnceLock};
 use jni::JNIEnv;
 
@@ -129,6 +129,18 @@ pub extern "system" fn Java_com_example_blitzshare_NativeCore_nativeFinishTransf
         Ok(mut queue) => if queue.finish(&request_id, success != JNI_FALSE) { JNI_TRUE } else { JNI_FALSE },
         Err(_) => JNI_FALSE,
     }
+}
+
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_com_example_blitzshare_NativeCore_nativeClearPendingTransfers(
+    _env: JNIEnv<'_>,
+    _this: JObject<'_>,
+) -> jint {
+    scheduler()
+        .lock()
+        .map(|mut queue| queue.clear_pending() as jint)
+        .unwrap_or(0)
 }
 
 #[cfg(test)]

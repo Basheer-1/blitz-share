@@ -171,7 +171,7 @@ internal object TransferStream {
 
         val publishedLocation = publishFile(partial, rawName)
         require(publishedLocation.isNotBlank()) { "Downloads publishing returned no location" }
-        if (!partial.delete()) partial.deleteOnExit()
+        partial.delete()
         channel.sendRecord(JSONObject().apply {
             put("type", "file_complete")
             put("transferId", id)

@@ -341,6 +341,9 @@ export class DistributedBoardClient {
     const promise = new Promise<void>((resolve, reject) => { resolvePromise = resolve; rejectPromise = reject; });
     const timeout = window.setTimeout(() => {
       this.uploadLockWaiter = null;
+      if (this.isConnected()) {
+        try { this.send({ type: "upload-lock-release" }); } catch { /* The queue entry may already have expired. */ }
+      }
       rejectPromise(new Error("Timed out while waiting for the shared upload queue."));
     }, 10 * 60_000);
     this.uploadLockWaiter = {

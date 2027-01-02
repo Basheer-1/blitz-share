@@ -40,6 +40,7 @@ jobs:
           cp android/app/src/main/AndroidManifest.xml /tmp/native-custom/AndroidManifest.xml
           cp android/app/src/main/kotlin/com/example/blitzshare/MainActivity.kt /tmp/native-custom/MainActivity.kt
           flutter create --platforms=android --project-name blitzshare /tmp/native-scaffold
+          rm -rf android
           cp -a /tmp/native-scaffold/android ./android
           cp /tmp/native-custom/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
           cp /tmp/native-custom/MainActivity.kt android/app/src/main/kotlin/com/example/blitzshare/MainActivity.kt

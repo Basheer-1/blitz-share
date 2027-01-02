@@ -128,6 +128,7 @@ export default function DistributedBoardPage() {
         bulkPromisesRef.current.delete(received.boardFileId);
       }
       setError(failure.message);
+      throw failure;
     } finally {
       setBusyFiles((current) => current.filter((id) => id !== received.boardFileId));
     }
@@ -424,9 +425,9 @@ export default function DistributedBoardPage() {
           ]);
           const sourcePeer = peersRef.current.find((peer) => peer.id === sourcePeerId);
           for (const offer of offers) {
-            const boardFile = filesRef.current.find((file) =>
-              file.name === offer.name && file.size === offer.size && file.mimeType === offer.mimeType
-            );
+            const boardFile = offer.boardFileId
+              ? filesRef.current.find((file) => file.id === offer.boardFileId)
+              : undefined;
             if (!boardFile || !sourcePeer) continue;
             void (async () => {
               const activeSource = managerRef.current?.getSourceFile(boardFile.id);
@@ -440,7 +441,7 @@ export default function DistributedBoardPage() {
             })().catch((cause) => setError(cause instanceof Error ? cause.message : `Could not resume ${offer.name}.`));
           }
         },
-        onReceived: (id, file) => { void handleReceived(id, file); },
+        onReceived: (id, file) => handleReceived(id, file),
         onIncomingOffer: askToAccept,
         onError: setError
       });
@@ -707,9 +708,9 @@ export default function DistributedBoardPage() {
         }, 60 * 60_000);
         bulkTimeoutsRef.current.set(file.id, timeout);
         const checkpoints = await listReceiveCheckpoints().catch(() => []);
-        const checkpointExists = checkpoints.some((item) =>
-          item.name === file.name && item.size === file.size && item.mimeType === file.mimeType
-        );
+        // A checkpoint is resumable only when it belongs to this exact board file.
+        // Filename/size/MIME matching can silently attach a different file with the same name.
+        const checkpointExists = checkpoints.some((item) => item.boardFileId === file.id);
         if (checkpointExists) {
           await managerRef.current.connectToPeer(source.id, source.name);
         } else {

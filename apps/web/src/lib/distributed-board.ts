@@ -16,6 +16,7 @@ export type BoardFileRecord = {
   createdBy: string;
   version: number;
   replicaPeerIds: string[];
+  uploading?: boolean;
 };
 export type BoardTombstone = {
   fileId: string;
@@ -137,6 +138,7 @@ export class DistributedBoardClient {
   private joined = false;
   private pendingProbe: ((alive: boolean) => void) | null = null;
   private probePromise: Promise<boolean> | null = null;
+  private uploadLockWaiter: { resolve: () => void; reject: (error: Error) => void; timeout: number } | null = null;
 
   constructor(
     private readonly options: {
@@ -222,6 +224,11 @@ export class DistributedBoardClient {
         } catch {
           this.options.onError("The board service sent an invalid event.");
           return;
+        }
+        if (event.type === "upload-lock-granted" && this.uploadLockWaiter) {
+          window.clearTimeout(this.uploadLockWaiter.timeout);
+          this.uploadLockWaiter.resolve();
+          this.uploadLockWaiter = null;
         }
         if (event.type === "heartbeat-ack" && this.pendingProbe) {
           this.pendingProbe(true);
@@ -321,6 +328,26 @@ export class DistributedBoardClient {
   }
 
   activity() { this.send({ type: "activity" }); }
+  acquireUploadLock(): Promise<void> {
+    if (this.uploadLockWaiter) return Promise.reject(new Error("An upload is already waiting for its turn."));
+    return new Promise<void>((resolve, reject) => {
+      const timeout = window.setTimeout(() => {
+        this.uploadLockWaiter = null;
+        reject(new Error("Timed out while waiting for the shared upload queue."));
+      }, 10 * 60_000);
+      this.uploadLockWaiter = { resolve, reject, timeout };
+      try { this.send({ type: "upload-lock-request" }); }
+      catch (error) { window.clearTimeout(timeout); this.uploadLockWaiter = null; reject(error instanceof Error ? error : new Error("Could not join the upload queue.")); }
+    });
+  }
+  releaseUploadLock() {
+    if (this.uploadLockWaiter) {
+      window.clearTimeout(this.uploadLockWaiter.timeout);
+      this.uploadLockWaiter.reject(new Error("Upload queue was released."));
+      this.uploadLockWaiter = null;
+    }
+    if (this.isConnected()) this.send({ type: "upload-lock-release" });
+  }
   restoreTombstones(tombstones: Array<{ fileId: string; version: number; deletedAt: number; deletedBy: string }>) {
     for (const batch of batchPayloads("restore-tombstones", "tombstones", tombstones, 200)) {
       this.send({ type: "restore-tombstones", tombstones: batch });
@@ -333,9 +360,9 @@ export class DistributedBoardClient {
       this.send({ type: "restore-catalogue", files: batch });
     }
   }
-  publishFiles(files: Array<{ id: string; name: string; size: number; mimeType: string; sha256: string }>) {
+  publishFiles(files: Array<{ id: string; name: string; size: number; mimeType: string; sha256: string }>, uploading = false) {
     const entries = files.map((file) => ({
-      fileId: file.id, name: file.name, size: file.size, mimeType: file.mimeType, sha256: file.sha256
+      fileId: file.id, name: file.name, size: file.size, mimeType: file.mimeType, sha256: file.sha256, uploading
     }));
     for (const batch of batchPayloads("publish-files", "files", entries)) {
       this.send({ type: "publish-files", files: batch });
@@ -361,6 +388,11 @@ export class DistributedBoardClient {
   close() {
     this.closed = true;
     this.joined = false;
+    if (this.uploadLockWaiter) {
+      window.clearTimeout(this.uploadLockWaiter.timeout);
+      this.uploadLockWaiter.reject(new Error("Connection closed while waiting for the upload queue."));
+      this.uploadLockWaiter = null;
+    }
     if (this.heartbeatTimer !== null) window.clearInterval(this.heartbeatTimer);
     this.heartbeatTimer = null;
     this.socket?.close(1000, "Board left");

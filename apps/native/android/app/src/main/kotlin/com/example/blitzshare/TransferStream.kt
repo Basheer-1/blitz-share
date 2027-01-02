@@ -42,7 +42,7 @@ internal object TransferStream {
         val total = source.length()
         val digest = sha256(source)
         // Stable ID lets a retry of the same file reuse its partial receive checkpoint.
-        val transferId = UUID.nameUUIDFromBytes("${source.name}:$total:$digest".toByteArray(StandardCharsets.UTF_8)).toString()
+        val transferId = UUID.nameUUIDFromBytes("${channel.peerDeviceId}:${source.name}:$total:$digest".toByteArray(StandardCharsets.UTF_8)).toString()
         val offer = JSONObject().apply {
             put("type", "file_offer")
             put("transferId", transferId)

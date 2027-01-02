@@ -919,7 +919,8 @@ export class P2PSession {
         reject: (error) => { window.clearTimeout(timeout); reject(error); } };
     });
     channel.send(JSON.stringify({ type: "resume-start", transferId: offer.transferId, name: offer.name,
-      size: offer.size, mimeType: offer.mimeType, offset: offer.committedOffset, hashChain: offer.hashChain }));
+      size: offer.size, mimeType: offer.mimeType, offset: offer.committedOffset, hashChain: offer.hashChain,
+      ...(offer.boardFileId ? { fileId: offer.boardFileId } : {}) }));
     await ready;
     this.options.onStatus("Resuming verified transfer…");
     this.reportProgress({ fileName: file.name, sent: offer.committedOffset, total: file.size, direction: "sending" });

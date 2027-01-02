@@ -64,63 +64,6 @@ export async function listReceiveCheckpoints(): Promise<ReceiveCheckpoint[]> {
       protocolVersion, transferId, name, size, mimeType,
       committedOffset, hashChain, storageName, updatedAt, boardFileId
     } = metadata;
-export type ReceivedFile = { name: string; size: number; mimeType: string; handle: LocalFileHandle; storageName: string; checkpointName: string; boardFileId?: string };
-
-export type ResumeOffer = { transferId: string; name: string; size: number; mimeType: string; committedOffset: number; hashChain: string; updatedAt: number };
-
-export type ReceiveCheckpoint = {
-  transferId: string;
-  name: string;
-  size: number;
-  mimeType: string;
-  committedOffset: number;
-  hashChain: string;
-  storageName: string;
-  updatedAt: number;
-};
-
-const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-const HASH_PATTERN = /^[0-9a-f]{64}$/;
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/**
- * Lists durable receiver checkpoints from OPFS.
- * Checkpoint JSON and referenced files are untrusted and validated before being returned.
- * The sender must still verify the selected source-file prefix before the receiver accepts resume.
- */
-export async function listReceiveCheckpoints(): Promise<ReceiveCheckpoint[]> {
-  const directory = await getOpfsDirectory();
-  const checkpoints: ReceiveCheckpoint[] = [];
-
-  for await (const [entryName, entryHandle] of directory.entries()) {
-    if (!entryName.startsWith("blitz-share-") || !entryName.endsWith(".json")) continue;
-    if (entryHandle.kind !== "file") continue;
-
-    let metadata: unknown;
-    try {
-      const metadataFile = await entryHandle.getFile();
-      if (metadataFile.size > 16 * 1024) {
-        await directory.removeEntry(entryName).catch(() => undefined);
-        continue;
-      }
-      metadata = JSON.parse(await metadataFile.text()) as unknown;
-    } catch {
-      await directory.removeEntry(entryName).catch(() => undefined);
-      continue;
-    }
-
-    if (!isRecord(metadata)) {
-      await directory.removeEntry(entryName).catch(() => undefined);
-      continue;
-    }
-
-    const {
-      protocolVersion, transferId, name, size, mimeType,
-      committedOffset, hashChain, storageName, updatedAt
-    } = metadata;
 
     const valid =
       protocolVersion === 1 &&
@@ -867,7 +810,8 @@ export class P2PSession {
       committedOffset: file.received,
       hashChain: toHex(file.hashChain),
       storageName: file.storageName,
-      updatedAt: Date.now()
+      updatedAt: Date.now(),
+      ...(file.boardFileId ? { boardFileId: file.boardFileId } : {})
     };
     const metadataHandle = await this.receiveDirectory.getFileHandle(file.checkpointName, { create: true });
     const metadataWriter = await metadataHandle.createWritable();

@@ -39,6 +39,29 @@ export default function DistributedBoardPage() {
   const bulkRejectorsRef = useRef(new Map<string, (error: Error) => void>());
   const bulkPromisesRef = useRef(new Map<string, Promise<File>>());
   const bulkTimeoutsRef = useRef(new Map<string, number>());
+  const remoteReplicaWaitersRef = useRef(new Map<string, { resolve: (ready: boolean) => void; timeout: number }>());
+  const settleRemoteReplica = (fileId: string, ready: boolean) => {
+    const waiter = remoteReplicaWaitersRef.current.get(fileId);
+    if (!waiter) return;
+    window.clearTimeout(waiter.timeout);
+    remoteReplicaWaitersRef.current.delete(fileId);
+    waiter.resolve(ready);
+  };
+  const waitForRemoteReplica = (fileId: string): Promise<boolean> => {
+    const localPeer = getPersistentPeerId();
+    const current = filesRef.current.find((file) => file.id === fileId);
+    if (current?.replicaPeerIds.some((id) => id !== localPeer && peersRef.current.some((peer) => peer.id === id))) {
+      return Promise.resolve(true);
+    }
+    if (peersRef.current.length === 0) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      const timeout = window.setTimeout(() => {
+        remoteReplicaWaitersRef.current.delete(fileId);
+        resolve(false);
+      }, 60 * 60_000);
+      remoteReplicaWaitersRef.current.set(fileId, { resolve, timeout });
+    });
+  };
   const [peerId, setPeerId] = useState("");
   const [peers, setPeers] = useState<BoardPeer[]>([]);
   const [files, setFiles] = useState<BoardFileRecord[]>([]);
@@ -239,16 +262,10 @@ export default function DistributedBoardPage() {
           setPeers(remainingPeers);
           managerRef.current?.closePeer(event.peerId);
           if (remainingPeers.length === 0) {
-            // If the last receiver leaves after the sender has persisted its
-            // copy, finish the pending entry as a local-only upload.
-            const localPeer = getPersistentPeerId();
-            const pending = filesRef.current.filter((file) =>
-              file.uploading === true && file.createdBy === localPeer
-            );
-            for (const file of pending) {
-              void getStoredBoardFile(boardIdRef.current, file.id).then((stored) => {
-                if (stored) clientRef.current?.publishFile(file);
-              }).catch(() => undefined);
+            // No remote receiver remains; let the active upload finish using
+            // its sender-side durable copy instead of holding the batch lock.
+            for (const fileId of remoteReplicaWaitersRef.current.keys()) {
+              settleRemoteReplica(fileId, false);
             }
           }
         }
@@ -263,9 +280,14 @@ export default function DistributedBoardPage() {
           const boardId = boardIdRef.current;
           if (boardId) void storeBoardCatalogue(boardId, [file]).catch((cause) =>
             setError(cause instanceof Error ? cause.message : "Could not persist board catalogue metadata."));
-          // The publishing device already owns the source File. Only other
-          // devices should start background replication for this catalogue event.
-          if (file.createdBy !== getPersistentPeerId()) void replicateFileIfNeeded(file);
+          // Resolve the sender's batch gate only after a remote peer has
+          // advertised its verified durable replica.
+          if (file.createdBy === getPersistentPeerId() &&
+              file.replicaPeerIds.some((id) => id !== getPersistentPeerId() && peersRef.current.some((peer) => peer.id === id))) {
+            settleRemoteReplica(file.id, true);
+          } else if (file.createdBy !== getPersistentPeerId()) {
+            void replicateFileIfNeeded(file);
+          }
         }
         break;
       }
@@ -510,11 +532,13 @@ export default function DistributedBoardPage() {
           await storeBoardFile(boardId, file, prepared.id, prepared);
           storedFileIds.add(prepared.id);
           const hasReceiversNow = peersRef.current.some((peer) => peer.id !== peerId);
-          if (!hasReceiversNow) {
-            // No receiver is connected now: expose the verified local copy.
+          setUploadProgress(`Waiting for a receiver to finish ${index + 1}/${batch.length}: ${file.name}`);
+          const remoteReplicaReady = await waitForRemoteReplica(prepared.id);
+          if (!remoteReplicaReady) {
+            // No receiver completed a durable copy: expose the sender's verified
+            // local copy so it remains available whenever this device is online.
             client.publishFiles([prepared], false);
           }
-          // Otherwise wait for a receiver's replica-ready acknowledgement.
         } catch (cause) {
           try { client.cancelPendingUpload(prepared.id); } catch { /* The connection may already be gone. */ }
           client.withdrawReplica(prepared.id);

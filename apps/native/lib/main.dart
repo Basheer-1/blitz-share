@@ -105,7 +105,7 @@ class _NearbyPageState extends State<NearbyPage> {
       final permissions = await _requestPermissions();
       if (!permissions) {
         if (mounted) {
-          setState(() => _status = 'Bluetooth permissions are required');
+          setState(() => _status = 'Nearby Wi-Fi permission is required for Wi-Fi Direct discovery');
         }
         return;
       }

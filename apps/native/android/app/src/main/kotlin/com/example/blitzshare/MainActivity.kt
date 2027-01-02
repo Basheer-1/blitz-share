@@ -313,64 +313,92 @@ class MainActivity : FlutterActivity() {
 
     private fun startAppSession(isGroupOwner: Boolean, groupOwnerAddress: String?) {
         synchronized(this) {
-            if (appSessionStarting || (appSocket?.let { it.isConnected && !it.isClosed } == true)) return
+            val serverAlreadyListening = appServerSocket?.let { it.isBound && !it.isClosed } == true
+            if (appSessionStarting || (isGroupOwner && serverAlreadyListening)) return
+            if (!isGroupOwner && peerSessions.isNotEmpty()) return
             appSessionStarting = true
         }
         socketExecutor.execute {
-            var candidate: Socket? = null
             var server: ServerSocket? = null
+            var candidate: Socket? = null
             try {
-                candidate = if (isGroupOwner) {
+                if (isGroupOwner) {
                     server = ServerSocket()
                     appServerSocket = server
                     server.reuseAddress = true
                     server.bind(InetSocketAddress(APP_SESSION_PORT))
-                    server.soTimeout = 30_000
                     publishWifiEvent(mapOf("type" to "appSessionWaiting"))
-                    server.accept().also {
-                        runCatching { server?.close() }
-                        appServerSocket = null
+                    while (!server.isClosed) {
+                        val accepted = server.accept()
+                        socketExecutor.execute { establishPeerSession(accepted, true) }
                     }
                 } else {
                     val host = groupOwnerAddress
                         ?: throw IllegalStateException("Wi-Fi Direct group owner address is unavailable")
-                    Socket().also {
+                    candidate = Socket().also {
                         it.connect(InetSocketAddress(host, APP_SESSION_PORT), 20_000)
                         it.soTimeout = 30_000
                     }
+                    establishPeerSession(candidate, false)
+                    candidate = null
                 }
-                candidate.soTimeout = 30_000
-                val established = SecureRecordChannel.establish(
-                    candidate,
-                    isGroupOwner,
-                    DeviceIdentityStore(applicationContext),
-                    localDeviceName()
-                )
-                candidate.soTimeout = 0
-                secureChannel = established.channel
-                appSocket = candidate
-                publishWifiEvent(mapOf(
-                    "type" to "appSessionReady",
-                    "peerName" to established.peerDeviceName,
-                    "peerDeviceId" to established.peerDeviceId,
-                    "peerFingerprint" to established.peerFingerprint,
-                    "protocol" to APP_PROTOCOL,
-                    "encrypted" to true,
-                    "identityVerified" to true,
-                    "firstContact" to established.firstContact,
-                    "selectedTransport" to established.selectedTransport,
-                    "nativeCoreVersion" to NativeCore.version()
-                ))
-                candidate = null
             } catch (error: Exception) {
+                if (server?.isClosed != true) {
+                    publishWifiEvent(mapOf(
+                        "type" to "appSessionFailed",
+                        "message" to (error.message ?: "Secure session setup failed")
+                    ))
+                }
                 runCatching { candidate?.close() }
-                publishWifiEvent(mapOf("type" to "appSessionFailed",
-                    "message" to (error.message ?: "Secure session setup failed")))
             } finally {
                 runCatching { server?.close() }
-                appServerSocket = null
+                if (appServerSocket === server) appServerSocket = null
                 synchronized(this) { appSessionStarting = false }
             }
+        }
+    }
+
+    private fun establishPeerSession(socket: Socket, isServer: Boolean) {
+        try {
+            socket.soTimeout = 30_000
+            val established = SecureRecordChannel.establish(
+                socket,
+                isServer,
+                DeviceIdentityStore(applicationContext),
+                localDeviceName()
+            )
+            socket.soTimeout = 0
+            val session = PeerSession(
+                deviceId = established.peerDeviceId,
+                deviceName = established.peerDeviceName,
+                socket = socket,
+                channel = established.channel,
+                fingerprint = established.peerFingerprint,
+                firstContact = established.firstContact
+            )
+            peerSessions.put(established.peerDeviceId, session)?.let { previous ->
+                runCatching { previous.channel.close() }
+                runCatching { previous.socket.close() }
+            }
+            publishWifiEvent(mapOf(
+                "type" to "appSessionReady",
+                "peerName" to established.peerDeviceName,
+                "peerDeviceId" to established.peerDeviceId,
+                "peerFingerprint" to established.peerFingerprint,
+                "protocol" to APP_PROTOCOL,
+                "encrypted" to true,
+                "identityVerified" to true,
+                "firstContact" to established.firstContact,
+                "selectedTransport" to established.selectedTransport,
+                "nativeCoreVersion" to NativeCore.version(),
+                "connectedPeerCount" to peerSessions.size
+            ))
+        } catch (error: Exception) {
+            runCatching { socket.close() }
+            publishWifiEvent(mapOf(
+                "type" to "appSessionFailed",
+                "message" to (error.message ?: "Secure session setup failed")
+            ))
         }
     }
 

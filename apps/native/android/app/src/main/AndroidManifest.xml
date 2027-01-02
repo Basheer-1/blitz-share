@@ -18,6 +18,7 @@
 
     <application
         android:label="BlitzShare"
+        android:allowBackup="false"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <service

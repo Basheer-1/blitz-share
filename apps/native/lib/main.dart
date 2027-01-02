@@ -144,6 +144,10 @@ class _NearbyPageState extends State<NearbyPage> {
     final wifiStatus = await wifiPermission.request();
     if (!wifiStatus.isGranted) return false;
 
+    if (sdk >= 33) {
+      // Optional: makes the ongoing discovery notification visible in the shade.
+      await Permission.notification.request();
+    }
     if (sdk >= 31) {
       await [
         Permission.bluetoothScan,

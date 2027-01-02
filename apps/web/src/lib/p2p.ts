@@ -1,7 +1,7 @@
 "use client";
 
 type Role = "sender" | "receiver";
-export type TransferProgress = { fileName: string; sent: number; total: number; direction: "sending" | "receiving" };
+export type TransferProgress = { fileName: string; sent: number; total: number; direction: "sending" | "receiving"; complete?: boolean };
 type LocalWritable = { write(data: BufferSource): Promise<void>; seek(position: number): Promise<void>; truncate(size: number): Promise<void>; close(): Promise<void>; abort(): Promise<void> };
 type LocalFileHandle = { kind: "file"; createWritable(options?: { keepExistingData?: boolean }): Promise<LocalWritable>; getFile(): Promise<File> };
 type LocalDirectoryHandle = { getFileHandle(name: string, options: { create: boolean }): Promise<LocalFileHandle>; removeEntry(name: string): Promise<void>; entries(): AsyncIterable<[string, LocalFileHandle]> };
@@ -472,9 +472,27 @@ export class P2PSession {
     this.pendingCandidates = [];
   }
 
-  private reportProgress(progress: TransferProgress | null, force = false) {
+  private reportProgress(
+    progress: TransferProgress | null,
+    force = false,
+    clearDirection?: "sending" | "receiving"
+  ) {
+    if (progress === null) {
+      if (clearDirection) {
+        this.options.onProgress({
+          fileName: "",
+          sent: 0,
+          total: 0,
+          direction: clearDirection,
+          complete: true
+        });
+      } else {
+        this.options.onProgress(null);
+      }
+      return;
+    }
     const now = Date.now();
-    if (progress === null || force || progress.sent >= progress.total || now - this.lastProgressAt >= 200) {
+    if (force || progress.sent >= progress.total || now - this.lastProgressAt >= 200) {
       this.lastProgressAt = now;
       this.options.onProgress(progress);
     }

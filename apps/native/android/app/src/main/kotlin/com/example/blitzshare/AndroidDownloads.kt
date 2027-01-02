@@ -1,4 +1,4 @@
-package com.blitzshare
+package com.example.blitzshare
 
 import android.content.ContentValues
 import android.content.Context

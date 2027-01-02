@@ -540,6 +540,7 @@ class MainActivity : FlutterActivity() {
             } catch (error: Exception) {
                 activeRequestId?.let { id -> runCatching { NativeCore.finishTransfer(id, false) } }
                 runCatching { NativeCore.clearPendingTransfers() }
+                runCatching { TransferStream.sendBatchComplete(channel) }
                 publishWifiEvent(mapOf(
                     "type" to "fileTransferError",
                     "peerDeviceId" to peerDeviceId,

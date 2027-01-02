@@ -225,8 +225,12 @@ class MainActivity : FlutterActivity() {
                 }
             }
             wifiP2pReceiver = receiver
-            @Suppress("DEPRECATION")
-            registerReceiver(receiver, filter)
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                @Suppress("DEPRECATION")
+                registerReceiver(receiver, filter)
+            }
             wifiReceiverRegistered = true
         }
         try {

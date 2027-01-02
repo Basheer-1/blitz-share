@@ -18,6 +18,26 @@ internal object NativeCore {
         return nativeVersion()
     }
 
+    fun queueTransfer(requestId: String, peerId: String, fileName: String, fileSize: Long): Boolean {
+        check(libraryLoaded) { "BlitzShare Rust core is not packaged for this Android ABI" }
+        return nativeQueueTransfer(requestId, peerId, fileName, fileSize)
+    }
+
+    fun startNextTransfer(): String {
+        check(libraryLoaded) { "BlitzShare Rust core is not packaged for this Android ABI" }
+        return nativeStartNextTransfer()
+    }
+
+    fun markTransferTransferring(requestId: String): Boolean {
+        check(libraryLoaded) { "BlitzShare Rust core is not packaged for this Android ABI" }
+        return nativeMarkTransferTransferring(requestId)
+    }
+
+    fun finishTransfer(requestId: String, success: Boolean): Boolean {
+        check(libraryLoaded) { "BlitzShare Rust core is not packaged for this Android ABI" }
+        return nativeFinishTransfer(requestId, success)
+    }
+
     fun negotiateTransport(
         localWifiDirect: Boolean,
         localWifiAware: Boolean,
@@ -42,4 +62,13 @@ internal object NativeCore {
         remoteWifiDirect: Boolean,
         remoteWifiAware: Boolean
     ): String
+    private external fun nativeQueueTransfer(
+        requestId: String,
+        peerId: String,
+        fileName: String,
+        fileSize: Long
+    ): Boolean
+    private external fun nativeStartNextTransfer(): String
+    private external fun nativeMarkTransferTransferring(requestId: String): Boolean
+    private external fun nativeFinishTransfer(requestId: String, success: Boolean): Boolean
 }

@@ -109,13 +109,24 @@ class _NearbyPageState extends State<NearbyPage> {
         }
         return;
       }
-      final result = await _methods.invokeMethod<String>('startDiscovery');
+      String? bleStatus;
+      try {
+        bleStatus = await _methods.invokeMethod<String>('startDiscovery');
+      } on PlatformException catch (error) {
+        bleStatus = 'BLE unavailable: ${error.message ?? error.code}';
+      }
       try {
         await _methods.invokeMethod<String>('startWifiDirectDiscovery');
+        if (mounted) {
+          setState(() => _status = bleStatus == null
+              ? 'Discovering nearby BlitzShare devices'
+              : '$bleStatus · Wi-Fi Direct discovery active');
+        }
       } on PlatformException catch (error) {
-        if (mounted) setState(() => _status = 'BLE active · Wi-Fi Direct: ${error.message ?? error.code}');
+        if (mounted) {
+          setState(() => _status = '${bleStatus ?? 'BLE discovery active'} · Wi-Fi Direct: ${error.message ?? error.code}');
+        }
       }
-      if (mounted) setState(() => _status = result ?? 'Discovering nearby devices');
     } on PlatformException catch (error) {
       if (mounted) setState(() => _status = error.message ?? error.code);
     } finally {
@@ -125,24 +136,26 @@ class _NearbyPageState extends State<NearbyPage> {
 
   Future<bool> _requestPermissions() async {
     final sdk = await _methods.invokeMethod<int>('getAndroidSdk') ?? 0;
-    final requested = <Permission>[];
+    // Wi-Fi Direct is the required transport permission. BLE is an
+    // independent discovery hint and must not prevent P2P discovery if denied.
+    final wifiPermission = sdk >= 33
+        ? Permission.nearbyWifiDevices
+        : Permission.locationWhenInUse;
+    final wifiStatus = await wifiPermission.request();
+    if (!wifiStatus.isGranted) return false;
+
     if (sdk >= 31) {
-      requested.addAll([
+      await [
         Permission.bluetoothScan,
         Permission.bluetoothAdvertise,
         Permission.bluetoothConnect,
-      ]);
+      ].request();
     }
-    if (sdk >= 33) {
-      requested.add(Permission.nearbyWifiDevices);
-    } else {
-      // Android Wi-Fi Direct peer discovery requires location permission
-      // on releases before NEARBY_WIFI_DEVICES was introduced.
-      requested.add(Permission.locationWhenInUse);
-      if (sdk <= 28) requested.add(Permission.storage);
+    if (sdk <= 28) {
+      final storageStatus = await Permission.storage.request();
+      if (!storageStatus.isGranted) return false;
     }
-    final statuses = await requested.request();
-    return statuses.values.every((status) => status.isGranted);
+    return true;
   }
 
   void _onDiscoveryEvent(Object? event) {

@@ -1,4 +1,4 @@
-package com.blitzshare
+package com.example.blitzshare
 
 import java.io.Closeable
 import java.io.DataInputStream

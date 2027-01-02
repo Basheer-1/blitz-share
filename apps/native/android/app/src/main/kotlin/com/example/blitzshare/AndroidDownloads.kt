@@ -2,7 +2,7 @@ package com.example.blitzshare
 
 import android.content.ContentValues
 import android.content.Context
-import android.net.Uri
+import android.media.MediaScannerConnection
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
@@ -20,7 +20,7 @@ internal object AndroidDownloads {
         return if (Build.VERSION.SDK_INT >= 29) {
             publishMediaStore(context, source, requestedName)
         } else {
-            publishLegacy(source, requestedName)
+            publishLegacy(context, source, requestedName)
         }
     }
 
@@ -70,7 +70,7 @@ internal object AndroidDownloads {
     }
 
     @Suppress("DEPRECATION")
-    private fun publishLegacy(source: File, requested: String): String {
+    private fun publishLegacy(context: Context, source: File, requested: String): String {
         val directory = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "BlitzShare")
         if (!directory.exists() && !directory.mkdirs()) {
             throw IllegalStateException("Could not create the public Downloads/BlitzShare folder")
@@ -86,6 +86,7 @@ internal object AndroidDownloads {
         FileInputStream(source).use { input ->
             FileOutputStream(target).use { output -> input.copyTo(output); output.fd.sync() }
         }
+        MediaScannerConnection.scanFile(context, arrayOf(target.absolutePath), null, null)
         return target.absolutePath
     }
 }

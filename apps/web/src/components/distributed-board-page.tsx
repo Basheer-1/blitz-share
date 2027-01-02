@@ -230,7 +230,23 @@ export default function DistributedBoardPage() {
       }
       case "peer-left":
         if (typeof event.peerId === "string") {
-          setPeers((current) => current.filter((item) => item.id !== event.peerId));
+          const remainingPeers = peersRef.current.filter((item) => item.id !== event.peerId);
+          peersRef.current = remainingPeers;
+          setPeers(remainingPeers);
+          managerRef.current?.closePeer(event.peerId);
+          if (remainingPeers.length === 0) {
+            // If the last receiver leaves after the sender has persisted its
+            // copy, finish the pending entry as a local-only upload.
+            const localPeer = getPersistentPeerId();
+            const pending = filesRef.current.filter((file) =>
+              file.uploading === true && file.createdBy === localPeer
+            );
+            for (const file of pending) {
+              void getStoredBoardFile(boardIdRef.current, file.id).then((stored) => {
+                if (stored) clientRef.current?.publishFile(file);
+              }).catch(() => undefined);
+            }
+          }
         }
         break;
       case "file-added":
@@ -475,7 +491,6 @@ export default function DistributedBoardPage() {
       }, 60_000);
 
       const batch = Array.from(selected);
-      const hasReceivers = peersRef.current.some((peer) => peer.id !== peerId);
       for (let index = 0; index < batch.length; index += 1) {
         const file = batch[index];
         setUploadProgress(`Preparing ${index + 1}/${batch.length}: ${file.name}`);
@@ -484,21 +499,18 @@ export default function DistributedBoardPage() {
         managerRef.current?.registerSourceFile(prepared.id, file);
 
         try {
-          if (hasReceivers) {
-            // Publish a hidden, temporary catalogue entry so connected peers can
-            // request the original File and stream it while the sender persists
-            // its own durable copy.
-            client.publishFiles([prepared], true);
-          }
+          // Publish a hidden manifest first. With no receiver this only stores
+          // locally; a peer joining during the save can still start streaming.
+          client.publishFiles([prepared], true);
           setUploadProgress(`Saving ${index + 1}/${batch.length}: ${file.name}`);
           await storeBoardFile(boardId, file, prepared.id, prepared);
           storedFileIds.add(prepared.id);
-          if (!hasReceivers) {
-            // No receiver is connected: store first, then add the completed file.
+          const hasReceiversNow = peersRef.current.some((peer) => peer.id !== peerId);
+          if (!hasReceiversNow) {
+            // No receiver is connected now: expose the verified local copy.
             client.publishFiles([prepared], false);
           }
-          // With receivers present, the server exposes the file only after a
-          // remote peer confirms that its streamed copy is durably stored.
+          // Otherwise wait for a receiver's replica-ready acknowledgement.
         } catch (cause) {
           try { client.cancelPendingUpload(prepared.id); } catch { /* The connection may already be gone. */ }
           client.withdrawReplica(prepared.id);

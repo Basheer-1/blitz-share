@@ -264,12 +264,11 @@ class _NearbyPageState extends State<NearbyPage> {
     if (files.isEmpty) return;
     setState(() { _sending = true; _transferProgress = 0; _status = 'Preparing selected files…'; });
     try {
-      for (final file in files) {
-        final path = file.path;
-        if (path == null) throw Exception('Could not access ${file.name}');
-        setState(() { _transferProgress = 0; _status = 'Sending ${file.name}…'; });
-        await _methods.invokeMethod<String>('sendFile', {'path': path});
+      final paths = files.map((file) => file.path).whereType<String>().toList();
+      if (paths.length != files.length) {
+        throw Exception('One or more selected files could not be accessed');
       }
+      await _methods.invokeMethod<String>('sendFiles', {'paths': paths});
     } on PlatformException catch (error) {
       if (mounted) setState(() => _status = error.message ?? error.code);
     } catch (error) {

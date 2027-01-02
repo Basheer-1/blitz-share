@@ -1,0 +1,44 @@
+name: Native app foundation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "apps/native/**"
+      - "packages/native-core/**"
+      - "docs/NATIVE-APP-ARCHITECTURE.md"
+      - ".github/workflows/native-app.yml"
+  push:
+    branches: [main]
+    paths:
+      - "apps/native/**"
+      - "packages/native-core/**"
+      - "docs/NATIVE-APP-ARCHITECTURE.md"
+      - ".github/workflows/native-app.yml"
+
+jobs:
+  rust-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test native core
+        run: cargo test --manifest-path packages/native-core/Cargo.toml
+
+  flutter:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Resolve Flutter dependencies
+        working-directory: apps/native
+        run: flutter pub get
+      - name: Analyze Flutter app
+        working-directory: apps/native
+        run: flutter analyze
+      - name: Run Flutter tests
+        working-directory: apps/native
+        run: flutter test

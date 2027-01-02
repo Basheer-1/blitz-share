@@ -535,6 +535,8 @@ test("streamed file becomes visible only after a receiver confirms its durable r
     sender.response.peerId,
     receiver.response.peerId
   ]);
+  const receiverUpdate = await waitForMessage(receiver.socket);
+  assert.equal(receiverUpdate.type, "file-updated");
 
   const peerLeft = waitForMessage(receiver.socket);
   const snapshot = waitForMessage(receiver.socket);

@@ -80,7 +80,7 @@ class MainActivity : FlutterActivity() {
     )
     private val peerSessions = java.util.concurrent.ConcurrentHashMap<String, PeerSession>()
     private val receivingPeers = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
-    private data class PendingApproval(val latch: CountDownLatch, @Volatile var accepted: Boolean = false)
+    private data class PendingApproval(val peerDeviceId: String, val latch: CountDownLatch, @Volatile var accepted: Boolean = false)
     private val pendingApprovals = java.util.concurrent.ConcurrentHashMap<String, PendingApproval>()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -106,15 +106,23 @@ class MainActivity : FlutterActivity() {
                     "getAndroidSdk" -> result.success(Build.VERSION.SDK_INT)
                     "sendFile" -> {
                         val filePath = call.argument<String>("path")
+                        val peerId = call.argument<String>("peerId") ?: peerSessions.keys.firstOrNull()
                         if (filePath.isNullOrBlank()) result.error("INVALID_FILE", "A file path is required", null)
-                        else sendFile(filePath, result)
+                        else if (peerId.isNullOrBlank()) result.error("SESSION_NOT_READY", "Connect to a BlitzShare device first", null)
+                        else sendFiles(listOf(filePath), peerId, result)
                     }
                     "sendFiles" -> {
                         val paths = call.argument<List<String>>("paths")
+                        val peerId = call.argument<String>("peerId") ?: peerSessions.keys.firstOrNull()
                         if (paths.isNullOrEmpty()) result.error("INVALID_FILES", "At least one file is required", null)
-                        else sendFiles(paths, result)
+                        else if (peerId.isNullOrBlank()) result.error("SESSION_NOT_READY", "Connect to a BlitzShare device first", null)
+                        else sendFiles(paths, peerId, result)
                     }
-                    "startReceiving" -> startReceiving(result)
+                    "startReceiving" -> {
+                        val peerId = call.argument<String>("peerId") ?: peerSessions.keys.firstOrNull()
+                        if (peerId.isNullOrBlank()) result.error("SESSION_NOT_READY", "Connect to a BlitzShare device first", null)
+                        else startReceiving(peerId, result)
+                    }
                     "disconnectPeer" -> disconnectPeer(result)
                     "respondIncomingTransfer" -> {
                         val id = call.argument<String>("transferId")
@@ -427,17 +435,14 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun sendFile(filePath: String, result: MethodChannel.Result) =
-        sendFiles(listOf(filePath), result)
-
-    private fun sendFiles(filePaths: List<String>, result: MethodChannel.Result) {
-        val channel = secureChannel
-        if (channel == null || appSocket?.isClosed != false) {
-            result.error("SESSION_NOT_READY", "Connect to a BlitzShare device first", null)
+    private fun sendFiles(filePaths: List<String>, peerDeviceId: String, result: MethodChannel.Result) {
+        val session = peerSessions[peerDeviceId]
+        if (session == null || session.socket.isClosed) {
+            result.error("SESSION_NOT_READY", "The selected nearby device is no longer connected", null)
             return
         }
-        if (sendActive || receiveActive) {
-            result.error("TRANSFER_BUSY", "Finish the current transfer mode first", null)
+        if (sendActive || receivingPeers.isNotEmpty()) {
+            result.error("TRANSFER_BUSY", "Finish the active transfer before starting another", null)
             return
         }
         val sources = filePaths.distinct().map(::File)
@@ -451,12 +456,7 @@ class MainActivity : FlutterActivity() {
         for (source in sources) {
             val requestId = UUID.randomUUID().toString()
             val queued = try {
-                NativeCore.queueTransfer(
-                    requestId,
-                    channel.peerDeviceId,
-                    source.name,
-                    source.length()
-                )
+                NativeCore.queueTransfer(requestId, peerDeviceId, source.name, source.length())
             } catch (error: Exception) {
                 runCatching { NativeCore.clearPendingTransfers() }
                 result.error("RUST_CORE_UNAVAILABLE", error.message, null)
@@ -472,14 +472,14 @@ class MainActivity : FlutterActivity() {
 
         sendActive = true
         socketExecutor.execute {
-            val socket = appSocket
-            val previousTimeout = socket?.soTimeout ?: 0
+            val socket = session.socket
+            val channel = session.channel
+            val previousTimeout = socket.soTimeout
             var activeRequestId: String? = null
             var sentCount = 0
             val failures = mutableListOf<String>()
             try {
-                // Give the receiver time to enter receive mode and approve each queued file.
-                socket?.soTimeout = TimeUnit.MINUTES.toMillis(6).toInt()
+                socket.soTimeout = TimeUnit.MINUTES.toMillis(6).toInt()
                 while (true) {
                     val requestId = NativeCore.startNextTransfer()
                     if (requestId.isBlank()) break
@@ -493,6 +493,7 @@ class MainActivity : FlutterActivity() {
                         TransferStream.sendFile(channel, source) { progress ->
                             publishWifiEvent(mapOf(
                                 "type" to "fileSendProgress",
+                                "peerDeviceId" to peerDeviceId,
                                 "schedulerTransferId" to requestId,
                                 "transferId" to progress.transferId,
                                 "transferredBytes" to progress.transferredBytes,
@@ -505,6 +506,7 @@ class MainActivity : FlutterActivity() {
                         sentCount++
                         publishWifiEvent(mapOf(
                             "type" to "fileSendComplete",
+                            "peerDeviceId" to peerDeviceId,
                             "schedulerTransferId" to requestId,
                             "fileName" to source.name
                         ))
@@ -513,6 +515,7 @@ class MainActivity : FlutterActivity() {
                         failures.add(source.name)
                         publishWifiEvent(mapOf(
                             "type" to "fileTransferError",
+                            "peerDeviceId" to peerDeviceId,
                             "fileName" to source.name,
                             "message" to (error.message ?: "File send failed")
                         ))
@@ -521,9 +524,9 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 val summary = if (failures.isEmpty()) {
-                    "Sent and verified $sentCount file(s)"
+                    "Sent and verified $sentCount file(s) to ${session.deviceName}"
                 } else {
-                    "Sent $sentCount file(s); failed: ${failures.joinToString()}"
+                    "Sent $sentCount file(s) to ${session.deviceName}; failed: ${failures.joinToString()}"
                 }
                 handler.post { result.success(summary) }
             } catch (error: Exception) {
@@ -531,42 +534,46 @@ class MainActivity : FlutterActivity() {
                 runCatching { NativeCore.clearPendingTransfers() }
                 publishWifiEvent(mapOf(
                     "type" to "fileTransferError",
+                    "peerDeviceId" to peerDeviceId,
                     "message" to (error.message ?: "Queued transfer failed")
                 ))
                 handler.post { result.error("FILE_SEND_FAILED", error.message, null) }
             } finally {
-                runCatching { socket?.soTimeout = previousTimeout }
+                runCatching { socket.soTimeout = previousTimeout }
                 sendActive = false
             }
         }
     }
 
-    private fun startReceiving(result: MethodChannel.Result) {
-        val channel = secureChannel
-        if (channel == null || appSocket?.isClosed != false) {
-            result.error("SESSION_NOT_READY", "Connect to a BlitzShare device first", null)
+    private fun startReceiving(peerDeviceId: String, result: MethodChannel.Result) {
+        val session = peerSessions[peerDeviceId]
+        if (session == null || session.socket.isClosed) {
+            result.error("SESSION_NOT_READY", "The selected nearby device is no longer connected", null)
             return
         }
-        if (receiveActive || sendActive) {
-            result.error("TRANSFER_BUSY", "A transfer is already active", null)
+        if (sendActive || !receivingPeers.add(peerDeviceId)) {
+            result.error("TRANSFER_BUSY", "A transfer is already active for this device", null)
             return
         }
-        receiveActive = true
-        result.success("Waiting for an incoming file offer")
+        result.success("Waiting for incoming files from ${session.deviceName}")
         socketExecutor.execute {
             try {
                 val partialDirectory = File(getExternalFilesDir(null) ?: cacheDir, "transfer-parts")
-                while (secureChannel === channel && appSocket?.isClosed == false) {
+                while (peerSessions[peerDeviceId] === session && !session.socket.isClosed) {
                     val location = TransferStream.receiveFile(
-                        channel = channel,
+                        channel = session.channel,
                         partialDirectory = partialDirectory,
                         onOffer = { offer ->
-                            val decision = PendingApproval(CountDownLatch(1))
+                            val decision = PendingApproval(peerDeviceId, CountDownLatch(1))
                             pendingApprovals[offer.transferId] = decision
-                            publishWifiEvent(mapOf("type" to "incomingFileOffer",
+                            publishWifiEvent(mapOf(
+                                "type" to "incomingFileOffer",
+                                "peerDeviceId" to peerDeviceId,
+                                "peerName" to session.deviceName,
                                 "transferId" to offer.transferId,
                                 "fileName" to offer.fileName,
-                                "fileSize" to offer.fileSize))
+                                "fileSize" to offer.fileSize
+                            ))
                             try {
                                 decision.latch.await(5, TimeUnit.MINUTES) && decision.accepted
                             } catch (_: Exception) {
@@ -577,41 +584,71 @@ class MainActivity : FlutterActivity() {
                         },
                         publishFile = { file, name -> AndroidDownloads.publish(this, file, name) },
                         onProgress = { progress ->
-                            publishWifiEvent(mapOf("type" to "fileReceiveProgress",
+                            publishWifiEvent(mapOf(
+                                "type" to "fileReceiveProgress",
+                                "peerDeviceId" to peerDeviceId,
                                 "transferId" to progress.transferId,
                                 "transferredBytes" to progress.transferredBytes,
-                                "totalBytes" to progress.totalBytes))
+                                "totalBytes" to progress.totalBytes
+                            ))
                         }
                     )
                     if (location != null) {
-                        publishWifiEvent(mapOf("type" to "fileReceived", "location" to location))
+                        publishWifiEvent(mapOf(
+                            "type" to "fileReceived",
+                            "peerDeviceId" to peerDeviceId,
+                            "location" to location
+                        ))
                     }
                 }
             } catch (error: Exception) {
-                if (secureChannel === channel) {
-                    publishWifiEvent(mapOf("type" to "fileTransferError",
-                        "message" to (error.message ?: "Receive session ended")))
+                if (peerSessions[peerDeviceId] === session) {
+                    publishWifiEvent(mapOf(
+                        "type" to "fileTransferError",
+                        "peerDeviceId" to peerDeviceId,
+                        "message" to (error.message ?: "Receive session ended")
+                    ))
+                    removePeerSession(peerDeviceId, "Connection ended")
                 }
             } finally {
-                pendingApprovals.values.forEach { it.accepted = false; it.latch.countDown() }
-                pendingApprovals.clear()
-                receiveActive = false
-                publishWifiEvent(mapOf("type" to "receiveLoopStopped"))
+                pendingApprovals.entries
+                    .filter { it.value.peerDeviceId == peerDeviceId }
+                    .forEach { entry ->
+                        entry.value.accepted = false
+                        entry.value.latch.countDown()
+                        pendingApprovals.remove(entry.key)
+                    }
+                receivingPeers.remove(peerDeviceId)
+                publishWifiEvent(mapOf(
+                    "type" to "receiveLoopStopped",
+                    "peerDeviceId" to peerDeviceId
+                ))
             }
         }
     }
 
+    private fun removePeerSession(peerDeviceId: String, reason: String) {
+        val removed = peerSessions.remove(peerDeviceId) ?: return
+        runCatching { removed.channel.close() }
+        runCatching { removed.socket.close() }
+        receivingPeers.remove(peerDeviceId)
+        publishWifiEvent(mapOf(
+            "type" to "peerSessionClosed",
+            "peerDeviceId" to peerDeviceId,
+            "peerName" to removed.deviceName,
+            "message" to reason,
+            "connectedPeerCount" to peerSessions.size
+        ))
+    }
+
     private fun closeAppSession() {
-        runCatching { secureChannel?.close() }
-        runCatching { appSocket?.close() }
         runCatching { appServerSocket?.close() }
+        appServerSocket = null
+        peerSessions.keys.toList().forEach { removePeerSession(it, "Wi-Fi Direct group disconnected") }
         pendingApprovals.values.forEach { it.accepted = false; it.latch.countDown() }
         pendingApprovals.clear()
+        receivingPeers.clear()
         sendActive = false
-        receiveActive = false
-        secureChannel = null
-        appSocket = null
-        appServerSocket = null
         synchronized(this) { appSessionStarting = false }
     }
 

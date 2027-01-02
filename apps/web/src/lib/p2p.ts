@@ -8,6 +8,64 @@ type LocalDirectoryHandle = { getFileHandle(name: string, options: { create: boo
 export type IncomingFileOffer = { transferId: string; name: string; size: number; mimeType: string; resume?: boolean; fileId?: string };
 export type ReceivedFile = { name: string; size: number; mimeType: string; handle: LocalFileHandle; storageName: string; checkpointName: string; boardFileId?: string };
 
+export type ResumeOffer = { transferId: string; name: string; size: number; mimeType: string; committedOffset: number; hashChain: string; updatedAt: number; boardFileId?: string };
+
+export type ReceiveCheckpoint = {
+  transferId: string;
+  name: string;
+  size: number;
+  mimeType: string;
+  committedOffset: number;
+  hashChain: string;
+  storageName: string;
+  updatedAt: number;
+  boardFileId?: string;
+};
+
+const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+const HASH_PATTERN = /^[0-9a-f]{64}$/;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/**
+ * Lists durable receiver checkpoints from OPFS.
+ * Checkpoint JSON and referenced files are untrusted and validated before being returned.
+ * The sender must still verify the selected source-file prefix before the receiver accepts resume.
+ */
+export async function listReceiveCheckpoints(): Promise<ReceiveCheckpoint[]> {
+  const directory = await getOpfsDirectory();
+  const checkpoints: ReceiveCheckpoint[] = [];
+
+  for await (const [entryName, entryHandle] of directory.entries()) {
+    if (!entryName.startsWith("blitz-share-") || !entryName.endsWith(".json")) continue;
+    if (entryHandle.kind !== "file") continue;
+
+    let metadata: unknown;
+    try {
+      const metadataFile = await entryHandle.getFile();
+      if (metadataFile.size > 16 * 1024) {
+        await directory.removeEntry(entryName).catch(() => undefined);
+        continue;
+      }
+      metadata = JSON.parse(await metadataFile.text()) as unknown;
+    } catch {
+      await directory.removeEntry(entryName).catch(() => undefined);
+      continue;
+    }
+
+    if (!isRecord(metadata)) {
+      await directory.removeEntry(entryName).catch(() => undefined);
+      continue;
+    }
+
+    const {
+      protocolVersion, transferId, name, size, mimeType,
+      committedOffset, hashChain, storageName, updatedAt, boardFileId
+    } = metadata;
+export type ReceivedFile = { name: string; size: number; mimeType: string; handle: LocalFileHandle; storageName: string; checkpointName: string; boardFileId?: string };
+
 export type ResumeOffer = { transferId: string; name: string; size: number; mimeType: string; committedOffset: number; hashChain: string; updatedAt: number };
 
 export type ReceiveCheckpoint = {
@@ -75,7 +133,8 @@ export async function listReceiveCheckpoints(): Promise<ReceiveCheckpoint[]> {
       (committedOffset as number) <= (size as number) &&
       typeof hashChain === "string" && HASH_PATTERN.test(hashChain) &&
       typeof storageName === "string" && UUID_PATTERN.test(storageName) &&
-      Number.isSafeInteger(updatedAt) && (updatedAt as number) > 0;
+      Number.isSafeInteger(updatedAt) && (updatedAt as number) > 0 &&
+      (boardFileId === undefined || (typeof boardFileId === "string" && UUID_PATTERN.test(boardFileId)));
 
     if (!valid) {
       await directory.removeEntry(entryName).catch(() => undefined);
@@ -103,7 +162,8 @@ export async function listReceiveCheckpoints(): Promise<ReceiveCheckpoint[]> {
       committedOffset: committedOffset as number,
       hashChain: hashChain as string,
       storageName: storageName as string,
-      updatedAt: updatedAt as number
+      updatedAt: updatedAt as number,
+      ...(typeof boardFileId === "string" ? { boardFileId } : {})
     });
   }
 
@@ -540,8 +600,8 @@ export class P2PSession {
       if (!channel || channel.readyState !== "open") return;
       channel.send(JSON.stringify({
         type: "resume-offers",
-        checkpoints: checkpoints.map(({ transferId, name, size, mimeType, committedOffset, hashChain, updatedAt }) =>
-          ({ transferId, name, size, mimeType, committedOffset, hashChain, updatedAt }))
+        checkpoints: checkpoints.map(({ transferId, name, size, mimeType, committedOffset, hashChain, updatedAt, boardFileId }) =>
+          ({ transferId, name, size, mimeType, committedOffset, hashChain, updatedAt, ...(boardFileId ? { boardFileId } : {}) }))
       }));
     } catch {
       this.options.onError("Could not inspect saved transfer checkpoints.");
@@ -582,7 +642,8 @@ export class P2PSession {
               Number.isSafeInteger(item.committedOffset) && (item.committedOffset as number) >= 0 &&
               (item.committedOffset as number) <= (item.size as number) &&
               typeof item.hashChain === "string" && HASH_PATTERN.test(item.hashChain) &&
-              Number.isSafeInteger(item.updatedAt) && (item.updatedAt as number) > 0;
+              Number.isSafeInteger(item.updatedAt) && (item.updatedAt as number) > 0 &&
+              (item.boardFileId === undefined || (typeof item.boardFileId === "string" && UUID_PATTERN.test(item.boardFileId)));
           });
           this.options.onResumeOffers(offers);
           return;
@@ -602,6 +663,7 @@ export class P2PSession {
         }
         if (message.type === "resume-start" && (this.options.role === "receiver" || this.options.bidirectional)) {
           if (this.incoming || typeof message.transferId !== "string" || !UUID_PATTERN.test(message.transferId) ||
+              (message.fileId !== undefined && (typeof message.fileId !== "string" || !UUID_PATTERN.test(message.fileId))) ||
               typeof message.name !== "string" || typeof message.mimeType !== "string" ||
               !Number.isSafeInteger(message.size) || !Number.isSafeInteger(message.offset) ||
               typeof message.hashChain !== "string" || !HASH_PATTERN.test(message.hashChain)) {
@@ -610,14 +672,14 @@ export class P2PSession {
           }
           const checkpoint = (await listReceiveCheckpoints()).find((item) => item.transferId === message.transferId);
           if (!checkpoint || checkpoint.name !== message.name || checkpoint.size !== message.size ||
-              checkpoint.mimeType !== message.mimeType || checkpoint.committedOffset !== message.offset ||
+              checkpoint.mimeType !== message.mimeType || checkpoint.boardFileId !== message.fileId || checkpoint.committedOffset !== message.offset ||
               checkpoint.hashChain !== message.hashChain) {
             this.options.onError("Saved checkpoint does not match this resume request. No data was changed.");
             return;
           }
           const accepted = this.options.onIncomingOffer ? await this.options.onIncomingOffer({
             transferId: checkpoint.transferId, name: checkpoint.name, size: checkpoint.size,
-            mimeType: checkpoint.mimeType, resume: true
+            mimeType: checkpoint.mimeType, resume: true, ...(checkpoint.boardFileId ? { fileId: checkpoint.boardFileId } : {})
           }) : true;
           if (!accepted) {
             this.channel?.send(JSON.stringify({ type: "resume-reject", transferId: checkpoint.transferId }));
@@ -636,7 +698,8 @@ export class P2PSession {
             mimeType: checkpoint.mimeType, received: checkpoint.committedOffset,
             hashChain: Uint8Array.from(checkpoint.hashChain.match(/../g) ?? [], (byte) => parseInt(byte, 16)),
             storageName: checkpoint.storageName, checkpointName: `blitz-share-${checkpoint.transferId}.json`,
-            chunksSinceCheckpoint: 0, pendingChunks: [], pendingBytes: 0, handle
+            chunksSinceCheckpoint: 0, pendingChunks: [], pendingBytes: 0, handle,
+            ...(checkpoint.boardFileId ? { boardFileId: checkpoint.boardFileId } : {})
           };
           this.channel?.send(JSON.stringify({ type: "resume-ready", transferId: checkpoint.transferId,
             offset: checkpoint.committedOffset, hashChain: checkpoint.hashChain }));

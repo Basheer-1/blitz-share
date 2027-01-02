@@ -439,7 +439,11 @@ export default function DistributedBoardPage() {
               setResumeOffers((current) => current.filter((item) =>
                 !(item.peerId === sourcePeerId && item.offer.transferId === offer.transferId)
               ));
-            })().catch((cause) => setError(cause instanceof Error ? cause.message : `Could not resume ${offer.name}.`));
+            })().catch((cause) => {
+              const reason = cause instanceof Error ? cause.message : `Could not resume ${offer.name}.`;
+              if (boardFile) managerRef.current?.notifyFileUnavailable(sourcePeerId, boardFile.id, reason);
+              setError(reason);
+            });
           }
         },
         onReceived: (id, file) => handleReceived(id, file),

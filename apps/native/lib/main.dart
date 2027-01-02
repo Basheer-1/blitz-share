@@ -252,7 +252,7 @@ class _NearbyPageState extends State<NearbyPage> {
         setState(() {
           _connectedPeers.remove(peerId);
           if (_selectedPeerId == peerId) {
-            _selectedPeerId = _connectedPeers.keys.firstOrNull;
+            _selectedPeerId = _connectedPeers.isEmpty ? null : _connectedPeers.keys.first;
           }
           _sessionReady = _connectedPeers.isNotEmpty;
           _status = '${event['peerName'] ?? 'Nearby device'} disconnected';
@@ -382,6 +382,13 @@ class _NearbyPageState extends State<NearbyPage> {
   }
 
   Future<void> _connectWifiDirectPeer(String deviceAddress) async {
+    if (_connectedPeers.containsKey(deviceAddress)) {
+      setState(() {
+        _selectedPeerId = deviceAddress;
+        _status = 'Selected ${_connectedPeers[deviceAddress]!.name}';
+      });
+      return;
+    }
     try {
       final message = await _methods.invokeMethod<String>(
         'connectWifiDirectPeer',
@@ -453,6 +460,29 @@ class _NearbyPageState extends State<NearbyPage> {
                   if (_transferProgress != null) ...[
                     LinearProgressIndicator(value: _transferProgress),
                     const SizedBox(height: 12),
+                  ],
+                  if (_connectedPeers.isNotEmpty) ...[
+                    Text(
+                      'Connected devices',
+                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                            color: colors.onSurfaceVariant,
+                            fontWeight: FontWeight.w600,
+                          ),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      children: _connectedPeers.values.map((peer) => ChoiceChip(
+                        label: Text(peer.name),
+                        selected: _selectedPeerId == peer.id,
+                        onSelected: (_) => setState(() {
+                          _selectedPeerId = peer.id;
+                          _status = 'Selected ${peer.name}';
+                        }),
+                      )).toList(),
+                    ),
+                    const SizedBox(height: 14),
                   ],
                   Expanded(
                     child: peers.isEmpty

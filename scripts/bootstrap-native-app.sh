@@ -26,6 +26,9 @@ cp -a android/app/src/main/kotlin/com/example/blitzshare/. "$TMP/android/app/src
 rm -rf android
 flutter create --platforms=android,windows,linux --project-name blitzshare --org com.example .
 
+# Current AndroidX plugins require Android API 36 at compile time.
+sed -i -E 's/compileSdk = .*/compileSdk = 36/' android/app/build.gradle.kts
+
 cp "$TMP/pubspec.yaml" pubspec.yaml
 cp "$TMP/analysis_options.yaml" analysis_options.yaml
 cp "$TMP/README.md" README.md

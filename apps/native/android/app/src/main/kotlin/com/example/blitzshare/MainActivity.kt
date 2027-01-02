@@ -90,7 +90,7 @@ class MainActivity : FlutterActivity() {
             .setScanMode(ScanSettings.SCAN_MODE_BALANCED)
             .build()
 
-        scanCallback = object : ScanCallback() {
+        val callback = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, scanResult: ScanResult) {
                 publishPeer(scanResult)
             }
@@ -104,8 +104,9 @@ class MainActivity : FlutterActivity() {
             }
         }
 
+        scanCallback = callback
         try {
-            bleScanner.startScan(listOf(filter), settings, scanCallback)
+            bleScanner.startScan(listOf(filter), settings, callback)
         } catch (security: SecurityException) {
             result.error("BLUETOOTH_PERMISSION", "Bluetooth scan permission is missing", null)
             return
@@ -124,7 +125,7 @@ class MainActivity : FlutterActivity() {
             .setIncludeDeviceName(true)
             .build()
 
-        advertiseCallback = object : AdvertiseCallback() {
+        val callback = object : AdvertiseCallback() {
             override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
                 publishStatus("Discovering nearby BlitzShare devices")
             }
@@ -134,8 +135,9 @@ class MainActivity : FlutterActivity() {
             }
         }
 
+        advertiseCallback = callback
         try {
-            bleAdvertiser.startAdvertising(advertiseSettings, advertiseData, advertiseCallback)
+            bleAdvertiser.startAdvertising(advertiseSettings, advertiseData, callback)
         } catch (security: SecurityException) {
             bleScanner.stopScan(scanCallback)
             result.error("BLUETOOTH_PERMISSION", "Bluetooth advertise permission is missing", null)

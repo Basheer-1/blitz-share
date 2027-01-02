@@ -441,7 +441,11 @@ class MainActivity : FlutterActivity() {
         }
         sendActive = true
         socketExecutor.execute {
+            val socket = appSocket
+            val previousTimeout = socket?.soTimeout ?: 0
             try {
+                // Give the receiver time to enter receive mode and approve the offer.
+                socket?.soTimeout = TimeUnit.MINUTES.toMillis(6).toInt()
                 TransferStream.sendFile(channel, source) { progress ->
                     publishWifiEvent(mapOf("type" to "fileSendProgress",
                         "transferId" to progress.transferId,
@@ -454,6 +458,7 @@ class MainActivity : FlutterActivity() {
                 publishWifiEvent(mapOf("type" to "fileTransferError", "message" to (error.message ?: "File send failed")))
                 handler.post { result.error("FILE_SEND_FAILED", error.message, null) }
             } finally {
+                runCatching { socket?.soTimeout = previousTimeout }
                 sendActive = false
             }
         }

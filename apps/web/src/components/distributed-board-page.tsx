@@ -121,6 +121,7 @@ export default function DistributedBoardPage() {
     } catch (cause) {
       const failure = cause instanceof Error ? cause : new Error("Could not store the received board file.");
       if (received.boardFileId) {
+        try { clientRef.current?.reportReplicaFailure(received.boardFileId); } catch { /* Signaling may already be disconnected. */ }
         bulkRejectorsRef.current.get(received.boardFileId)?.(failure);
         bulkReceiversRef.current.delete(received.boardFileId);
         bulkRejectorsRef.current.delete(received.boardFileId);
@@ -270,6 +271,13 @@ export default function DistributedBoardPage() {
           }
         }
         break;
+      case "replica-failed": {
+        const fileId = typeof event.fileId === "string" ? event.fileId : "";
+        const failedPeerId = typeof event.peerId === "string" ? event.peerId : "";
+        const otherReceivers = peersRef.current.filter((peer) => peer.id !== failedPeerId);
+        if (fileId && otherReceivers.length === 0) settleRemoteReplica(fileId, false);
+        break;
+      }
       case "file-added":
       case "file-updated": {
         const file = event.file as BoardFileRecord | undefined;

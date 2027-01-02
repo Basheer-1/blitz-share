@@ -396,8 +396,20 @@ export default function DistributedBoardPage() {
         onStatus: () => undefined,
         onProgress: (sourcePeerId, progress) => {
           setTransferProgress((current) => {
-            const remaining = current.filter((item) => item.peerId !== sourcePeerId);
-            return progress ? [...remaining, { peerId: sourcePeerId, progress }] : remaining;
+            if (!progress) return current.filter((item) => item.peerId !== sourcePeerId);
+            if (progress.complete) {
+              return current.filter((item) =>
+                item.peerId !== sourcePeerId ||
+                (item.progress.direction !== progress.direction &&
+                 (progress.fileName === "" || item.progress.fileName !== progress.fileName))
+              );
+            }
+            const remaining = current.filter((item) =>
+              item.peerId !== sourcePeerId ||
+              item.progress.direction !== progress.direction ||
+              item.progress.fileName !== progress.fileName
+            );
+            return [...remaining, { peerId: sourcePeerId, progress }];
           });
           const now = Date.now();
           if (now - lastActivitySignalRef.current >= 30_000) {

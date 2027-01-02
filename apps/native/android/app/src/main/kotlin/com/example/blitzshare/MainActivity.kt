@@ -101,6 +101,7 @@ class MainActivity : FlutterActivity() {
                         else sendFile(filePath, result)
                     }
                     "startReceiving" -> startReceiving(result)
+                    "disconnectPeer" -> disconnectPeer(result)
                     "respondIncomingTransfer" -> {
                         val id = call.argument<String>("transferId")
                         val accepted = call.argument<Boolean>("accepted") ?: false
@@ -421,6 +422,31 @@ class MainActivity : FlutterActivity() {
                 appServerSocket = null
                 synchronized(this) { appSessionStarting = false }
             }
+        }
+    }
+
+    private fun disconnectPeer(result: MethodChannel.Result) {
+        closeAppSession()
+        val manager = wifiP2pManager
+        val channel = wifiP2pChannel
+        if (manager == null || channel == null) {
+            publishWifiEvent(mapOf("type" to "wifiDisconnected"))
+            result.success("Disconnected")
+            return
+        }
+        try {
+            manager.removeGroup(channel, object : WifiP2pManager.ActionListener {
+                override fun onSuccess() {
+                    publishWifiEvent(mapOf("type" to "wifiDisconnected"))
+                    result.success("Disconnected from nearby device")
+                }
+                override fun onFailure(reason: Int) {
+                    publishWifiEvent(mapOf("type" to "wifiDisconnected"))
+                    result.error("WIFI_P2P_DISCONNECT_FAILED", wifiP2pFailure(reason), null)
+                }
+            })
+        } catch (security: SecurityException) {
+            result.error("WIFI_P2P_PERMISSION", "Nearby Wi-Fi permission is missing", null)
         }
     }
 

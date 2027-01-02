@@ -35,7 +35,7 @@ jobs:
           cache: true
       - name: Generate Android, Windows, and Linux Flutter projects
         working-directory: apps/native
-        run: ../../scripts/bootstrap-native-app.sh
+        run: bash ../../scripts/bootstrap-native-app.sh
       - name: Resolve Flutter dependencies
         working-directory: apps/native
         run: flutter pub get

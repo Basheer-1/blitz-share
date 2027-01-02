@@ -492,17 +492,14 @@ export default function DistributedBoardPage() {
           setUploadProgress(`Saving ${index + 1}/${batch.length}: ${file.name}`);
           await storeBoardFile(boardId, file, prepared.id, prepared);
           storedFileIds.add(prepared.id);
-          if (hasReceivers) {
-            // Mark visible only after the sender has a verified durable replica.
-            client.publishFiles([prepared], false);
-          } else {
+          if (!hasReceivers) {
             // No receiver is connected: store first, then add the completed file.
             client.publishFiles([prepared], false);
           }
+          // With receivers present, the server exposes the file only after a
+          // remote peer confirms that its streamed copy is durably stored.
         } catch (cause) {
-          if (hasReceivers) {
-            try { client.removeFile(prepared.id); } catch { /* The connection may already be gone. */ }
-          }
+          try { client.cancelPendingUpload(prepared.id); } catch { /* The connection may already be gone. */ }
           client.withdrawReplica(prepared.id);
           throw cause;
         } finally {

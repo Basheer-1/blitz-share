@@ -25,9 +25,8 @@ internal data class TransferProgress(
 /**
  * Streaming file protocol over SecureRecordChannel.
  *
- * The receiver's approval callback must return a destination directory only
- * after the user accepts. Bytes are never written before that callback.
- * Partial files are retained for resume and only renamed after SHA-256 passes.
+ * The receiver's approval callback must accept before any bytes are written.
+ * Partial files remain in app-private storage and are published only after SHA-256 passes.
  */
 internal object TransferStream {
     private const val CHUNK_BYTES = 256 * 1024
@@ -87,8 +86,8 @@ internal object TransferStream {
     }
 
     /**
-     * Returns the final Downloads file. Return null from onOffer to reject.
-     * A transfer's partial file is kept if the socket drops unexpectedly.
+     * Returns the published Downloads location. Return false from onOffer to reject.
+     * A transfer's private partial file is kept if the socket drops unexpectedly.
      */
     fun receiveFile(
         channel: SecureRecordChannel,
@@ -117,10 +116,10 @@ internal object TransferStream {
         }
 
         if (!partialDirectory.exists() && !partialDirectory.mkdirs()) {
-            throw IllegalStateException("Could not create Downloads directory")
+            throw IllegalStateException("Could not create the private transfer checkpoint directory")
         }
         require(partialDirectory.isDirectory && partialDirectory.canWrite()) {
-            "Downloads directory is not writable"
+            "Private transfer checkpoint directory is not writable"
         }
         val partial = File(partialDirectory, ".blitzshare-$id.part")
         require(partial.canonicalFile.parentFile == partialDirectory.canonicalFile) {
@@ -131,7 +130,7 @@ internal object TransferStream {
             partial.delete()
             offset = 0
         }
-        val prefixHash = sha256Prefix(partial, offset)
+        val prefixHash = if (offset == 0L) emptySha256() else sha256Prefix(partial, offset)
         channel.sendRecord(JSONObject().apply {
             put("type", "file_accept")
             put("transferId", id)
@@ -198,7 +197,7 @@ internal object TransferStream {
             digest.update(buffer, 0, count)
             remaining -= count
         }
-        return digest.digest().joinToString("") { "%02x".format(it) }
+        return digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 
     private fun skipFully(input: java.io.InputStream, count: Long) {

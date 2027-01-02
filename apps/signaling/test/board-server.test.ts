@@ -456,6 +456,10 @@ test("anonymous drop serializes uploads and removes unfinished files when their 
   const firstGranted = waitForMessage(first.socket);
   first.socket.send(JSON.stringify({ type: "upload-lock-request" }));
   assert.equal((await firstGranted).type, "upload-lock-granted");
+  const initialLockState = await waitForMessage(second.socket);
+  assert.equal(initialLockState.type, "upload-lock-state");
+  assert.equal(initialLockState.activePeerId, first.response.peerId);
+  assert.deepEqual(initialLockState.queue, []);
 
   const queued = waitForMessage(second.socket);
   second.socket.send(JSON.stringify({ type: "upload-lock-request" }));

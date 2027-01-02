@@ -413,14 +413,22 @@ class MainActivity : FlutterActivity() {
         }
 
         val jobs = linkedMapOf<String, File>()
-        sources.forEach { source ->
+        for (source in sources) {
             val requestId = UUID.randomUUID().toString()
-            if (!NativeCore.queueTransfer(
+            val queued = try {
+                NativeCore.queueTransfer(
                     requestId,
                     channel.peerDeviceId,
                     source.name,
                     source.length()
-                )) {
+                )
+            } catch (error: Exception) {
+                NativeCore.clearPendingTransfers()
+                result.error("RUST_CORE_UNAVAILABLE", error.message, null)
+                return
+            }
+            if (!queued) {
+                NativeCore.clearPendingTransfers()
                 result.error("TRANSFER_QUEUE_FAILED", "Rust transfer scheduler rejected ${source.name}", null)
                 return
             }
@@ -485,6 +493,7 @@ class MainActivity : FlutterActivity() {
                 handler.post { result.success(summary) }
             } catch (error: Exception) {
                 activeRequestId?.let { NativeCore.finishTransfer(it, false) }
+                NativeCore.clearPendingTransfers()
                 publishWifiEvent(mapOf(
                     "type" to "fileTransferError",
                     "message" to (error.message ?: "Queued transfer failed")

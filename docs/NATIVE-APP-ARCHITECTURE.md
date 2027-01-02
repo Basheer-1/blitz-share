@@ -3,7 +3,7 @@
 ## Product decisions
 
 - Flutter UI shared across Android, Windows, and Linux.
-- Rust owns portable domain models and direct-transport capability policy. Rust transfer orchestration is a planned next layer; the current Android streaming implementation remains Kotlin.
+- Rust owns portable domain models, direct-transport capability policy, and a bounded FIFO outgoing-transfer scheduler. Android file streaming and checkpoint handling remain Kotlin.
 - Platform adapters own operating-system discovery, advertising, peer-to-peer connection setup, background execution, permissions, and Downloads integration.
 - Nearby discovery starts when the app becomes available; visibility defaults to Everyone and uses the operating-system device name.
 - Background discovery uses a Balanced power profile. A peer is removed after 10 seconds without a fresh presence signal.
@@ -30,7 +30,7 @@ Android adapter (Kotlin)
 Rust core (portable)
   - Device/session domain models
   - Strict direct-transport capability negotiation
-  - Planned: transfer scheduler, checkpoint state, portable lifecycle
+  - Bounded FIFO outgoing-transfer scheduler
           |
           | platform adapter interface (planned)
           v
@@ -40,7 +40,7 @@ Native platform adapters
   Linux: BlueZ + NetworkManager/nmcli D-Bus integration + desktop lifecycle
 ```
 
-The Android adapter currently calls the Rust transport policy through JNI. Rust transfer streaming, queueing, checkpoint persistence, and lifecycle orchestration are not yet wired into Android. Windows and Linux platform adapters are not implemented.
+The Android adapter calls the Rust transport policy and FIFO outgoing-transfer scheduler through JNI. Rust does not yet own the byte-stream implementation, receiver checkpoints, or process-death transfer recovery. Windows and Linux platform adapters are not implemented.
 
 The Rust core must not pretend that an operating-system transport exists. Platform adapters report concrete capabilities and errors; the core selects only a transport actually offered by the current device pair.
 
@@ -106,7 +106,7 @@ Quick Share compatibility is an investigation track, not a prerequisite for Blit
 - Never overwrite an existing Downloads file; resolve name collisions safely.
 - History records device name, file name, size, timestamp, direction, and terminal status.
 
-These are product targets, not all implemented Android features. Multi-peer/concurrent scheduling, lock-screen request queueing, persistent transfer history, and process-death transfer recovery remain outstanding.
+These are product targets, not all implemented Android features. Multi-peer/concurrent scheduling, lock-screen request queueing, persistent transfer history, and process-death transfer recovery remain outstanding. The current Rust scheduler serializes selected files for the single active peer session.
 
 ## Background and power
 
@@ -128,7 +128,7 @@ These are product targets, not all implemented Android features. Multi-peer/conc
 ## Milestones
 
 1. Native Flutter shell and Android platform channels. (Implemented)
-2. Rust domain models, transport policy, JNI bridge, and policy tests. (Implemented for transport negotiation)
+2. Rust domain models, direct-transport policy, FIFO transfer queue, JNI bridge, and tests. (Implemented for Android transport negotiation and sequential file-batch scheduling)
 3. Android BLE discovery and Wi-Fi Direct connection. (Implemented; physical-device validation pending)
 4. Android encrypted direct transfer, approval, Downloads, integrity, and resume. (Implemented prototype; physical-device validation pending)
 5. Android background discovery service and TOFU device identity. (Implemented; process-death transfer recovery and first-contact out-of-band verification remain)

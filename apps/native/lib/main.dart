@@ -108,7 +108,7 @@ class _NearbyPageState extends State<NearbyPage> {
       try {
         await _methods.invokeMethod<String>('startWifiDirectDiscovery');
       } on PlatformException catch (error) {
-        if (mounted) setState(() => _status = 'BLE active · Wi-Fi Direct: ' + (error.message ?? error.code));
+        if (mounted) setState(() => _status = 'BLE active · Wi-Fi Direct: ${error.message ?? error.code}');
       }
       if (mounted) setState(() => _status = result ?? 'Discovering nearby devices');
     } on PlatformException catch (error) {

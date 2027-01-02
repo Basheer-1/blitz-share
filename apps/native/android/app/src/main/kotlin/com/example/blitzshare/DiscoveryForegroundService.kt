@@ -108,6 +108,7 @@ class DiscoveryForegroundService : Service() {
             startForegroundCompat()
             if (bleActive) startBleDiscovery()
             if (p2pActive) startWifiDirectDiscovery()
+            if (intent?.action == ACTION_SNAPSHOT) sendSnapshot()
             return START_STICKY
         }
 

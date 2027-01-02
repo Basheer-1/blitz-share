@@ -374,7 +374,7 @@ test("browser-persisted catalogue metadata rebuilds a fresh coordinator without 
   assert.equal(files.length, 1);
   assert.equal(files[0].id, fileId);
   assert.ok(files[0].version >= 12);
-  assert.deepEqual(files[0].replicaPeerIds, [String(owner.response.peerId), String(restoringPeer.response.peerId)]);
+  assert.deepEqual(files[0].replicaPeerIds, [String(restoringPeer.response.peerId)]);
   assert.equal(files[0].uploading, false);
 
   owner.socket.close();

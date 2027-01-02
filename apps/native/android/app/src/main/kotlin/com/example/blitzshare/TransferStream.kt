@@ -97,8 +97,9 @@ internal object TransferStream {
     }
 
     /**
-     * Returns the published Downloads location. Return false from onOffer to reject.
-     * A transfer's private partial file is kept if the socket drops unexpectedly.
+     * Receives one file offer, a rejection, or an end-of-batch marker.
+     * Return false from onOffer to reject. Partial data remains app-private
+     * when the socket drops unexpectedly and is resumed on a later attempt.
      */
     fun receiveFile(
         channel: SecureRecordChannel,

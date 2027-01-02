@@ -580,7 +580,6 @@ test("streamed file becomes visible only after a receiver confirms its durable r
   assert.equal(thirdFile.uploading, false);
   assert.equal((thirdFile.replicaPeerIds as string[]).length, 2);
   assert.equal((third.response.peers as unknown[]).length, 2);
-  third.socket.close();
 
   const peerLeft = waitForType(receiver.socket, "peer-left");
   const snapshot = waitForType(receiver.socket, "catalogue-snapshot");
@@ -590,5 +589,6 @@ test("streamed file becomes visible only after a receiver confirms its durable r
   assert.equal(remaining.type, "catalogue-snapshot");
   assert.equal((remaining.files as Array<Record<string, unknown>>).length, 1);
   assert.deepEqual((remaining.files as Array<Record<string, unknown>>)[0].replicaPeerIds, [receiver.response.peerId]);
+  third.socket.close();
   receiver.socket.close();
 });

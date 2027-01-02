@@ -133,15 +133,18 @@ export class BoardPeerManager {
               sourceFile = stored.file;
               sourceName = stored.record.name;
             } catch (error) {
-              // Withdraw stale catalogue claims and tell the requester to try another replica.
-              this.options.client.withdrawReplica(fileId);
-              try {
-                session.sendControl({
-                  type: "file-unavailable",
-                  fileId,
-                  reason: "This device no longer has a verified local copy."
-                });
-              } catch { /* The peer may already be disconnected. */ }
+              // Only withdraw a replica for a definitive missing/corrupt-file result.
+              // Transient storage errors must not erase an otherwise valid replica.
+              const permanentFailure =
+                (error instanceof DOMException && error.name === "NotFoundError") ||
+                (error instanceof Error && (
+                  error.message === "Stored file metadata is invalid." ||
+                  error.message === "Stored file metadata failed validation." ||
+                  error.message === "Stored file size does not match its manifest." ||
+                  error.message === "Stored file manifest failed integrity verification." ||
+                  error.message === "Stored file failed integrity verification."
+                ));
+              if (permanentFailure) this.options.client.withdrawReplica(fileId);
               throw error;
             }
           }

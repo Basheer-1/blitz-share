@@ -442,6 +442,9 @@ export default function DistributedBoardPage() {
           }
         },
         onReceived: (id, file) => handleReceived(id, file),
+        onFileUnavailable: (_sourcePeerId, fileId, reason) => {
+          bulkRejectorsRef.current.get(fileId)?.(new Error(reason));
+        },
         onIncomingOffer: askToAccept,
         onError: setError
       });
@@ -696,7 +699,7 @@ export default function DistributedBoardPage() {
           return;
         }
         const source = peersRef.current.find((peer) =>
-          peer.id !== peerId && file.replicaPeerIds.includes(peer.id)
+          peer.id !== getPersistentPeerId() && file.replicaPeerIds.includes(peer.id)
         );
         if (!source) throw new Error("No online peer currently has a verified copy of this file.");
         // Arm the timeout only when this file reaches the head of the receive

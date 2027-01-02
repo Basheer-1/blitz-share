@@ -103,7 +103,7 @@ internal object TransferStream {
         val size = offerJson.optLong("fileSize", -1)
         val expectedHash = offerJson.optString("sha256")
         require(runCatching { UUID.fromString(id) }.isSuccess) { "Invalid transfer identifier" }
-        require(rawName.isNotBlank() && rawName != "." && rawName != ".." &&
+        require(rawName.isNotBlank() && rawName.length <= 255 && rawName != "." && rawName != ".." &&
             !rawName.contains('/') && !rawName.contains('\\') && rawName.none { it.code < 32 }) {
             "Unsafe file name"
         }
@@ -140,22 +140,31 @@ internal object TransferStream {
 
         var received = offset
         FileOutputStream(partial, offset > 0).use { output ->
-            while (true) {
-                val frame = channel.receiveRecord()
-                if (frame.size == 1 && frame[0] == FRAME_COMPLETE) break
-                require(frame.size >= 10 && frame[0] == FRAME_CHUNK) { "Invalid file chunk frame" }
-                val buffer = ByteBuffer.wrap(frame)
-                buffer.get()
-                val chunkOffset = buffer.long
-                require(chunkOffset == received) { "Unexpected file chunk offset" }
-                val chunk = ByteArray(buffer.remaining())
-                buffer.get(chunk)
-                require(received + chunk.size <= size) { "File chunk exceeds declared size" }
-                output.write(chunk)
-                received += chunk.size
-                onProgress(TransferProgress(id, received, size))
+            try {
+                while (true) {
+                    val frame = channel.receiveRecord()
+                    if (frame.size == 1 && frame[0] == FRAME_COMPLETE) break
+                    require(frame.size >= 10 && frame[0] == FRAME_CHUNK) { "Invalid file chunk frame" }
+                    val buffer = ByteBuffer.wrap(frame)
+                    buffer.get()
+                    val chunkOffset = buffer.long
+                    require(chunkOffset == received) { "Unexpected file chunk offset" }
+                    val chunk = ByteArray(buffer.remaining())
+                    buffer.get(chunk)
+                    require(received + chunk.size <= size) { "File chunk exceeds declared size" }
+                    output.write(chunk)
+                    received += chunk.size
+                    if (received % (4L * 1024 * 1024) < chunk.size) {
+                        output.flush()
+                        output.fd.sync()
+                    }
+                    onProgress(TransferProgress(id, received, size))
+                }
+            } finally {
+                // Persist the last partial checkpoint even if the socket is interrupted.
+                output.flush()
+                output.fd.sync()
             }
-            output.fd.sync()
         }
         require(received == size) { "Received file size does not match the offer" }
         require(sha256(partial) == offer.sha256) { "SHA-256 verification failed" }

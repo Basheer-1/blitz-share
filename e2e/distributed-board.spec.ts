@@ -25,7 +25,7 @@ test("devices on the same network automatically share an anonymous drop", async 
       buffer: Buffer.from(content)
     });
     await expect(first.getByText("shared-test.txt")).toBeVisible();
-    await expect(second.getByText("shared-test.txt")).toBeVisible({ timeout: 30_000 });
+    await expect(second.getByText("shared-test.txt", { exact: true })).toBeVisible({ timeout: 30_000 });
 
     const downloadPromise = second.waitForEvent("download");
     await second.getByRole("button", { name: "Download shared-test.txt" }).click();
@@ -39,13 +39,31 @@ test("devices on the same network automatically share an anonymous drop", async 
     await first.waitForTimeout(60_000);
     await third.goto("/local");
     await expect(third.getByText("Connected to local drop")).toBeVisible({ timeout: 30_000 });
-    await expect(third.getByText("shared-test.txt")).toBeVisible({ timeout: 30_000 });
+    await expect(third.getByText("shared-test.txt", { exact: true })).toBeVisible({ timeout: 30_000 });
     const lateDownloadPromise = third.waitForEvent("download");
     await third.getByRole("button", { name: "Download shared-test.txt" }).click();
     const lateDownload = await lateDownloadPromise;
     expect(lateDownload.suggestedFilename()).toBe("shared-test.txt");
     const lateDownloaded = await readFile(await lateDownload.path() as string, "utf8");
     expect(lateDownloaded).toBe(content);
+
+    // The late-joining peer must also be able to publish a file and stream it
+    // back to an already-connected participant (not just view/download).
+    const thirdUpload = "Uploaded by the late-joining third device.";
+    await third.locator('input[type="file"]').setInputFiles({
+      name: "third-device-upload.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from(thirdUpload)
+    });
+    await expect(third.getByText("third-device-upload.txt", { exact: true })).toBeVisible({ timeout: 30_000 });
+    await expect(first.getByText("third-device-upload.txt", { exact: true })).toBeVisible({ timeout: 30_000 });
+    const reverseDownloadPromise = first.waitForEvent("download");
+    await first.getByRole("button", { name: "Download third-device-upload.txt" }).click();
+    const reverseDownload = await reverseDownloadPromise;
+    expect(reverseDownload.suggestedFilename()).toBe("third-device-upload.txt");
+    const reverseDownloaded = await readFile(await reverseDownload.path() as string, "utf8");
+    expect(reverseDownloaded).toBe(thirdUpload);
+
     await expect(first.getByText("The peer-to-peer data channel reported an error.")).toHaveCount(0);
 
     // A downloaded copy is kept locally and may serve later downloads. is kept locally and may serve later downloads.
@@ -58,10 +76,13 @@ test("devices on the same network automatically share an anonymous drop", async 
       return false;
     }, DROP_ID)).toBe(true);
 
-    // Any connected device can remove the shared file.
+    // Any connected device can remove files uploaded by any other participant.
+    await third.getByRole("button", { name: "Remove third-device-upload.txt" }).click();
+    await expect(first.getByText("third-device-upload.txt", { exact: true })).toHaveCount(0);
     await second.getByRole("button", { name: "Remove shared-test.txt" }).click();
     await expect(first.getByText("Nothing here yet. Drop a file to share it with this network.")).toBeVisible();
     await expect(second.getByText("Nothing here yet. Drop a file to share it with this network.")).toBeVisible();
+    await expect(third.getByText("Nothing here yet. Drop a file to share it with this network.")).toBeVisible();
 
     await expect.poll(() => first.evaluate(async (id) => {
       const root = await navigator.storage.getDirectory();

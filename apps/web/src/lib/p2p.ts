@@ -25,6 +25,14 @@ export type ReceiveCheckpoint = {
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const HASH_PATTERN = /^[0-9a-f]{64}$/;
 
+// Local mode remains peer-to-peer: STUN only helps browsers discover usable
+// LAN/server-reflexive candidates. No TURN server is configured, so file bytes
+// are never relayed through an external service.
+const LOCAL_STUN_SERVERS: RTCIceServer[] = [
+  { urls: "stun:stun.l.google.com:19302" },
+  { urls: "stun:stun.cloudflare.com:3478" }
+];
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
@@ -266,7 +274,7 @@ export class P2PSession {
       { urls: "stun:stun3.l.google.com:19302" },
       { urls: "stun:stun4.l.google.com:19302" }
     ];
-    this.peer = new RTCPeerConnection({ iceServers: options.localOnly ? [] : iceServers, iceCandidatePoolSize: options.localOnly ? 0 : 6 });
+    this.peer = new RTCPeerConnection({ iceServers: options.localOnly ? LOCAL_STUN_SERVERS : iceServers, iceCandidatePoolSize: options.localOnly ? 0 : 6 });
     this.iceServersReady = options.localOnly ? Promise.resolve() : this.loadTurnServers(iceServers);
 
     this.peer.onicecandidate = (event) => {

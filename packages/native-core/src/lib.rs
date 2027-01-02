@@ -5,6 +5,7 @@
 //! adapters are implemented and connected.
 
 pub mod discovery;
+pub mod jni_bridge;
 pub mod transfer;
 pub mod transport;
 

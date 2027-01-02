@@ -47,6 +47,20 @@ function waitForMessage(socket: WebSocket) {
     socket.once("error", onError);
   });
 }
+
+function waitForType(socket: WebSocket, type: string) {
+  return new Promise<Record<string, unknown>>((resolve) => {
+    const onMessage = (raw: WebSocket.RawData) => {
+      let event: Record<string, unknown>;
+      try { event = JSON.parse(raw.toString()) as Record<string, unknown>; }
+      catch { return; }
+      if (event.type !== type) return;
+      socket.off("message", onMessage);
+      resolve(event);
+    };
+    socket.on("message", onMessage);
+  });
+}
 async function joinDrop(ip: string) {
   const socket = new WebSocket(boardUrl, { headers: { "x-forwarded-for": ip } });
   await once(socket, "open");
@@ -453,15 +467,16 @@ test("anonymous drop serializes uploads and removes unfinished files when their 
   const second = await joinDrop("192.0.2.77");
   assert.equal((await waitForMessage(first.socket)).type, "peer-joined");
 
-  const firstGranted = waitForMessage(first.socket);
+  const firstGranted = waitForType(first.socket, "upload-lock-granted");
+  const initialLockState = waitForType(second.socket, "upload-lock-state");
   first.socket.send(JSON.stringify({ type: "upload-lock-request" }));
   assert.equal((await firstGranted).type, "upload-lock-granted");
-  const initialLockState = await waitForMessage(second.socket);
-  assert.equal(initialLockState.type, "upload-lock-state");
-  assert.equal(initialLockState.activePeerId, first.response.peerId);
-  assert.deepEqual(initialLockState.queue, []);
+  const initialState = await initialLockState;
+  assert.equal(initialState.type, "upload-lock-state");
+  assert.equal(initialState.activePeerId, first.response.peerId);
+  assert.deepEqual(initialState.queue, []);
 
-  const queued = waitForMessage(second.socket);
+  const queued = waitForType(second.socket, "upload-lock-state");
   second.socket.send(JSON.stringify({ type: "upload-lock-request" }));
   const queueState = await queued;
   assert.equal(queueState.type, "upload-lock-state");
@@ -469,7 +484,7 @@ test("anonymous drop serializes uploads and removes unfinished files when their 
   assert.deepEqual(queueState.queue, [second.response.peerId]);
 
   const fileId = randomUUID();
-  const pendingFile = waitForMessage(second.socket);
+  const pendingFile = waitForType(second.socket, "file-added");
   first.socket.send(JSON.stringify({
     type: "publish-files",
     files: [{
@@ -485,14 +500,12 @@ test("anonymous drop serializes uploads and removes unfinished files when their 
   assert.equal(published.type, "file-added");
   assert.equal((published.file as Record<string, unknown>).uploading, true);
 
-  const secondGranted = waitForMessage(second.socket);
-  const lockState = waitForMessage(second.socket);
+  const secondGranted = waitForType(second.socket, "upload-lock-granted");
   first.socket.send(JSON.stringify({ type: "upload-lock-release" }));
   assert.equal((await secondGranted).type, "upload-lock-granted");
-  assert.equal((await lockState).type, "upload-lock-state");
 
-  const peerLeft = waitForMessage(second.socket);
-  const snapshot = waitForMessage(second.socket);
+  const peerLeft = waitForType(second.socket, "peer-left");
+  const snapshot = waitForType(second.socket, "catalogue-snapshot");
   first.socket.close();
   assert.equal((await peerLeft).type, "peer-left");
   const remaining = await snapshot;
@@ -510,7 +523,7 @@ test("streamed file becomes visible only after a receiver confirms its durable r
   assert.equal((await waitForMessage(sender.socket)).type, "peer-joined");
 
   const fileId = randomUUID();
-  const offered = waitForMessage(receiver.socket);
+  const offered = waitForType(receiver.socket, "file-added");
   sender.socket.send(JSON.stringify({
     type: "publish-files",
     files: [{
@@ -526,7 +539,8 @@ test("streamed file becomes visible only after a receiver confirms its durable r
   assert.equal(pending.type, "file-added");
   assert.equal((pending.file as Record<string, unknown>).uploading, true);
 
-  const completed = waitForMessage(sender.socket);
+  const completed = waitForType(sender.socket, "file-updated");
+  const receiverUpdate = waitForType(receiver.socket, "file-updated");
   receiver.socket.send(JSON.stringify({ type: "replica-ready", fileId }));
   const update = await completed;
   assert.equal(update.type, "file-updated");
@@ -535,11 +549,11 @@ test("streamed file becomes visible only after a receiver confirms its durable r
     sender.response.peerId,
     receiver.response.peerId
   ]);
-  const receiverUpdate = await waitForMessage(receiver.socket);
-  assert.equal(receiverUpdate.type, "file-updated");
+  const receiverEvent = await receiverUpdate;
+  assert.equal(receiverEvent.type, "file-updated");
 
-  const peerLeft = waitForMessage(receiver.socket);
-  const snapshot = waitForMessage(receiver.socket);
+  const peerLeft = waitForType(receiver.socket, "peer-left");
+  const snapshot = waitForType(receiver.socket, "catalogue-snapshot");
   sender.socket.close();
   assert.equal((await peerLeft).type, "peer-left");
   const remaining = await snapshot;

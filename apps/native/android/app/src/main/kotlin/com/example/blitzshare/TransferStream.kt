@@ -183,9 +183,14 @@ internal object TransferStream {
         digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 
-    private fun sha256Prefix(file: File, length: Long): String = FileInputStream(file).use { input ->
-        sha256Prefix(input, length)
+    private fun sha256Prefix(file: File, length: Long): String = if (length == 0L) {
+        emptySha256()
+    } else {
+        FileInputStream(file).use { input -> sha256Prefix(input, length) }
     }
+
+    private fun emptySha256(): String = MessageDigest.getInstance("SHA-256")
+        .digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
 
     private fun sha256Prefix(input: java.io.InputStream, length: Long): String {
         val digest = MessageDigest.getInstance("SHA-256")

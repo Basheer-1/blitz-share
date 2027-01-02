@@ -1,5 +1,5 @@
 use crate::discovery::DeviceId;
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 
 /// Direction of a transfer relative to this device.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -72,6 +72,7 @@ pub struct TransferScheduler {
     pending: VecDeque<ScheduledTransfer>,
     active: Vec<ScheduledTransfer>,
     known_ids: HashSet<String>,
+    terminal: HashMap<String, TransferStatus>,
     max_active: usize,
 }
 
@@ -81,6 +82,7 @@ impl TransferScheduler {
             pending: VecDeque::new(),
             active: Vec::new(),
             known_ids: HashSet::new(),
+            terminal: HashMap::new(),
             max_active: max_active.max(1),
         }
     }
@@ -116,12 +118,13 @@ impl TransferScheduler {
         let Some(index) = self.active.iter().position(|item| item.request_id == request_id) else {
             return false;
         };
-        let mut transfer = self.active.remove(index);
-        transfer.status = if success {
+        let transfer = self.active.remove(index);
+        let status = if success {
             TransferStatus::Completed
         } else {
             TransferStatus::Failed
         };
+        self.terminal.insert(transfer.request_id, status);
         true
     }
 
@@ -131,6 +134,16 @@ impl TransferScheduler {
 
     pub fn active_count(&self) -> usize {
         self.active.len()
+    }
+
+    pub fn status(&self, request_id: &str) -> Option<TransferStatus> {
+        self.active.iter()
+            .find(|item| item.request_id == request_id)
+            .map(|item| item.status)
+            .or_else(|| self.pending.iter()
+                .find(|item| item.request_id == request_id)
+                .map(|item| item.status))
+            .or_else(|| self.terminal.get(request_id).copied())
     }
 }
 

@@ -55,6 +55,7 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, METHOD_CHANNEL)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
+                    "getAndroidSdk" -> result.success(Build.VERSION.SDK_INT)
                     "startDiscovery" -> startDiscovery(result)
                     "stopDiscovery" -> {
                         stopDiscovery()

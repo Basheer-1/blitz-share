@@ -107,12 +107,28 @@ export class BoardPeerManager {
               sourceFile = stored.file;
               sourceName = stored.record.name;
             } catch (error) {
-              // The catalogue claim must be withdrawn if this browser no longer has a verified copy.
+              // Withdraw stale catalogue claims and tell the requester to try another replica.
               this.options.client.withdrawReplica(fileId);
+              try {
+                session.sendControl({
+                  type: "file-unavailable",
+                  fileId,
+                  reason: "This device no longer has a verified local copy."
+                });
+              } catch { /* The peer may already be disconnected. */ }
               throw error;
             }
           }
-          if (!sourceFile) throw new Error("This browser no longer has a verified local copy.");
+          if (!sourceFile) {
+            try {
+              session.sendControl({
+                type: "file-unavailable",
+                fileId,
+                reason: "This device no longer has a verified local copy."
+              });
+            } catch { /* The peer may already be disconnected. */ }
+            throw new Error("This browser no longer has a verified local copy.");
+          }
           await this.options.client.acquireUploadLock();
           try {
             await session.sendFiles([sourceFile], fileId);

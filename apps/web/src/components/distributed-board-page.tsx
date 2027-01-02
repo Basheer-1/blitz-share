@@ -242,7 +242,9 @@ export default function DistributedBoardPage() {
           const boardId = boardIdRef.current;
           if (boardId) void storeBoardCatalogue(boardId, [file]).catch((cause) =>
             setError(cause instanceof Error ? cause.message : "Could not persist board catalogue metadata."));
-          void replicateFileIfNeeded(file);
+          // The publishing device already owns the source File. Only other
+          // devices should start background replication for this catalogue event.
+          if (file.createdBy !== getPersistentPeerId()) void replicateFileIfNeeded(file);
         }
         break;
       }

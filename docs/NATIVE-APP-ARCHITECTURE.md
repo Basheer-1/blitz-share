@@ -72,6 +72,7 @@ Android calls this policy through JNI after verifying the peer's signed capabili
 - A connected-device foreground service owns balanced BLE scan/advertising and Wi-Fi Direct peer discovery independently of the Flutter Activity.
 - The service caches nearby peer details so the Flutter screen can refresh its list after Activity recreation.
 - Discovery state is persisted and the service uses sticky restart semantics if Android restarts the process/service. Android force-stop and removal from recents stop discovery.
+- The Android app targets compile SDK 36 and minimum SDK 23 for Android Keystore EC signing. Its manifest disables backup so TOFU trust pins cannot be restored without the corresponding non-exportable Keystore key.
 - Runtime permissions distinguish Android 12+ Bluetooth permissions, Android 13+ NEARBY_WIFI_DEVICES, and location permission required for pre-Android-13 Wi-Fi Direct discovery.
 - Active transfer sockets are still owned by the Activity and are not recovered after process death. Background discovery is implemented; full background transfer recovery is not.
 

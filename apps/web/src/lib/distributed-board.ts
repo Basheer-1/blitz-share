@@ -408,6 +408,7 @@ export class DistributedBoardClient {
   advertiseReplica(fileId: string) { this.send({ type: "replica-ready", fileId }); }
   withdrawReplica(fileId: string) { this.send({ type: "replica-lost", fileId }); }
   cancelPendingUpload(fileId: string) { this.send({ type: "cancel-upload", fileId }); }
+  reportReplicaFailure(fileId: string) { this.send({ type: "replica-failed", fileId }); }
   saveNotepad(text: string) { this.send({ type: "save-notepad", text }); }
   clearNotepad() { this.send({ type: "clear-notepad" }); }
   removeFile(fileId: string) { this.send({ type: "remove-file", fileId }); }

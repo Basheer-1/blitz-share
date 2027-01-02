@@ -202,15 +202,19 @@ class DiscoveryForegroundService : Service() {
     }
 
     private fun publishBlePeer(result: ScanResult) {
-        val device = result.device
-        val id = device.address
-        val name = result.scanRecord?.deviceName
-            ?: runCatching { device.name }.getOrNull()
-            ?: "Android device"
-        lastSeen[id] = System.currentTimeMillis()
-        val peer = mapOf<String, Any?>("id" to id, "name" to name, "rssi" to result.rssi)
-        blePeerCache[id] = peer
-        emit("peer", peer)
+        try {
+            val device = result.device
+            val id = device.address
+            val name = result.scanRecord?.deviceName
+                ?: runCatching { device.name }.getOrNull()
+                ?: "Android device"
+            lastSeen[id] = System.currentTimeMillis()
+            val peer = mapOf<String, Any?>("id" to id, "name" to name, "rssi" to result.rssi)
+            blePeerCache[id] = peer
+            emit("peer", peer)
+        } catch (_: SecurityException) {
+            emit("status", "Bluetooth Connect permission is needed to show nearby device names")
+        }
     }
 
     private fun scheduleExpiry() {

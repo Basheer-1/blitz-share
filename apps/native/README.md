@@ -2,7 +2,7 @@
 
 Cross-platform Flutter application for Android, Windows, and Linux. This application is separate from the existing browser app in `apps/web`.
 
-The Android implementation uses Flutter for the UI, Kotlin for Android BLE/Wi-Fi Direct and streaming, and the shared Rust core through JNI for direct-transport negotiation.
+The Android implementation uses Flutter for the UI, Kotlin for Android BLE/Wi-Fi Direct and streaming, and the shared Rust core through JNI for direct-transport negotiation and FIFO outgoing-batch scheduling.
 
 ## Bootstrap and run
 
@@ -30,9 +30,9 @@ The bootstrap script generates Android, Windows, and Linux Flutter platform proj
 
 ## Remaining work and limitations
 
-- Multi-peer group-owner sessions and recipient selection are implemented. Concurrent transfer scheduling is not: the Rust FIFO queue currently runs one transfer at a time across the group.
+- Concurrent transfer scheduling across peers, Rust-backed checkpoint/resume lifecycle, and process-death transfer recovery remain outstanding.
 - Transfer socket ownership is still in the Activity. Discovery can survive Activity recreation, but active transfers are not recovered after process death.
-- Rust is integrated for direct-transport negotiation; shared Rust transfer lifecycle, checkpoint, and scheduler logic are not yet wired into the Android transfer implementation.
+- Rust is integrated for direct-transport negotiation and FIFO outgoing-batch scheduling. The encrypted byte stream, receiver approval, resume checkpoints, and Downloads publishing remain Kotlin.
 - Windows and Linux discovery, direct transport, and file-transfer adapters are not implemented.
 - Quick Share interoperability is not implemented or claimed. Generic Wi-Fi Direct peers are not assumed to be BlitzShare-compatible.
 

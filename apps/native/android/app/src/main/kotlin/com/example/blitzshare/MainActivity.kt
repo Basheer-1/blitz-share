@@ -512,6 +512,9 @@ class MainActivity : FlutterActivity() {
                         ))
                     } catch (error: Exception) {
                         NativeCore.finishTransfer(requestId, false)
+                        if (error is java.io.IOException) {
+                            removePeerSession(peerDeviceId, "Transfer connection interrupted")
+                        }
                         failures.add(source.name)
                         publishWifiEvent(mapOf(
                             "type" to "fileTransferError",

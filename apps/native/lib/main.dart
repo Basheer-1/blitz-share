@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -82,6 +83,13 @@ class _NearbyPageState extends State<NearbyPage> {
     if (_starting) return;
     _starting = true;
     try {
+      if (!Platform.isAndroid) {
+        if (mounted) {
+          setState(() => _status =
+              'Native discovery adapter is being added for this platform');
+        }
+        return;
+      }
       final permissions = await _requestPermissions();
       if (!permissions) {
         if (mounted) {
@@ -99,6 +107,11 @@ class _NearbyPageState extends State<NearbyPage> {
   }
 
   Future<bool> _requestPermissions() async {
+    final sdk = await _methods.invokeMethod<int>('getAndroidSdk') ?? 0;
+    if (sdk < 31) {
+      final status = await Permission.locationWhenInUse.request();
+      return status.isGranted;
+    }
     final requested = <Permission>[
       Permission.bluetoothScan,
       Permission.bluetoothAdvertise,

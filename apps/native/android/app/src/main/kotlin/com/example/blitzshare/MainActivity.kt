@@ -336,12 +336,8 @@ class MainActivity : FlutterActivity() {
                 if (isGroupOwner) {
                     val localGroupAddress = groupOwnerAddress
                         ?: throw IllegalStateException("Wi-Fi Direct group owner address is unavailable")
-                    server = ServerSocket()
+                    server = bindGroupOwnerListener(localGroupAddress)
                     appServerSocket = server
-                    server.reuseAddress = true
-                    // Bind only to the Wi-Fi Direct group interface, not every
-                    // network interface on the Android device.
-                    server.bind(InetSocketAddress(localGroupAddress, APP_SESSION_PORT))
                     publishWifiEvent(mapOf("type" to "appSessionWaiting"))
                     while (!server.isClosed) {
                         val accepted = server.accept()
@@ -368,6 +364,28 @@ class MainActivity : FlutterActivity() {
                 synchronized(this) { appSessionStarting = false }
             }
         }
+    }
+
+    private fun bindGroupOwnerListener(groupOwnerAddress: String): ServerSocket {
+        var lastError: Exception? = null
+        repeat(8) { attempt ->
+            val server = ServerSocket()
+            try {
+                server.reuseAddress = true
+                // Bind only to the Wi-Fi Direct group interface, not every
+                // network interface on the Android device.
+                server.bind(InetSocketAddress(groupOwnerAddress, APP_SESSION_PORT))
+                return server
+            } catch (error: Exception) {
+                lastError = error
+                runCatching { server.close() }
+                if (attempt < 7) Thread.sleep(400L * (attempt + 1))
+            }
+        }
+        throw IllegalStateException(
+            "Could not bind the BlitzShare listener to the Wi-Fi Direct group interface",
+            lastError
+        )
     }
 
     private fun connectToGroupOwner(host: String): Socket {

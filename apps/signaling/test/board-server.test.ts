@@ -451,6 +451,7 @@ test("Local Wi-Fi notepad is shared, restored to new peers, and cleared for ever
 test("anonymous drop serializes uploads and removes unfinished files when their sender leaves", async () => {
   const first = await joinDrop("192.0.2.77");
   const second = await joinDrop("192.0.2.77");
+  assert.equal((await waitForMessage(first.socket)).type, "peer-joined");
 
   const firstGranted = waitForMessage(first.socket);
   first.socket.send(JSON.stringify({ type: "upload-lock-request" }));

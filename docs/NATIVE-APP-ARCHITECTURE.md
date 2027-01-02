@@ -49,6 +49,16 @@ The Rust core must not pretend that an operating-system transport exists. Platfo
 
 BLE is a discovery/control channel, not the bulk data path. Large files use a negotiated direct Wi-Fi peer-to-peer transport. Bluetooth-only file transfer is not a substitute for Wi-Fi Direct for large files.
 
+### Rust transport negotiation slice
+
+The portable core now implements and tests a strict capability intersection:
+- Wi-Fi Direct wins when both peers advertise it.
+- Wi-Fi Aware is selected only when Wi-Fi Direct is not common and both peers advertise Wi-Fi Aware.
+- If neither direct transport is common, negotiation fails explicitly.
+- Bluetooth file transfer, hotspot, and cloud relay are never silently selected as fallbacks.
+
+This is policy logic only; it does not create an OS-level Wi-Fi Direct or Wi-Fi Aware connection. Platform adapters must report real device capabilities before this function is called.
+
 ## Current Android discovery slice
 
 The first Android adapter prototype advertises and scans for the versioned BlitzShare BLE service UUID. It uses balanced scan/advertising modes, exposes peer name and RSSI to Flutter through method/event channels, and expires peers after ten seconds without an update. Android runtime permissions are requested according to the Android SDK level.

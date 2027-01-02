@@ -25,9 +25,10 @@ Run the bootstrap script from the repository checkout. It generates Android, Win
 - Android send/receive UI is wired to the encrypted channel. The receiver explicitly enters receive mode and approves each incoming file before any payload is written.
 - Files stream in 256 KiB encrypted chunks with progress events, SHA-256 verification, resumable app-private checkpoints, and collision-safe publishing to public Downloads/BlitzShare.
 - Balanced BLE scan/advertising settings and 10-second BLE peer expiry are implemented.
+- A connected-device foreground service keeps the process at foreground priority while discovery is active; the scan/P2P callbacks are still Activity-owned and do not recover automatically after process death.
 - Runtime permissions distinguish Android 12+ Bluetooth, Android 13+ Nearby Wi-Fi, and pre-Android-13 location requirements.
 - Windows and Linux adapters are not implemented yet.
-- Peer identity authentication/TOFU persistence, Android foreground/background discovery service, multi-peer/concurrent transfer scheduling, and Windows/Linux platform adapters are not implemented yet. Transfers are currently one-at-a-time, with sender and receiver choosing their respective modes.
+- Peer identity authentication/TOFU persistence, service-owned discovery and full process-death recovery, multi-peer/concurrent transfer scheduling, and Windows/Linux platform adapters are not implemented yet. Transfers are currently one-at-a-time, with sender and receiver choosing their respective modes.
 
 BLE discovery is not a bulk file-transfer transport. Wi-Fi Direct group formation is followed by an encrypted record session and a wired streaming transfer path, but peer identity is not authenticated yet. Generic Wi-Fi Direct peers are not assumed to be BlitzShare-compatible. No hotspot or internet relay fallback is implemented.
 

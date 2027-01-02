@@ -22,6 +22,12 @@ internal data class TransferProgress(
     val totalBytes: Long
 )
 
+internal sealed class TransferReceiveResult {
+    data class Published(val location: String) : TransferReceiveResult()
+    object Rejected : TransferReceiveResult()
+    object BatchComplete : TransferReceiveResult()
+}
+
 /**
  * Streaming file protocol over SecureRecordChannel.
  *
@@ -32,6 +38,11 @@ internal object TransferStream {
     private const val CHUNK_BYTES = 256 * 1024
     private const val FRAME_CHUNK: Byte = 1
     private const val FRAME_COMPLETE: Byte = 2
+
+    fun sendBatchComplete(channel: SecureRecordChannel) {
+        channel.sendRecord(JSONObject().put("type", "batch_complete")
+            .toString().toByteArray(StandardCharsets.UTF_8))
+    }
 
     fun sendFile(
         channel: SecureRecordChannel,
@@ -95,8 +106,9 @@ internal object TransferStream {
         onOffer: (TransferOffer) -> Boolean,
         publishFile: (File, String) -> String,
         onProgress: (TransferProgress) -> Unit = {}
-    ): String? {
+    ): TransferReceiveResult {
         val offerJson = JSONObject(String(channel.receiveRecord(), StandardCharsets.UTF_8))
+        if (offerJson.optString("type") == "batch_complete") return TransferReceiveResult.BatchComplete
         require(offerJson.optString("type") == "file_offer") { "Expected a file offer" }
         val id = offerJson.optString("transferId")
         val rawName = offerJson.optString("fileName")
@@ -112,7 +124,7 @@ internal object TransferStream {
         if (!onOffer(offer)) {
             channel.sendRecord(JSONObject().put("type", "file_reject")
                 .put("transferId", id).toString().toByteArray(StandardCharsets.UTF_8))
-            return null
+            return TransferReceiveResult.Rejected
         }
 
         if (!partialDirectory.exists() && !partialDirectory.mkdirs()) {
@@ -178,7 +190,7 @@ internal object TransferStream {
             put("verified", true)
             put("location", publishedLocation)
         }.toString().toByteArray(StandardCharsets.UTF_8))
-        return publishedLocation
+        return TransferReceiveResult.Published(publishedLocation)
     }
 
     private fun sha256(file: File): String = FileInputStream(file).use { input ->

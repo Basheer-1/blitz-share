@@ -533,14 +533,6 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun localDeviceName(): String {
-        val configured = runCatching {
-            Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME)
-        }.getOrNull()
-        return configured?.takeIf { it.isNotBlank() }
-            ?: listOf(Build.MANUFACTURER, Build.MODEL).filter { it.isNotBlank() }.joinToString(" ")
-    }
-
     private fun closeAppSession() {
         runCatching { secureChannel?.close() }
         runCatching { appSocket?.close() }

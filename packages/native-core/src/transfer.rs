@@ -71,8 +71,8 @@ pub struct ScheduledTransfer {
 pub struct TransferScheduler {
     pending: VecDeque<ScheduledTransfer>,
     active: Vec<ScheduledTransfer>,
-    known_ids: HashSet<String>,
     terminal: HashMap<String, TransferStatus>,
+    terminal_order: VecDeque<String>,
     max_active: usize,
 }
 
@@ -81,14 +81,18 @@ impl TransferScheduler {
         Self {
             pending: VecDeque::new(),
             active: Vec::new(),
-            known_ids: HashSet::new(),
             terminal: HashMap::new(),
+            terminal_order: VecDeque::new(),
             max_active: max_active.max(1),
         }
     }
 
     pub fn enqueue(&mut self, mut transfer: ScheduledTransfer) -> bool {
-        if transfer.request_id.is_empty() || !self.known_ids.insert(transfer.request_id.clone()) {
+        if transfer.request_id.is_empty()
+            || self.pending.iter().any(|item| item.request_id == transfer.request_id)
+            || self.active.iter().any(|item| item.request_id == transfer.request_id)
+            || self.terminal.contains_key(&transfer.request_id)
+        {
             return false;
         }
         transfer.status = TransferStatus::Queued;
@@ -124,7 +128,13 @@ impl TransferScheduler {
         } else {
             TransferStatus::Failed
         };
-        self.terminal.insert(transfer.request_id, status);
+        self.terminal.insert(transfer.request_id.clone(), status);
+        self.terminal_order.push_back(transfer.request_id);
+        while self.terminal_order.len() > 64 {
+            if let Some(expired) = self.terminal_order.pop_front() {
+                self.terminal.remove(&expired);
+            }
+        }
         true
     }
 

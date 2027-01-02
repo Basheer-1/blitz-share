@@ -423,12 +423,12 @@ class MainActivity : FlutterActivity() {
                     source.length()
                 )
             } catch (error: Exception) {
-                NativeCore.clearPendingTransfers()
+                runCatching { NativeCore.clearPendingTransfers() }
                 result.error("RUST_CORE_UNAVAILABLE", error.message, null)
                 return
             }
             if (!queued) {
-                NativeCore.clearPendingTransfers()
+                runCatching { NativeCore.clearPendingTransfers() }
                 result.error("TRANSFER_QUEUE_FAILED", "Rust transfer scheduler rejected ${source.name}", null)
                 return
             }
@@ -492,8 +492,8 @@ class MainActivity : FlutterActivity() {
                 }
                 handler.post { result.success(summary) }
             } catch (error: Exception) {
-                activeRequestId?.let { NativeCore.finishTransfer(it, false) }
-                NativeCore.clearPendingTransfers()
+                activeRequestId?.let { id -> runCatching { NativeCore.finishTransfer(id, false) } }
+                runCatching { NativeCore.clearPendingTransfers() }
                 publishWifiEvent(mapOf(
                     "type" to "fileTransferError",
                     "message" to (error.message ?: "Queued transfer failed")

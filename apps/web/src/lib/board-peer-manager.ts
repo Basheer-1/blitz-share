@@ -99,8 +99,13 @@ export class BoardPeerManager {
             }
           }
           if (!sourceFile) throw new Error("This browser no longer has a verified local copy.");
-          await session.sendFiles([sourceFile], fileId);
-          this.options.onStatus(peerId, `Sent ${sourceName}`);
+          await this.options.client.acquireUploadLock();
+          try {
+            await session.sendFiles([sourceFile], fileId);
+            this.options.onStatus(peerId, `Sent ${sourceName}`);
+          } finally {
+            this.options.client.releaseUploadLock();
+          }
         });
         this.peerSendQueues.set(peerId, task);
         try {
@@ -184,14 +189,18 @@ export class BoardPeerManager {
     const session = await this.ensureSession(peerId, peerName);
     this.options.client.requestConnection(peerId);
     await this.startOfferIfInitiator(peerId, session);
-    await session.resumeFile(file, offer);
+    await this.options.client.acquireUploadLock();
+    try { await session.resumeFile(file, offer); }
+    finally { this.options.client.releaseUploadLock(); }
   }
 
   async sendFile(peerId: string, peerName: string, file: File, fileId: string) {
     const session = await this.ensureSession(peerId, peerName);
     this.options.client.requestConnection(peerId);
     await this.startOfferIfInitiator(peerId, session);
-    await session.sendFiles([file], fileId);
+    await this.options.client.acquireUploadLock();
+    try { await session.sendFiles([file], fileId); }
+    finally { this.options.client.releaseUploadLock(); }
   }
 
   closePeer(peerId: string) {

@@ -36,7 +36,7 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.Executors
-import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.io.File
 import io.flutter.embedding.android.FlutterActivity
@@ -74,7 +74,8 @@ class MainActivity : FlutterActivity() {
     @Volatile private var appServerSocket: ServerSocket? = null
     @Volatile private var sendActive = false
     @Volatile private var receiveActive = false
-    private val pendingApprovals = java.util.concurrent.ConcurrentHashMap<String, CompletableFuture<Boolean>>()
+    private data class PendingApproval(val latch: CountDownLatch, @Volatile var accepted: Boolean = false)
+    private val pendingApprovals = java.util.concurrent.ConcurrentHashMap<String, PendingApproval>()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -105,7 +106,7 @@ class MainActivity : FlutterActivity() {
                         val accepted = call.argument<Boolean>("accepted") ?: false
                         val pending = id?.let { pendingApprovals[it] }
                         if (pending == null) result.error("UNKNOWN_TRANSFER", "This incoming request is no longer active", null)
-                        else { pending.complete(accepted); result.success(true) }
+                        else { pending.accepted = accepted; pending.latch.countDown(); result.success(true) }
                     }
                     "startDiscovery" -> startDiscovery(result)
                     "startWifiDirectDiscovery" -> startWifiDirectDiscovery(result)
@@ -478,14 +479,14 @@ class MainActivity : FlutterActivity() {
                         channel = channel,
                         partialDirectory = partialDirectory,
                         onOffer = { offer ->
-                            val decision = CompletableFuture<Boolean>()
+                            val decision = PendingApproval(CountDownLatch(1))
                             pendingApprovals[offer.transferId] = decision
                             publishWifiEvent(mapOf("type" to "incomingFileOffer",
                                 "transferId" to offer.transferId,
                                 "fileName" to offer.fileName,
                                 "fileSize" to offer.fileSize))
                             try {
-                                decision.get(5, TimeUnit.MINUTES)
+                                decision.latch.await(5, TimeUnit.MINUTES) && decision.accepted
                             } catch (_: Exception) {
                                 false
                             } finally {
@@ -510,7 +511,7 @@ class MainActivity : FlutterActivity() {
                         "message" to (error.message ?: "Receive session ended")))
                 }
             } finally {
-                pendingApprovals.values.forEach { it.complete(false) }
+                pendingApprovals.values.forEach { it.accepted = false; it.latch.countDown() }
                 pendingApprovals.clear()
                 receiveActive = false
                 publishWifiEvent(mapOf("type" to "receiveLoopStopped"))
@@ -539,7 +540,7 @@ class MainActivity : FlutterActivity() {
         runCatching { secureChannel?.close() }
         runCatching { appSocket?.close() }
         runCatching { appServerSocket?.close() }
-        pendingApprovals.values.forEach { it.complete(false) }
+        pendingApprovals.values.forEach { it.accepted = false; it.latch.countDown() }
         pendingApprovals.clear()
         sendActive = false
         receiveActive = false

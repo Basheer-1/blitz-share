@@ -571,6 +571,10 @@ class MainActivity : FlutterActivity() {
         synchronized(this) { appSessionStarting = false }
     }
 
+    private fun publishStatus(message: String) {
+        handler.post { eventSink?.success(mapOf("type" to "status", "message" to message)) }
+    }
+
     private fun publishWifiEvent(event: Map<String, Any?>) {
         handler.post { eventSink?.success(event) }
     }

@@ -8,6 +8,7 @@ on:
       - "packages/native-core/**"
       - "docs/NATIVE-APP-ARCHITECTURE.md"
       - "scripts/bootstrap-native-app.sh"
+      - "scripts/build-native-core-android.sh"
       - ".github/workflows/native-app.yml"
   push:
     branches: [main]
@@ -47,14 +48,21 @@ jobs:
       - name: Run Flutter tests
         working-directory: apps/native
         run: flutter test
-      - name: Install Android API 36 platform
+      - name: Install Android API 36 and NDK
         shell: bash
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
           SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | sort | tail -n 1)"
           test -x "$SDKMANAGER"
           set +o pipefail
-          yes | "$SDKMANAGER" "platforms;android-36"
+          yes | "$SDKMANAGER" "platforms;android-36" "ndk;27.2.12479018"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+      - name: Build Rust Android JNI libraries
+        run: bash scripts/build-native-core-android.sh
       - name: Build Android debug APK
         working-directory: apps/native
         run: flutter build apk --debug

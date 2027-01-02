@@ -29,6 +29,9 @@ async function derivePeerKey(boardToken: string, localPeerId: string, remotePeer
 export class BoardPeerManager {
   private readonly localPeerId = getPersistentPeerId();
   private readonly sessions = new Map<string, P2PSession>();
+  // Concurrent connect-request / offer / ICE events for a late joiner must share
+  // one P2PSession while its peer key is being derived.
+  private readonly sessionPromises = new Map<string, Promise<P2PSession>>();
   private readonly names = new Map<string, string>();
   private readonly initiated = new Set<string>();
   private readonly sourceFiles = new Map<string, File>();
@@ -60,6 +63,19 @@ export class BoardPeerManager {
     const existing = this.sessions.get(peerId);
     if (existing) return existing;
 
+    const pending = this.sessionPromises.get(peerId);
+    if (pending) return pending;
+
+    const creation = this.createSession(peerId, peerName);
+    this.sessionPromises.set(peerId, creation);
+    try {
+      return await creation;
+    } finally {
+      if (this.sessionPromises.get(peerId) === creation) this.sessionPromises.delete(peerId);
+    }
+  }
+
+  private async createSession(peerId: string, peerName: string): Promise<P2PSession> {
     const role = this.localPeerId.localeCompare(peerId) < 0 ? "sender" : "receiver";
     const encryptionKey = await derivePeerKey(this.options.boardToken, this.localPeerId, peerId);
     let session: P2PSession;
@@ -158,6 +174,7 @@ export class BoardPeerManager {
     this.options.onStatus(peerId, "Preparing direct connection");
     return session;
   }
+
 
   registerSourceFile(fileId: string, file: File) {
     if (!UUID_PATTERN.test(fileId)) throw new Error("Invalid shared file identifier.");

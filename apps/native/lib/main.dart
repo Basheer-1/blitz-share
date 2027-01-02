@@ -92,6 +92,7 @@ class _NearbyPageState extends State<NearbyPage> {
   String _status = 'Starting nearby discovery…';
   bool _starting = false;
   bool _sessionReady = false;
+  bool _isGroupOwner = false;
   bool _receiving = false;
   bool _sending = false;
   double? _transferProgress;
@@ -202,7 +203,10 @@ class _NearbyPageState extends State<NearbyPage> {
     } else if (type == 'wifiConnecting') {
       setState(() => _status = 'Negotiating Wi-Fi Direct connection…');
     } else if (type == 'wifiConnected') {
-      setState(() => _status = 'Wi-Fi Direct link established · secure file session not yet available');
+      _isGroupOwner = event['isGroupOwner'] == true;
+      setState(() => _status = _isGroupOwner
+          ? 'This device is hosting a nearby group'
+          : 'Wi-Fi Direct link established · secure file session not yet available');
     } else if (type == 'appSessionWaiting') {
       setState(() => _status = 'Wi-Fi Direct ready · waiting for BlitzShare peer');
     } else if (type == 'appSessionReady') {
@@ -267,6 +271,7 @@ class _NearbyPageState extends State<NearbyPage> {
       setState(() {
         _connectedPeers.clear();
         _selectedPeerId = null;
+        _isGroupOwner = false;
         _sessionReady = false;
         _receiving = false;
         _receivingPeerId = null;
@@ -522,12 +527,18 @@ class _NearbyPageState extends State<NearbyPage> {
                                   subtitle: Text(peer.protocol == 'wifi_direct'
                                       ? 'Wi-Fi Direct peer · BlitzShare support not verified'
                                       : 'BlitzShare · Signal ${peer.rssi} dBm'),
-                                  trailing: const Icon(Icons.near_me_outlined),
+                                  trailing: Icon(_connectedPeers.containsKey(peer.id)
+                                      ? Icons.check_circle_rounded
+                                      : Icons.near_me_outlined),
                                   selected: _connectedPeers.containsKey(peer.id) &&
                                       _selectedPeerId == peer.id,
-                                  onTap: _wifiPeers.containsKey(peer.id)
+                                  onTap: _connectedPeers.containsKey(peer.id)
                                       ? () => _connectWifiDirectPeer(peer.id)
-                                      : null,
+                                      : (_wifiPeers.containsKey(peer.id) &&
+                                              !_isGroupOwner &&
+                                              !_sessionReady
+                                          ? () => _connectWifiDirectPeer(peer.id)
+                                          : null),
                                 ),
                               );
                             },

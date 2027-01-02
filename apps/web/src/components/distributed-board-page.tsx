@@ -239,6 +239,7 @@ export default function DistributedBoardPage() {
           localStorage.setItem(`blitz-share:drop-generation:${boardId}`, generation);
           void clearBoardData(boardId).catch((cause) => setError(cause instanceof Error ? cause.message : "Could not clear expired local files."));
         }
+        for (const file of filesRef.current) managerRef.current?.forgetSourceFile(file.id);
         updateFiles(() => []);
         setStatus("Drop automatically cleared after 10 minutes of inactivity.");
         break;

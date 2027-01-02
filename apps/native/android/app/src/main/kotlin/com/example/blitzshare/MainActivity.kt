@@ -67,6 +67,7 @@ class MainActivity : FlutterActivity() {
     private val socketExecutor = Executors.newCachedThreadPool()
     @Volatile private var appSessionStarting = false
     @Volatile private var appSocket: Socket? = null
+    @Volatile private var secureChannel: SecureRecordChannel? = null
     @Volatile private var appServerSocket: ServerSocket? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -341,80 +342,92 @@ class MainActivity : FlutterActivity() {
             ?: listOf(Build.MANUFACTURER, Build.MODEL).filter { it.isNotBlank() }.joinToString(" ")
     }
 
-    private fun helloMessage(): JSONObject = JSONObject().apply {
-        put("type", "hello")
-        put("protocol", APP_PROTOCOL)
-        put("deviceName", localDeviceName())
-        put("nonce", UUID.randomUUID().toString())
-    }
-
     private fun startAppSession(isGroupOwner: Boolean, groupOwnerAddress: String?) {
-        if (appSessionStarting || appSocket?.isConnected == true) return
-        appSessionStarting = true
+        synchronized(this) {
+            if (appSessionStarting || (appSocket?.let { it.isConnected && !it.isClosed } == true)) return
+            appSessionStarting = true
+        }
         socketExecutor.execute {
+            var candidate: Socket? = null
+            var server: ServerSocket? = null
             try {
-                val socket = if (isGroupOwner) {
-                    val server = ServerSocket()
+                candidate = if (isGroupOwner) {
+                    server = ServerSocket()
                     appServerSocket = server
                     server.reuseAddress = true
                     server.bind(InetSocketAddress(APP_SESSION_PORT))
-                    server.soTimeout = 20_000
+                    server.soTimeout = 30_000
                     publishWifiEvent(mapOf("type" to "appSessionWaiting"))
-                    server.accept().also { server.close(); appServerSocket = null }
+                    server.accept().also {
+                        runCatching { server?.close() }
+                        appServerSocket = null
+                    }
                 } else {
                     val host = groupOwnerAddress
                         ?: throw IllegalStateException("Wi-Fi Direct group owner address is unavailable")
                     Socket().also {
-                        it.connect(InetSocketAddress(host, APP_SESSION_PORT), 15_000)
-                        it.soTimeout = 15_000
+                        it.connect(InetSocketAddress(host, APP_SESSION_PORT), 20_000)
+                        it.soTimeout = 30_000
                     }
                 }
-                socket.soTimeout = 15_000
-                val reader = BufferedReader(InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))
-                val writer = BufferedWriter(OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8))
-                val localHello = helloMessage()
-                if (isGroupOwner) {
-                    val remoteLine = reader.readLine() ?: throw IllegalStateException("Peer closed before application handshake")
-                    val remoteHello = JSONObject(remoteLine)
-                    validateHello(remoteHello)
-                    writer.write(localHello.toString())
-                    writer.newLine()
-                    writer.flush()
-                    appSocket = socket
-                    publishWifiEvent(mapOf("type" to "appSessionReady", "peerName" to remoteHello.optString("deviceName", "BlitzShare device"), "protocol" to APP_PROTOCOL))
-                } else {
-                    writer.write(localHello.toString())
-                    writer.newLine()
-                    writer.flush()
-                    val remoteLine = reader.readLine() ?: throw IllegalStateException("Peer closed before application handshake")
-                    val remoteHello = JSONObject(remoteLine)
-                    validateHello(remoteHello)
-                    appSocket = socket
-                    publishWifiEvent(mapOf("type" to "appSessionReady", "peerName" to remoteHello.optString("deviceName", "BlitzShare device"), "protocol" to APP_PROTOCOL))
+                candidate.soTimeout = 30_000
+                val channel = SecureRecordChannel.establish(candidate, isGroupOwner)
+                val localHello = JSONObject().apply {
+                    put("type", "secure_session")
+                    put("protocol", APP_PROTOCOL)
+                    put("deviceName", localDeviceName())
+                    put("nonce", UUID.randomUUID().toString())
                 }
+                channel.sendRecord(localHello.toString().toByteArray(StandardCharsets.UTF_8))
+                val remoteHello = JSONObject(String(channel.receiveRecord(), StandardCharsets.UTF_8))
+                validateSecureHello(remoteHello)
+                secureChannel = channel
+                appSocket = candidate
+                publishWifiEvent(mapOf(
+                    "type" to "appSessionReady",
+                    "peerName" to remoteHello.optString("deviceName", "BlitzShare device"),
+                    "protocol" to APP_PROTOCOL,
+                    "encrypted" to true,
+                    "identityVerified" to false
+                ))
+                candidate = null
             } catch (error: Exception) {
-                publishWifiEvent(mapOf("type" to "appSessionFailed", "message" to (error.message ?: "Peer does not appear to be running a compatible BlitzShare session")))
+                runCatching { candidate?.close() }
+                publishWifiEvent(mapOf("type" to "appSessionFailed",
+                    "message" to (error.message ?: "Secure session setup failed")))
             } finally {
-                appSessionStarting = false
+                runCatching { server?.close() }
+                appServerSocket = null
+                synchronized(this) { appSessionStarting = false }
             }
         }
     }
 
-    private fun validateHello(message: JSONObject) {
-        if (message.optString("type") != "hello" || message.optString("protocol") != APP_PROTOCOL) {
-            throw IllegalStateException("The nearby device does not support this BlitzShare protocol version")
-        }
-        if (message.optString("nonce").isBlank() || message.optString("deviceName").isBlank()) {
-            throw IllegalStateException("The nearby device sent an incomplete handshake")
+    private fun validateSecureHello(message: JSONObject) {
+        if (message.optString("type") != "secure_session" ||
+            message.optString("protocol") != APP_PROTOCOL ||
+            message.optString("nonce").isBlank() ||
+            message.optString("deviceName").isBlank()) {
+            throw IllegalStateException("The nearby device sent an invalid BlitzShare session hello")
         }
     }
 
+    private fun localDeviceName(): String {
+        val configured = runCatching {
+            Settings.Global.getString(contentResolver, Settings.Global.DEVICE_NAME)
+        }.getOrNull()
+        return configured?.takeIf { it.isNotBlank() }
+            ?: listOf(Build.MANUFACTURER, Build.MODEL).filter { it.isNotBlank() }.joinToString(" ")
+    }
+
     private fun closeAppSession() {
+        runCatching { secureChannel?.close() }
         runCatching { appSocket?.close() }
         runCatching { appServerSocket?.close() }
+        secureChannel = null
         appSocket = null
         appServerSocket = null
-        appSessionStarting = false
+        synchronized(this) { appSessionStarting = false }
     }
 
     private fun publishWifiEvent(event: Map<String, Any?>) {

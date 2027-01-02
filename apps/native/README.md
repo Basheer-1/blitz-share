@@ -28,6 +28,6 @@ Run the bootstrap script from the repository checkout. It generates Android, Win
 - Windows and Linux adapters are not implemented yet.
 - Peer identity authentication/TOFU persistence, foreground/background service, Flutter file picker and incoming-approval UI, public Downloads publishing, protocol dispatch, and end-to-end transfer wiring are not implemented yet.
 
-BLE discovery is not a bulk file-transfer transport. Wi-Fi Direct group formation is followed by an encrypted record session, but peer identity is not authenticated yet and the file protocol helper is not wired to the app UI/session dispatcher. Generic Wi-Fi Direct peers are not assumed to be BlitzShare-compatible. No hotspot or internet relay fallback is implemented.
+BLE discovery is not a bulk file-transfer transport. Wi-Fi Direct group formation is followed by an encrypted record session and a wired streaming transfer path, but peer identity is not authenticated yet. Generic Wi-Fi Direct peers are not assumed to be BlitzShare-compatible. No hotspot or internet relay fallback is implemented.
 
 See [Native App Architecture](../../docs/NATIVE-APP-ARCHITECTURE.md).

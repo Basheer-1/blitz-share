@@ -88,6 +88,7 @@ class _NearbyPageState extends State<NearbyPage> {
   final Map<String, NearbyPeer> _wifiPeers = {};
   final Map<String, ConnectedPeer> _connectedPeers = {};
   String? _selectedPeerId;
+  String? _receivingPeerId;
   String _status = 'Starting nearby discovery…';
   bool _starting = false;
   bool _sessionReady = false;
@@ -255,6 +256,10 @@ class _NearbyPageState extends State<NearbyPage> {
             _selectedPeerId = _connectedPeers.isEmpty ? null : _connectedPeers.keys.first;
           }
           _sessionReady = _connectedPeers.isNotEmpty;
+          if (_receivingPeerId == peerId) {
+            _receivingPeerId = null;
+            _receiving = false;
+          }
           _status = '${event['peerName'] ?? 'Nearby device'} disconnected';
         });
       }
@@ -264,6 +269,7 @@ class _NearbyPageState extends State<NearbyPage> {
         _selectedPeerId = null;
         _sessionReady = false;
         _receiving = false;
+        _receivingPeerId = null;
         _status = 'Wi-Fi Direct connection ended';
       });
     } else if (type == 'incomingFileOffer') {
@@ -284,7 +290,13 @@ class _NearbyPageState extends State<NearbyPage> {
     } else if (type == 'fileTransferError') {
       setState(() { _sending = false; _status = 'Transfer error: ${event['message'] ?? 'unknown error'}'; });
     } else if (type == 'receiveLoopStopped') {
-      setState(() => _receiving = false);
+      final peerId = event['peerDeviceId'] as String?;
+      setState(() {
+        if (_receivingPeerId == peerId) {
+          _receiving = false;
+          _receivingPeerId = null;
+        }
+      });
     } else if (type == 'expired') {
       final id = event['id'] as String?;
       if (id != null) setState(() => _peers.remove(id));
@@ -322,7 +334,7 @@ class _NearbyPageState extends State<NearbyPage> {
     if (!_sessionReady || peerId == null || _sending || _receiving) return;
     try {
       final message = await _methods.invokeMethod<String>('startReceiving', {'peerId': peerId});
-      if (mounted) setState(() { _receiving = true; _transferProgress = null; _status = message ?? 'Waiting for incoming files…'; });
+      if (mounted) setState(() { _receiving = true; _receivingPeerId = peerId; _transferProgress = null; _status = message ?? 'Waiting for incoming files…'; });
     } on PlatformException catch (error) {
       if (mounted) setState(() => _status = error.message ?? error.code);
     }
@@ -333,12 +345,13 @@ class _NearbyPageState extends State<NearbyPage> {
     if (id == null || !mounted) return;
     final name = event['fileName'] as String? ?? 'Unnamed file';
     final size = (event['fileSize'] as num?)?.toInt() ?? 0;
+    final sender = event['peerName'] as String? ?? 'nearby BlitzShare device';
     final accepted = await showDialog<bool>(
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Incoming file'),
-        content: Text('$name\n${_formatBytes(size)}\n\nAccept this file from the nearby BlitzShare device?'),
+        content: Text('$name\n${_formatBytes(size)}\n\nAccept this file from $sender?'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Reject')),
           FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Accept')),
@@ -371,6 +384,7 @@ class _NearbyPageState extends State<NearbyPage> {
           _connectedPeers.clear();
           _selectedPeerId = null;
           _receiving = false;
+          _receivingPeerId = null;
           _sending = false;
           _transferProgress = null;
           _status = 'Disconnected';

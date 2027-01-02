@@ -65,6 +65,7 @@ class MainActivity : FlutterActivity() {
     private var wifiP2pChannel: WifiP2pManager.Channel? = null
     private var wifiP2pReceiver: BroadcastReceiver? = null
     private var wifiReceiverRegistered = false
+    private var serviceEventReceiver: BroadcastReceiver? = null
     private val socketExecutor = Executors.newCachedThreadPool()
     @Volatile private var appSessionStarting = false
     @Volatile private var appSocket: Socket? = null
@@ -88,6 +89,8 @@ class MainActivity : FlutterActivity() {
                     eventSink = null
                 }
             })
+
+        registerDiscoveryServiceEvents()
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, METHOD_CHANNEL)
             .setMethodCallHandler { call, result ->
@@ -127,113 +130,53 @@ class MainActivity : FlutterActivity() {
             }
     }
 
-    private fun startDiscovery(result: MethodChannel.Result) {
-        val manager = getSystemService(BLUETOOTH_SERVICE) as BluetoothManager
-        val adapter = manager.adapter
-        if (adapter == null || !adapter.isEnabled) {
-            result.error("BLUETOOTH_UNAVAILABLE", "Bluetooth is unavailable or turned off", null)
-            return
-        }
-        val bleScanner = adapter.bluetoothLeScanner
-        val bleAdvertiser = adapter.bluetoothLeAdvertiser
-        if (bleScanner == null || bleAdvertiser == null) {
-            result.error("BLE_UNSUPPORTED", "This device does not support BLE scanning and advertising", null)
-            return
-        }
-
-        stopDiscovery()
-        scanner = bleScanner
-        advertiser = bleAdvertiser
-
-        val filter = ScanFilter.Builder()
-            .setServiceUuid(ParcelUuid(SERVICE_UUID))
-            .build()
-        val settings = ScanSettings.Builder()
-            .setScanMode(ScanSettings.SCAN_MODE_BALANCED)
-            .build()
-
-        val scanListener = object : ScanCallback() {
-            override fun onScanResult(callbackType: Int, scanResult: ScanResult) {
-                publishPeer(scanResult)
-            }
-
-            override fun onBatchScanResults(results: MutableList<ScanResult>) {
-                results.forEach(::publishPeer)
-            }
-
-            override fun onScanFailed(errorCode: Int) {
-                publishStatus("BLE scan failed (code $errorCode)")
+    private fun registerDiscoveryServiceEvents() {
+        if (serviceEventReceiver != null) return
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                val type = intent.getStringExtra(DiscoveryForegroundService.EXTRA_EVENT_TYPE) ?: return
+                val fields = mutableMapOf<String, Any?>()
+                intent.extras?.keySet()?.forEach { key ->
+                    if (key != DiscoveryForegroundService.EXTRA_EVENT_TYPE) {
+                        fields[key] = intent.extras?.get(key)
+                    }
+                }
+                when (type) {
+                    "peer" -> handler.post {
+                        eventSink?.success(mapOf("type" to "peer", "peer" to fields))
+                    }
+                    "wifiPeer" -> handler.post {
+                        eventSink?.success(mapOf("type" to "wifiPeer", "peer" to fields))
+                    }
+                    else -> handler.post {
+                        eventSink?.success(mapOf("type" to type) + fields)
+                    }
+                }
             }
         }
-
-        scanCallback = scanListener
-        try {
-            bleScanner.startScan(listOf(filter), settings, scanListener)
-        } catch (security: SecurityException) {
-            result.error("BLUETOOTH_PERMISSION", "Bluetooth scan permission is missing", null)
-            return
-        } catch (error: Exception) {
-            result.error("SCAN_START_FAILED", error.message, null)
-            return
+        serviceEventReceiver = receiver
+        val filter = IntentFilter(DiscoveryForegroundService.ACTION_EVENT)
+        if (Build.VERSION.SDK_INT >= 33) {
+            registerReceiver(receiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("DEPRECATION")
+            registerReceiver(receiver, filter)
         }
-
-        val advertiseSettings = AdvertiseSettings.Builder()
-            .setAdvertiseMode(AdvertiseSettings.ADVERTISE_MODE_BALANCED)
-            .setTxPowerLevel(AdvertiseSettings.ADVERTISE_TX_POWER_LOW)
-            .setConnectable(false)
-            .build()
-        val advertiseData = AdvertiseData.Builder()
-            .addServiceUuid(ParcelUuid(SERVICE_UUID))
-            .build()
-        val scanResponse = AdvertiseData.Builder()
-            .setIncludeDeviceName(true)
-            .build()
-
-        val advertiseListener = object : AdvertiseCallback() {
-            override fun onStartSuccess(settingsInEffect: AdvertiseSettings) {
-                publishStatus("Discovering nearby BlitzShare devices")
-            }
-
-            override fun onStartFailure(errorCode: Int) {
-                publishStatus("BLE advertising failed (code $errorCode)")
-            }
-        }
-
-        advertiseCallback = advertiseListener
-        try {
-            bleAdvertiser.startAdvertising(
-                advertiseSettings,
-                advertiseData,
-                scanResponse,
-                advertiseListener
-            )
-        } catch (security: SecurityException) {
-            bleScanner.stopScan(scanCallback)
-            result.error("BLUETOOTH_PERMISSION", "Bluetooth advertise permission is missing", null)
-            return
-        } catch (error: Exception) {
-            bleScanner.stopScan(scanCallback)
-            result.error("ADVERTISE_START_FAILED", error.message, null)
-            return
-        }
-
-        scheduleExpiry()
-        result.success("Discovering nearby BlitzShare devices")
     }
 
-
-    private fun ensureDiscoveryForegroundService() {
-        val intent = Intent(this, DiscoveryForegroundService::class.java)
+    private fun startDiscoveryService(action: String) {
+        val intent = Intent(this, DiscoveryForegroundService::class.java).setAction(action)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent)
             else startService(intent)
         } catch (error: Exception) {
-            publishStatus("Background discovery service could not start: ${error.message ?: "unknown error"}")
+            publishStatus("Nearby discovery service could not start: ${error.message ?: "unknown error"}")
         }
     }
 
-    private fun stopDiscoveryForegroundService() {
-        runCatching { stopService(Intent(this, DiscoveryForegroundService::class.java)) }
+    private fun startDiscovery(result: MethodChannel.Result) {
+        startDiscoveryService(DiscoveryForegroundService.ACTION_START_BLE)
+        result.success("Balanced BLE discovery requested")
     }
 
     private fun startWifiDirectDiscovery(result: MethodChannel.Result) {
@@ -242,16 +185,14 @@ class MainActivity : FlutterActivity() {
             result.error("WIFI_P2P_UNAVAILABLE", "Wi-Fi Direct is not available on this device", null)
             return
         }
-        ensureDiscoveryForegroundService()
         val channel = manager.initialize(this, mainLooper) {
-            publishStatus("Wi-Fi Direct channel disconnected; restart discovery")
+            publishStatus("Wi-Fi Direct connection channel disconnected; restart discovery")
         }
         wifiP2pManager = manager
         wifiP2pChannel = channel
         if (!wifiReceiverRegistered) {
             val filter = IntentFilter().apply {
                 addAction(WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION)
-                addAction(WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION)
                 addAction(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION)
                 addAction(WifiP2pManager.WIFI_P2P_THIS_DEVICE_CHANGED_ACTION)
             }
@@ -260,18 +201,31 @@ class MainActivity : FlutterActivity() {
                     when (intent.action) {
                         WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION -> {
                             val state = intent.getIntExtra(WifiP2pManager.EXTRA_WIFI_STATE, -1)
-                            publishStatus(if (state == WifiP2pManager.WIFI_P2P_STATE_ENABLED) "Wi-Fi Direct is enabled" else "Wi-Fi Direct is disabled")
+                            publishStatus(
+                                if (state == WifiP2pManager.WIFI_P2P_STATE_ENABLED)
+                                    "Wi-Fi Direct is enabled"
+                                else "Wi-Fi Direct is disabled"
+                            )
                         }
-                        WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION -> requestWifiPeers()
-                        WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION -> requestWifiConnectionInfo()
+                        WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION ->
+                            requestWifiConnectionInfo()
                         WifiP2pManager.WIFI_P2P_THIS_DEVICE_CHANGED_ACTION -> {
                             val device = if (Build.VERSION.SDK_INT >= 33) {
-                                intent.getParcelableExtra(WifiP2pManager.EXTRA_WIFI_P2P_DEVICE, WifiP2pDevice::class.java)
+                                intent.getParcelableExtra(
+                                    WifiP2pManager.EXTRA_WIFI_P2P_DEVICE,
+                                    WifiP2pDevice::class.java
+                                )
                             } else {
                                 @Suppress("DEPRECATION")
                                 intent.getParcelableExtra(WifiP2pManager.EXTRA_WIFI_P2P_DEVICE)
                             }
-                            device?.let { publishWifiEvent(mapOf("type" to "wifiThisDevice", "name" to it.deviceName, "status" to it.status)) }
+                            device?.let {
+                                publishWifiEvent(mapOf(
+                                    "type" to "wifiThisDevice",
+                                    "name" to it.deviceName,
+                                    "status" to it.status
+                                ))
+                            }
                         }
                     }
                 }
@@ -285,41 +239,8 @@ class MainActivity : FlutterActivity() {
             }
             wifiReceiverRegistered = true
         }
-        try {
-            manager.discoverPeers(channel, object : WifiP2pManager.ActionListener {
-                override fun onSuccess() {
-                    publishStatus("Scanning for nearby Wi-Fi Direct devices")
-                    result.success("Wi-Fi Direct peer discovery started")
-                }
-                override fun onFailure(reason: Int) {
-                    result.error("WIFI_P2P_DISCOVERY_FAILED", wifiP2pFailure(reason), null)
-                }
-            })
-        } catch (security: SecurityException) {
-            result.error("WIFI_P2P_PERMISSION", "Nearby Wi-Fi permission is missing", null)
-        } catch (error: Exception) {
-            result.error("WIFI_P2P_START_FAILED", error.message, null)
-        }
-    }
-
-    private fun requestWifiPeers() {
-        val manager = wifiP2pManager ?: return
-        val channel = wifiP2pChannel ?: return
-        try {
-            manager.requestPeers(channel) { peers: WifiP2pDeviceList ->
-                peers.deviceList.forEach { device ->
-                    publishWifiEvent(mapOf("type" to "wifiPeer", "peer" to mapOf(
-                        "id" to device.deviceAddress,
-                        "name" to device.deviceName.ifBlank { "Wi-Fi Direct device" },
-                        "status" to device.status,
-                        "statusLabel" to wifiDeviceStatus(device.status),
-                        "protocol" to "wifi_direct"
-                    )))
-                }
-            }
-        } catch (security: SecurityException) {
-            publishStatus("Wi-Fi Direct permission is missing")
-        }
+        startDiscoveryService(DiscoveryForegroundService.ACTION_START_P2P)
+        result.success("Balanced Wi-Fi Direct discovery requested")
     }
 
     private fun connectWifiDirectPeer(address: String, result: MethodChannel.Result) {
@@ -597,89 +518,27 @@ class MainActivity : FlutterActivity() {
     }
 
     private fun stopWifiDirectDiscovery() {
-        val manager = wifiP2pManager
-        val channel = wifiP2pChannel
-        if (manager != null && channel != null) {
-            runCatching {
-                manager.stopPeerDiscovery(channel, object : WifiP2pManager.ActionListener {
-                    override fun onSuccess() {}
-                    override fun onFailure(reason: Int) {}
-                })
-            }
+        startDiscoveryService(DiscoveryForegroundService.ACTION_STOP_P2P)
+        if (wifiReceiverRegistered) {
+            wifiP2pReceiver?.let { receiver -> runCatching { unregisterReceiver(receiver) } }
         }
+        wifiReceiverRegistered = false
+        wifiP2pReceiver = null
+        wifiP2pManager = null
+        wifiP2pChannel = null
+    }
+
+    private fun stopDiscovery() {
+        startDiscoveryService(DiscoveryForegroundService.ACTION_STOP_BLE)
+    }
+
+    override fun onDestroy() {
+        serviceEventReceiver?.let { receiver -> runCatching { unregisterReceiver(receiver) } }
+        serviceEventReceiver = null
         if (wifiReceiverRegistered) {
             wifiP2pReceiver?.let { receiver -> runCatching { unregisterReceiver(receiver) } }
             wifiReceiverRegistered = false
         }
-        wifiP2pReceiver = null
-        wifiP2pManager = null
-        wifiP2pChannel = null
-        stopDiscoveryForegroundService()
-    }
-
-    private fun publishPeer(result: ScanResult) {
-        val device = result.device
-        val id = device.address
-        val name = result.scanRecord?.deviceName
-            ?: runCatching { device.name }.getOrNull()
-            ?: "Android device"
-        val now = System.currentTimeMillis()
-        lastSeen[id] = now
-        handler.post {
-            eventSink?.success(
-                mapOf(
-                    "type" to "peer",
-                    "peer" to mapOf(
-                        "id" to id,
-                        "name" to name,
-                        "rssi" to result.rssi
-                    )
-                )
-            )
-        }
-    }
-
-    private fun scheduleExpiry() {
-        val task = object : Runnable {
-            override fun run() {
-                val cutoff = System.currentTimeMillis() - PEER_TIMEOUT_MS
-                val expired = lastSeen.filterValues { it < cutoff }.keys.toList()
-                expired.forEach { id ->
-                    lastSeen.remove(id)
-                    eventSink?.success(mapOf("type" to "expired", "id" to id))
-                }
-                handler.postDelayed(this, 2_000L)
-            }
-        }
-        expiryTask = task
-        handler.postDelayed(task, 2_000L)
-    }
-
-    private fun publishStatus(message: String) {
-        handler.post {
-            eventSink?.success(mapOf("type" to "status", "message" to message))
-        }
-    }
-
-    private fun stopDiscovery() {
-        expiryTask?.let(handler::removeCallbacks)
-        expiryTask = null
-        scanCallback?.let { callback ->
-            runCatching { scanner?.stopScan(callback) }
-        }
-        advertiseCallback?.let { callback ->
-            runCatching { advertiser?.stopAdvertising(callback) }
-        }
-        scanCallback = null
-        advertiseCallback = null
-        scanner = null
-        advertiser = null
-        lastSeen.clear()
-    }
-
-    override fun onDestroy() {
-        stopDiscovery()
-        stopWifiDirectDiscovery()
         closeAppSession()
         socketExecutor.shutdownNow()
         super.onDestroy()

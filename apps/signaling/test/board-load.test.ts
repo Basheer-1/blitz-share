@@ -62,7 +62,7 @@ function waitForType(socket: WebSocket, type: string, timeoutMs = 10_000) {
   });
 }
 
-test("board signaling supports 2, 10, 25, and 50 concurrent participants", { timeout: 60_000 }, async () => {
+test("board signaling supports 2, 10, 25, 50, and 64 concurrent participants", { timeout: 60_000 }, async () => {
   const port = await getFreePort();
   const boardUrl = `ws://127.0.0.1:${port}/board-signal`;
   const boardId = randomUUID().replace(/-/g, "");
@@ -117,7 +117,7 @@ test("board signaling supports 2, 10, 25, and 50 concurrent participants", { tim
     }));
 
     const delivered = await Promise.all(fileEvents);
-    assert.equal(delivered.length, 50);
+    assert.equal(delivered.length, 64);
     for (const event of delivered) {
       assert.equal((event.file as Record<string, unknown>).id, fileId);
     }

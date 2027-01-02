@@ -34,6 +34,7 @@ export default function DistributedBoardPage() {
   const boardIdRef = useRef("");
   const peersRef = useRef<BoardPeer[]>([]);
   const expectedRequestsRef = useRef(new Set<string>());
+  const pendingSourceAttemptsRef = useRef(new Map<string, { peerId: string; resolve: (error: Error) => void }>());
   const lastActivitySignalRef = useRef(0);
   const bulkReceiversRef = useRef(new Map<string, (file: File) => void>());
   const bulkRejectorsRef = useRef(new Map<string, (error: Error) => void>());
@@ -442,8 +443,9 @@ export default function DistributedBoardPage() {
           }
         },
         onReceived: (id, file) => handleReceived(id, file),
-        onFileUnavailable: (_sourcePeerId, fileId, reason) => {
-          bulkRejectorsRef.current.get(fileId)?.(new Error(reason));
+        onFileUnavailable: (sourcePeerId, fileId, reason) => {
+          const attempt = pendingSourceAttemptsRef.current.get(fileId);
+          if (attempt?.peerId === sourcePeerId) attempt.resolve(new Error(reason));
         },
         onIncomingOffer: askToAccept,
         onError: setError
@@ -698,11 +700,11 @@ export default function DistributedBoardPage() {
           }
           return;
         }
-        const source = peersRef.current.find((peer) =>
+        const sources = peersRef.current.filter((peer) =>
           peer.id !== getPersistentPeerId() && file.replicaPeerIds.includes(peer.id)
         );
-        if (!source) throw new Error("No online peer currently has a verified copy of this file.");
-        // Arm the timeout only when this file reaches the head of the receive
+        if (!sources.length) throw new Error("No online peer currently has a verified copy of this file.");
+        // Arm the overall timeout only when this file reaches the head of the receive
         // queue, not while it is waiting behind other large transfers.
         const timeout = window.setTimeout(() => {
           bulkTimeoutsRef.current.delete(file.id);
@@ -714,15 +716,39 @@ export default function DistributedBoardPage() {
         // A checkpoint is resumable only when it belongs to this exact board file.
         // Filename/size/MIME matching can silently attach a different file with the same name.
         const checkpointExists = checkpoints.some((item) => item.boardFileId === file.id);
-        if (checkpointExists) {
-          await managerRef.current.connectToPeer(source.id, source.name);
-        } else {
-          expectedRequestsRef.current.add(file.id);
-          await managerRef.current.requestFile(source.id, source.name, file.id);
+        const completion = received.then(
+          (saved) => ({ kind: "received" as const, saved }),
+          (error) => ({ kind: "failed" as const, error })
+        );
+        let lastSourceError: Error | null = null;
+        for (const source of sources) {
+          const unavailable = new Promise<{ kind: "unavailable"; error: Error }>((resolve) => {
+            pendingSourceAttemptsRef.current.set(file.id, {
+              peerId: source.id,
+              resolve: (error) => resolve({ kind: "unavailable", error })
+            });
+          });
+          try {
+            if (checkpointExists) {
+              await managerRef.current.connectToPeer(source.id, source.name);
+            } else {
+              expectedRequestsRef.current.add(file.id);
+              await managerRef.current.requestFile(source.id, source.name, file.id);
+            }
+            const result = await Promise.race([completion, unavailable]);
+            if (result.kind === "received") return;
+            if (result.kind === "failed") throw result.error;
+            lastSourceError = result.error;
+          } catch (cause) {
+            lastSourceError = cause instanceof Error ? cause : new Error(`Could not download from ${source.name}.`);
+          } finally {
+            expectedRequestsRef.current.delete(file.id);
+            if (pendingSourceAttemptsRef.current.get(file.id)?.peerId === source.id) {
+              pendingSourceAttemptsRef.current.delete(file.id);
+            }
+          }
         }
-        // Keep the queue occupied until the incoming transfer has been verified
-        // and moved into durable shared-board storage by handleReceived().
-        await received;
+        throw lastSourceError ?? new Error(`No available device could provide ${file.name}.`);
       } catch (cause) {
         const failure = cause instanceof Error ? cause : new Error(`Could not receive ${file.name}.`);
         bulkRejectorsRef.current.get(file.id)?.(failure);

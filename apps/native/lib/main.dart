@@ -6,6 +6,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:file_picker/file_picker.dart';
 import 'package:permission_handler/permission_handler.dart';
 
 void main() {
@@ -73,6 +74,9 @@ class _NearbyPageState extends State<NearbyPage> {
   final Map<String, NearbyPeer> _wifiPeers = {};
   String _status = 'Starting nearby discovery…';
   bool _starting = false;
+  bool _sessionReady = false;
+  bool _receiving = false;
+  bool _sending = false;
 
   @override
   void initState() {
@@ -134,6 +138,7 @@ class _NearbyPageState extends State<NearbyPage> {
       // Android Wi-Fi Direct peer discovery requires location permission
       // on releases before NEARBY_WIFI_DEVICES was introduced.
       requested.add(Permission.locationWhenInUse);
+      if (sdk <= 28) requested.add(Permission.storage);
     }
     final statuses = await requested.request();
     return statuses.values.every((status) => status.isGranted);
@@ -167,17 +172,104 @@ class _NearbyPageState extends State<NearbyPage> {
       setState(() => _status = 'Wi-Fi Direct ready · waiting for BlitzShare peer');
     } else if (type == 'appSessionReady') {
       final peerName = event['peerName'] as String? ?? 'Nearby device';
-      setState(() => _status = 'BlitzShare peer detected: $peerName · secure transfer setup pending');
+      setState(() {
+        _sessionReady = true;
+        _status = 'Encrypted link ready with $peerName · first-contact identity verification pending';
+      });
     } else if (type == 'appSessionFailed') {
       setState(() => _status = 'Wi-Fi Direct connected, but no compatible BlitzShare session: ${event['message'] ?? 'handshake failed'}');
     } else if (type == 'wifiDisconnected') {
-      setState(() => _status = 'Wi-Fi Direct connection ended');
+      setState(() {
+        _sessionReady = false;
+        _receiving = false;
+        _status = 'Wi-Fi Direct connection ended';
+      });
+    } else if (type == 'incomingFileOffer') {
+      unawaited(_handleIncomingFileOffer(event));
+    } else if (type == 'fileSendProgress' || type == 'fileReceiveProgress') {
+      final done = (event['transferredBytes'] as num?)?.toInt() ?? 0;
+      final total = (event['totalBytes'] as num?)?.toInt() ?? 0;
+      final percent = total == 0 ? 100 : (done * 100 / total).clamp(0, 100).round();
+      setState(() => _status = 'Transferring file · $percent%');
+    } else if (type == 'fileSendComplete') {
+      setState(() { _sending = false; _status = 'Sent and verified: ${event['fileName'] ?? 'file'}'; });
+    } else if (type == 'fileReceived') {
+      setState(() => _status = 'File verified and saved to Downloads/BlitzShare');
+    } else if (type == 'fileTransferError') {
+      setState(() { _sending = false; _status = 'Transfer error: ${event['message'] ?? 'unknown error'}'; });
+    } else if (type == 'receiveLoopStopped') {
+      setState(() => _receiving = false);
     } else if (type == 'expired') {
       final id = event['id'] as String?;
       if (id != null) setState(() => _peers.remove(id));
     } else if (type == 'status') {
       setState(() => _status = event['message'] as String? ?? _status);
     }
+  }
+
+  Future<void> _pickAndSendFiles() async {
+    if (!_sessionReady || _sending || _receiving) return;
+    final selection = await FilePicker.platform.pickFiles(allowMultiple: true);
+    if (selection == null || selection.files.isEmpty) return;
+    setState(() { _sending = true; _status = 'Preparing selected files…'; });
+    try {
+      for (final file in selection.files) {
+        final path = file.path;
+        if (path == null) throw Exception('Could not access ${file.name}');
+        setState(() => _status = 'Sending ${file.name}…');
+        await _methods.invokeMethod<String>('sendFile', {'path': path});
+      }
+    } on PlatformException catch (error) {
+      if (mounted) setState(() => _status = error.message ?? error.code);
+    } catch (error) {
+      if (mounted) setState(() => _status = 'Send failed: $error');
+    } finally {
+      if (mounted) setState(() => _sending = false);
+    }
+  }
+
+  Future<void> _startReceiving() async {
+    if (!_sessionReady || _sending || _receiving) return;
+    try {
+      final message = await _methods.invokeMethod<String>('startReceiving');
+      if (mounted) setState(() { _receiving = true; _status = message ?? 'Waiting for incoming files…'; });
+    } on PlatformException catch (error) {
+      if (mounted) setState(() => _status = error.message ?? error.code);
+    }
+  }
+
+  Future<void> _handleIncomingFileOffer(Map<Object?, Object?> event) async {
+    final id = event['transferId'] as String?;
+    if (id == null || !mounted) return;
+    final name = event['fileName'] as String? ?? 'Unnamed file';
+    final size = (event['fileSize'] as num?)?.toInt() ?? 0;
+    final accepted = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Incoming file'),
+        content: Text('$name\\n${_formatBytes(size)}\\n\\nAccept this file from the nearby BlitzShare device?'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Reject')),
+          FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Accept')),
+        ],
+      ),
+    ) ?? false;
+    try {
+      await _methods.invokeMethod<bool>('respondIncomingTransfer', {
+        'transferId': id,
+        'accepted': accepted,
+      });
+    } on PlatformException catch (error) {
+      if (mounted) setState(() => _status = error.message ?? error.code);
+    }
+  }
+
+  String _formatBytes(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    if (bytes < 1024 * 1024 * 1024) return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
   }
 
   Future<void> _connectWifiDirectPeer(String deviceAddress) async {
@@ -283,13 +375,28 @@ class _NearbyPageState extends State<NearbyPage> {
                             },
                           ),
                   ),
-                  SizedBox(
-                    width: double.infinity,
-                    child: FilledButton.icon(
-                      onPressed: null,
-                      icon: const Icon(Icons.send_rounded),
-                      label: const Text('Choose files to send'),
-                    ),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: FilledButton.icon(
+                          onPressed: _sessionReady && !_sending && !_receiving
+                              ? _pickAndSendFiles
+                              : null,
+                          icon: const Icon(Icons.send_rounded),
+                          label: Text(_sending ? 'Sending…' : 'Send files'),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: OutlinedButton.icon(
+                          onPressed: _sessionReady && !_sending && !_receiving
+                              ? _startReceiving
+                              : null,
+                          icon: const Icon(Icons.download_rounded),
+                          label: Text(_receiving ? 'Receiving…' : 'Receive files'),
+                        ),
+                      ),
+                    ],
                   ),
                   const SizedBox(height: 10),
                   Center(

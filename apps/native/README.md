@@ -9,7 +9,7 @@ This app is separate from the existing browser application in `apps/web`. Offlin
 The Flutter/Dart application source and custom Android BLE adapter are tracked. Generated Flutter platform projects are created locally with:
 
 ```sh
-../../scripts/bootstrap-native-app.sh
+bash ../../scripts/bootstrap-native-app.sh
 flutter run -d <your-device>
 ```
 

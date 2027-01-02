@@ -77,6 +77,7 @@ class _NearbyPageState extends State<NearbyPage> {
   bool _sessionReady = false;
   bool _receiving = false;
   bool _sending = false;
+  double? _transferProgress;
 
   @override
   void initState() {
@@ -188,16 +189,20 @@ class _NearbyPageState extends State<NearbyPage> {
         _status = 'Wi-Fi Direct connection ended';
       });
     } else if (type == 'incomingFileOffer') {
+      setState(() => _transferProgress = 0);
       unawaited(_handleIncomingFileOffer(event));
     } else if (type == 'fileSendProgress' || type == 'fileReceiveProgress') {
       final done = (event['transferredBytes'] as num?)?.toInt() ?? 0;
       final total = (event['totalBytes'] as num?)?.toInt() ?? 0;
       final percent = total == 0 ? 100 : (done * 100 / total).clamp(0, 100).round();
-      setState(() => _status = 'Transferring file · $percent%');
+      setState(() {
+        _transferProgress = total == 0 ? 1 : done / total;
+        _status = 'Transferring file · $percent%';
+      });
     } else if (type == 'fileSendComplete') {
-      setState(() { _sending = false; _status = 'Sent and verified: ${event['fileName'] ?? 'file'}'; });
+      setState(() { _transferProgress = 1; _sending = false; _status = 'Sent and verified: ${event['fileName'] ?? 'file'}'; });
     } else if (type == 'fileReceived') {
-      setState(() => _status = 'File verified and saved to Downloads/BlitzShare');
+      setState(() { _transferProgress = 1; _status = 'File verified and saved to Downloads/BlitzShare'; });
     } else if (type == 'fileTransferError') {
       setState(() { _sending = false; _status = 'Transfer error: ${event['message'] ?? 'unknown error'}'; });
     } else if (type == 'receiveLoopStopped') {
@@ -214,7 +219,7 @@ class _NearbyPageState extends State<NearbyPage> {
     if (!_sessionReady || _sending || _receiving) return;
     final selection = await FilePicker.platform.pickFiles(allowMultiple: true);
     if (selection == null || selection.files.isEmpty) return;
-    setState(() { _sending = true; _status = 'Preparing selected files…'; });
+    setState(() { _sending = true; _transferProgress = 0; _status = 'Preparing selected files…'; });
     try {
       for (final file in selection.files) {
         final path = file.path;
@@ -227,7 +232,7 @@ class _NearbyPageState extends State<NearbyPage> {
     } catch (error) {
       if (mounted) setState(() => _status = 'Send failed: $error');
     } finally {
-      if (mounted) setState(() => _sending = false);
+      if (mounted) setState(() { _sending = false; _transferProgress = null; });
     }
   }
 
@@ -235,7 +240,7 @@ class _NearbyPageState extends State<NearbyPage> {
     if (!_sessionReady || _sending || _receiving) return;
     try {
       final message = await _methods.invokeMethod<String>('startReceiving');
-      if (mounted) setState(() { _receiving = true; _status = message ?? 'Waiting for incoming files…'; });
+      if (mounted) setState(() { _receiving = true; _transferProgress = null; _status = message ?? 'Waiting for incoming files…'; });
     } on PlatformException catch (error) {
       if (mounted) setState(() => _status = error.message ?? error.code);
     }
@@ -345,6 +350,10 @@ class _NearbyPageState extends State<NearbyPage> {
                     ],
                   ),
                   const SizedBox(height: 24),
+                  if (_transferProgress != null) ...[
+                    LinearProgressIndicator(value: _transferProgress),
+                    const SizedBox(height: 12),
+                  ],
                   Expanded(
                     child: peers.isEmpty
                         ? _EmptyDiscovery(status: _status)

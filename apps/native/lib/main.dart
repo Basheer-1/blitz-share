@@ -352,8 +352,6 @@ class _NearbyPageState extends State<NearbyPage> {
   @override
   void dispose() {
     _subscription?.cancel();
-    unawaited(_methods.invokeMethod<void>('stopDiscovery'));
-    unawaited(_methods.invokeMethod<void>('stopWifiDirectDiscovery'));
     super.dispose();
   }
 

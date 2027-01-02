@@ -36,6 +36,9 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.Executors
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import java.io.File
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -69,6 +72,9 @@ class MainActivity : FlutterActivity() {
     @Volatile private var appSocket: Socket? = null
     @Volatile private var secureChannel: SecureRecordChannel? = null
     @Volatile private var appServerSocket: ServerSocket? = null
+    @Volatile private var sendActive = false
+    @Volatile private var receiveActive = false
+    private val pendingApprovals = java.util.concurrent.ConcurrentHashMap<String, CompletableFuture<Boolean>>()
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -88,6 +94,19 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "getAndroidSdk" -> result.success(Build.VERSION.SDK_INT)
+                    "sendFile" -> {
+                        val filePath = call.argument<String>("path")
+                        if (filePath.isNullOrBlank()) result.error("INVALID_FILE", "A file path is required", null)
+                        else sendFile(filePath, result)
+                    }
+                    "startReceiving" -> startReceiving(result)
+                    "respondIncomingTransfer" -> {
+                        val id = call.argument<String>("transferId")
+                        val accepted = call.argument<Boolean>("accepted") ?: false
+                        val pending = id?.let { pendingApprovals[it] }
+                        if (pending == null) result.error("UNKNOWN_TRANSFER", "This incoming request is no longer active", null)
+                        else { pending.complete(accepted); result.success(true) }
+                    }
                     "startDiscovery" -> startDiscovery(result)
                     "startWifiDirectDiscovery" -> startWifiDirectDiscovery(result)
                     "connectWifiDirectPeer" -> {
@@ -372,6 +391,7 @@ class MainActivity : FlutterActivity() {
                 }
                 candidate.soTimeout = 30_000
                 val channel = SecureRecordChannel.establish(candidate, isGroupOwner)
+                candidate.soTimeout = 0
                 val localHello = JSONObject().apply {
                     put("type", "secure_session")
                     put("protocol", APP_PROTOCOL)
@@ -403,6 +423,101 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    private fun sendFile(filePath: String, result: MethodChannel.Result) {
+        val channel = secureChannel
+        if (channel == null || appSocket?.isClosed != false) {
+            result.error("SESSION_NOT_READY", "Connect to a BlitzShare device first", null)
+            return
+        }
+        if (sendActive || receiveActive) {
+            result.error("TRANSFER_BUSY", "Finish the current transfer mode first", null)
+            return
+        }
+        val source = File(filePath)
+        if (!source.isFile || !source.canRead()) {
+            result.error("FILE_UNAVAILABLE", "The selected file cannot be read", null)
+            return
+        }
+        sendActive = true
+        socketExecutor.execute {
+            try {
+                TransferStream.sendFile(channel, source) { progress ->
+                    publishWifiEvent(mapOf("type" to "fileSendProgress",
+                        "transferId" to progress.transferId,
+                        "transferredBytes" to progress.transferredBytes,
+                        "totalBytes" to progress.totalBytes))
+                }
+                publishWifiEvent(mapOf("type" to "fileSendComplete", "fileName" to source.name))
+                handler.post { result.success("File sent and verified by the receiver") }
+            } catch (error: Exception) {
+                publishWifiEvent(mapOf("type" to "fileTransferError", "message" to (error.message ?: "File send failed")))
+                handler.post { result.error("FILE_SEND_FAILED", error.message, null) }
+            } finally {
+                sendActive = false
+            }
+        }
+    }
+
+    private fun startReceiving(result: MethodChannel.Result) {
+        val channel = secureChannel
+        if (channel == null || appSocket?.isClosed != false) {
+            result.error("SESSION_NOT_READY", "Connect to a BlitzShare device first", null)
+            return
+        }
+        if (receiveActive || sendActive) {
+            result.error("TRANSFER_BUSY", "A transfer is already active", null)
+            return
+        }
+        receiveActive = true
+        result.success("Waiting for an incoming file offer")
+        socketExecutor.execute {
+            try {
+                val partialDirectory = File(getExternalFilesDir(null) ?: cacheDir, "transfer-parts")
+                while (secureChannel === channel && appSocket?.isClosed == false) {
+                    val location = TransferStream.receiveFile(
+                        channel = channel,
+                        partialDirectory = partialDirectory,
+                        onOffer = { offer ->
+                            val decision = CompletableFuture<Boolean>()
+                            pendingApprovals[offer.transferId] = decision
+                            publishWifiEvent(mapOf("type" to "incomingFileOffer",
+                                "transferId" to offer.transferId,
+                                "fileName" to offer.fileName,
+                                "fileSize" to offer.fileSize))
+                            try {
+                                decision.get(5, TimeUnit.MINUTES)
+                            } catch (_: Exception) {
+                                false
+                            } finally {
+                                pendingApprovals.remove(offer.transferId)
+                            }
+                        },
+                        publishFile = { file, name -> AndroidDownloads.publish(this, file, name) },
+                        onProgress = { progress ->
+                            publishWifiEvent(mapOf("type" to "fileReceiveProgress",
+                                "transferId" to progress.transferId,
+                                "transferredBytes" to progress.transferredBytes,
+                                "totalBytes" to progress.totalBytes))
+                        }
+                    )
+                    if (location != null) {
+                        publishWifiEvent(mapOf("type" to "fileReceived", "location" to location))
+                    }
+                }
+            } catch (error: Exception) {
+                if (secureChannel === channel) {
+                    publishWifiEvent(mapOf("type" to "fileTransferError",
+                        "message" to (error.message ?: "Receive session ended")))
+                }
+            } finally {
+                pendingApprovals.values.forEach { it.complete(false) }
+                pendingApprovals.clear()
+                receiveActive = false
+                publishWifiEvent(mapOf("type" to "receiveLoopStopped"))
+            }
+        }
+    }
+
     private fun validateSecureHello(message: JSONObject) {
         if (message.optString("type") != "secure_session" ||
             message.optString("protocol") != APP_PROTOCOL ||
@@ -424,6 +539,10 @@ class MainActivity : FlutterActivity() {
         runCatching { secureChannel?.close() }
         runCatching { appSocket?.close() }
         runCatching { appServerSocket?.close() }
+        pendingApprovals.values.forEach { it.complete(false) }
+        pendingApprovals.clear()
+        sendActive = false
+        receiveActive = false
         secureChannel = null
         appSocket = null
         appServerSocket = null

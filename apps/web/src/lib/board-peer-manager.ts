@@ -48,7 +48,7 @@ export class BoardPeerManager {
     onStatus: (peerId: string, status: string) => void;
     onProgress: (peerId: string, progress: TransferProgress | null) => void;
     onResumeOffers?: (peerId: string, offers: ResumeOffer[]) => void;
-    onReceived: (peerId: string, file: ReceivedFile) => void;
+    onReceived: (peerId: string, file: ReceivedFile) => void | Promise<void>;
     onIncomingOffer: (peerId: string, offer: IncomingFileOffer) => Promise<boolean>;
     onError: (message: string) => void;
   }) {}

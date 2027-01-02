@@ -359,14 +359,34 @@ test("browser-persisted catalogue metadata rebuilds a fresh coordinator without 
   const restoredEvent = await restoringAdded;
   assert.equal(restoredEvent.type, "file-added");
   assert.deepEqual((restoredEvent.file as { replicaPeerIds: string[] }).replicaPeerIds, []);
+  assert.equal((restoredEvent.file as { uploading: boolean }).uploading, true);
+
+  // The original uploader's restored local copy is not a receiver acknowledgement.
+  const ownerState = waitForMessage(owner.socket);
+  const restoringState = waitForMessage(restoringPeer.socket);
+  owner.socket.send(JSON.stringify({
+    type: "replica-batch", replicas: [{ fileId, available: true }]
+  }));
+  assert.equal((ownerState.file as { uploading: boolean }).uploading, true);
+  assert.equal((await restoringState).type, "file-updated");
+
+  // A different live peer with a durable local copy makes the restored file visible.
+  const ownerVerified = waitForMessage(owner.socket);
+  const restoringVerified = waitForMessage(restoringPeer.socket);
+  restoringPeer.socket.send(JSON.stringify({
+    type: "replica-batch", replicas: [{ fileId, available: true }]
+  }));
+  assert.equal((ownerVerified.file as { uploading: boolean }).uploading, false);
+  assert.equal((await restoringVerified).type, "file-updated");
 
   const returning = await joinBoard(boardId, token, "Returning peer");
   assert.equal(returning.response.type, "board-joined");
-  const files = returning.response.files as Array<{ id: string; version: number; replicaPeerIds: string[] }>;
+  const files = returning.response.files as Array<{ id: string; version: number; replicaPeerIds: string[]; uploading: boolean }>;
   assert.equal(files.length, 1);
   assert.equal(files[0].id, fileId);
   assert.ok(files[0].version >= 12);
-  assert.deepEqual(files[0].replicaPeerIds, []);
+  assert.deepEqual(files[0].replicaPeerIds, [String(owner.response.peerId), String(restoringPeer.response.peerId)]);
+  assert.equal(files[0].uploading, false);
 
   owner.socket.close();
   restoringPeer.socket.close();

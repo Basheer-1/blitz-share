@@ -513,7 +513,7 @@ export function attachBoardSignaling(server: WebSocketServer) {
         if (board.files.size >= MAX_FILES_PER_BOARD) { fail(socket, "Board catalogue is full", 1013); return; }
         const file: FileRecord = {
           id, name: name.trim(), size, mimeType, sha256: sha256.toLowerCase(),
-          createdAt: now, createdBy: peer.id, version: ++board.version, replicas: new Set([peer.id])
+          createdAt: now, createdBy: peer.id, version: ++board.version, replicas: new Set([peer.id]), uploading: false
         };
         board.files.set(id, file);
         const publicRecord = publicFile(file);

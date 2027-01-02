@@ -1,37 +1,39 @@
 # BlitzShare Native App
 
-Cross-platform Flutter application for Android, Windows, and Linux.
+Cross-platform Flutter application for Android, Windows, and Linux. This application is separate from the existing browser app in `apps/web`.
 
-This app is separate from the existing browser application in `apps/web`. Offline Sharing is designed around native platform adapters and a shared Rust core in `packages/native-core`. The Rust crate contains the shared domain/transport-policy logic and is connected to the Android adapter through a small JNI bridge; Android transfer streaming remains in Kotlin while transport negotiation is delegated to Rust.
+The Android implementation uses Flutter for the UI, Kotlin for Android BLE/Wi-Fi Direct and streaming, and the shared Rust core through JNI for direct-transport negotiation.
 
-## Bootstrap platform projects
+## Bootstrap and run
 
-The Flutter/Dart application source and custom Android BLE + Wi-Fi Direct discovery adapter are tracked. Generated Flutter platform projects are created locally with:
+From `apps/native`:
 
 ```sh
 bash ../../scripts/bootstrap-native-app.sh
-flutter run -d <your-device>
+cargo install cargo-ndk --locked
+bash ../../scripts/build-native-core-android.sh
+flutter run -d <your-android-device>
 ```
 
-Run the bootstrap script from the repository checkout. It generates Android, Windows, and Linux platform folders while preserving the tracked app source and custom Android adapter. It requires Flutter stable and platform toolchains.
+The bootstrap script generates Android, Windows, and Linux Flutter platform projects and preserves the tracked Kotlin adapters. Android builds require Flutter stable, Rust, Android SDK/NDK, and `cargo-ndk`. The Rust build script packages arm64-v8a, armeabi-v7a, and x86_64 libraries into Android `jniLibs`.
 
-## Current implementation status
+## Implemented Android functionality
 
-- Flutter Nearby Devices screen and Android BLE scan/advertise adapter are implemented.
-- Android peers advertising the BlitzShare BLE service can be listed with name and signal strength.
-- Android Wi-Fi Direct peer discovery is wired through WifiP2pManager; discovered P2P peers are listed separately and can be selected to initiate group negotiation.
-- Wi-Fi Direct connection-state events and group-owner address are surfaced to Flutter.
-- A versioned app-session handshake now derives directional AES-256-GCM record keys using ephemeral P-256 ECDH and HKDF-SHA256.
-- Android send/receive UI is wired to the encrypted channel. The receiver explicitly enters receive mode and approves each incoming file before any payload is written.
-- Files stream in 256 KiB encrypted chunks with progress events, SHA-256 verification, resumable app-private checkpoints, and collision-safe publishing to public Downloads/BlitzShare.
-- Balanced BLE scan/advertising settings and 10-second BLE peer expiry are implemented.
-- A connected-device foreground service owns balanced BLE scan/advertising and Wi-Fi Direct peer discovery, independent of the Flutter Activity. It retains peer snapshots across Activity recreation and uses sticky restart state if Android restarts the service; force-stop and removal from recents stop discovery.
-- Android uses a persistent signing key in Android Keystore. Signed ephemeral ECDH is verified against a TOFU-pinned peer key; changed keys for a known device ID are rejected. The first contact still cannot independently detect a MITM, and the UI displays this limitation plus the SHA-256 fingerprint.
-- The Rust native core is compiled for Android arm64-v8a, armeabi-v7a, and x86_64 and loaded through JNI. Signed peer capabilities are passed to the Rust transport negotiator; Wi-Fi Direct is selected only when both peers advertise it.
-- Runtime permissions distinguish Android 12+ Bluetooth, Android 13+ Nearby Wi-Fi, and pre-Android-13 location requirements.
-- Windows and Linux adapters are not implemented yet.
-- Persistent Android Keystore device identity with signed ephemeral ECDH and trust-on-first-use (TOFU) key pinning is implemented. A changed signing key for a previously trusted device ID is rejected. The first contact still cannot independently detect a man-in-the-middle attack; the app discloses this and displays the fingerprint for optional out-of-band comparison. Service-owned discovery and full process-death recovery, multi-peer/concurrent transfer scheduling, Rust FFI integration, and Windows/Linux platform adapters remain outstanding. Transfers are currently one-at-a-time, with sender and receiver choosing their respective modes.
+- Balanced BLE scan/advertising for nearby discovery; BLE is discovery/control only, not the bulk file transport.
+- Wi-Fi Direct peer discovery and user-selected group connection; no hotspot or cloud relay fallback.
+- A connected-device foreground service owns BLE and Wi-Fi Direct discovery independently of the Flutter Activity. It retains peer snapshots across Activity recreation and uses sticky restart state if Android restarts the service. Force-stop and removal from recents stop discovery.
+- Android Keystore holds a persistent per-install signing identity. The app signs ephemeral P-256 ECDH handshake material, derives directional AES-256-GCM record keys with HKDF-SHA256, and pins peer public keys on first use (TOFU). A changed key for a previously trusted device ID is rejected.
+- First-contact MITM cannot be detected automatically without a trusted out-of-band check. The app discloses this limitation and displays the SHA-256 fingerprint; no PIN is used.
+- Signed peer transport capabilities are passed to the Rust JNI bridge. Rust selects Wi-Fi Direct only when both peers advertise it.
+- Sender/receiver modes, incoming Accept/Reject, 256 KiB encrypted streaming chunks, progress events, SHA-256 verification, resumable app-private checkpoints, and collision-safe publishing to public `Downloads/BlitzShare`.
+- Multiple selected files are sent sequentially. One active peer session and one transfer at a time are currently supported.
 
-BLE discovery is not a bulk file-transfer transport. Wi-Fi Direct group formation is followed by an encrypted record session and a wired streaming transfer path, but peer identity is not authenticated yet. Generic Wi-Fi Direct peers are not assumed to be BlitzShare-compatible. No hotspot or internet relay fallback is implemented.
+## Remaining work and limitations
+
+- Android Wi-Fi Direct group/session topology is currently handled as one active peer session; multi-peer session management and concurrent transfer scheduling are not implemented.
+- Transfer socket ownership is still in the Activity. Discovery can survive Activity recreation, but active transfers are not recovered after process death.
+- Rust is integrated for direct-transport negotiation; shared Rust transfer lifecycle, checkpoint, and scheduler logic are not yet wired into the Android transfer implementation.
+- Windows and Linux discovery, direct transport, and file-transfer adapters are not implemented.
+- Quick Share interoperability is not implemented or claimed. Generic Wi-Fi Direct peers are not assumed to be BlitzShare-compatible.
 
 See [Native App Architecture](../../docs/NATIVE-APP-ARCHITECTURE.md).

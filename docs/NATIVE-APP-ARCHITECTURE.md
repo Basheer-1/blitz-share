@@ -8,7 +8,7 @@
 - Nearby discovery starts when the app becomes available; visibility defaults to Everyone and uses the operating-system device name.
 - Background discovery uses a Balanced power profile. A peer is removed after 10 seconds without a fresh presence signal.
 - Every incoming transfer requires an explicit Accept or Reject. There is no PIN prompt and no auto-accept.
-- The current Android implementation supports one active peer session and one transfer at a time. Multi-peer and concurrent scheduling remain future work.
+- A Wi-Fi Direct group owner can host multiple authenticated BlitzShare peer sessions, and the UI can select a connected recipient. A client joins one group owner. Transfers are serialized one at a time across the group; concurrent scheduling remains future work.
 - Files are saved to the platform Downloads location. Android received files are SHA-256 verified before publishing.
 - No hotspot creation, router dependency, internet relay, or cloud file storage is part of Offline Sharing.
 

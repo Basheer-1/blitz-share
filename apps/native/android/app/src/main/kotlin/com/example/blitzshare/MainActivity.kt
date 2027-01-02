@@ -66,7 +66,7 @@ class MainActivity : FlutterActivity() {
     private var wifiP2pReceiver: BroadcastReceiver? = null
     private var wifiReceiverRegistered = false
     private var serviceEventReceiver: BroadcastReceiver? = null
-    private val socketExecutor = Executors.newCachedThreadPool()
+    private val socketExecutor = Executors.newFixedThreadPool(8)
     @Volatile private var appSessionStarting = false
     @Volatile private var appServerSocket: ServerSocket? = null
     @Volatile private var sendActive = false

@@ -67,6 +67,7 @@ class _NearbyPageState extends State<NearbyPage> {
 
   StreamSubscription<Object?>? _subscription;
   final Map<String, NearbyPeer> _peers = {};
+  final Map<String, NearbyPeer> _wifiPeers = {};
   String _status = 'Starting nearby discovery…';
   bool _starting = false;
 
@@ -101,6 +102,17 @@ class _NearbyPageState extends State<NearbyPage> {
         return;
       }
       final result = await _methods.invokeMethod<String>('startDiscovery');
+      if (sdk >= 33) {
+        final nearbyWifi = await Permission.nearbyWifiDevices.request();
+        if (!nearbyWifi.isGranted && mounted) {
+          setState(() => _status = 'Bluetooth is active; Nearby Wi-Fi permission is needed for Wi-Fi Direct');
+        }
+      }
+      try {
+        await _methods.invokeMethod<String>('startWifiDirectDiscovery');
+      } on PlatformException catch (error) {
+        if (mounted) setState(() => _status = 'BLE active · Wi-Fi Direct: ' + (error.message ?? error.code));
+      }
       if (mounted) setState(() => _status = result ?? 'Discovering nearby devices');
     } on PlatformException catch (error) {
       if (mounted) setState(() => _status = error.message ?? error.code);
@@ -138,6 +150,18 @@ class _NearbyPageState extends State<NearbyPage> {
               : '${_peers.length} device(s) found';
         });
       }
+    } else if (type == 'wifiPeer') {
+      final payload = event['peer'];
+      if (payload is Map) {
+        final peer = NearbyPeer.fromMap(payload.cast<Object?, Object?>());
+        setState(() => _wifiPeers[peer.id] = peer);
+      }
+    } else if (type == 'wifiConnecting') {
+      setState(() => _status = 'Negotiating Wi-Fi Direct connection…');
+    } else if (type == 'wifiConnected') {
+      setState(() => _status = 'Wi-Fi Direct link established · secure file session not yet available');
+    } else if (type == 'wifiDisconnected') {
+      setState(() => _status = 'Wi-Fi Direct connection ended');
     } else if (type == 'expired') {
       final id = event['id'] as String?;
       if (id != null) setState(() => _peers.remove(id));
@@ -146,17 +170,31 @@ class _NearbyPageState extends State<NearbyPage> {
     }
   }
 
+  Future<void> _connectWifiDirectPeer(String deviceAddress) async {
+    try {
+      final message = await _methods.invokeMethod<String>(
+        'connectWifiDirectPeer',
+        {'deviceAddress': deviceAddress},
+      );
+      if (mounted) setState(() => _status = message ?? 'Connecting over Wi-Fi Direct…');
+    } on PlatformException catch (error) {
+      if (mounted) setState(() => _status = error.message ?? error.code);
+    }
+  }
+
   @override
   void dispose() {
     _subscription?.cancel();
     unawaited(_methods.invokeMethod<void>('stopDiscovery'));
+    unawaited(_methods.invokeMethod<void>('stopWifiDirectDiscovery'));
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
-    final peers = _peers.values.toList()
+    final allPeers = <String, NearbyPeer>{..._peers, ..._wifiPeers};
+    final peers = allPeers.values.toList()
       ..sort((a, b) => b.rssi.compareTo(a.rssi));
     return Scaffold(
       appBar: AppBar(
@@ -226,6 +264,9 @@ class _NearbyPageState extends State<NearbyPage> {
                                   subtitle: Text(
                                       'BlitzShare · Signal ${peer.rssi} dBm'),
                                   trailing: const Icon(Icons.near_me_outlined),
+                                  onTap: _wifiPeers.containsKey(peer.id)
+                                      ? () => _connectWifiDirectPeer(peer.id)
+                                      : null,
                                 ),
                               );
                             },

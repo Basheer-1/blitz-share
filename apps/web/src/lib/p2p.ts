@@ -242,6 +242,7 @@ export class P2PSession {
   private incoming: { transferId: string; name: string; size: number; mimeType: string; received: number; hashChain: Uint8Array; storageName: string; checkpointName: string; chunksSinceCheckpoint: number; pendingChunks: Uint8Array[]; pendingBytes: number; handle: LocalFileHandle; boardFileId?: string } | null = null;
   private dataQueue: Promise<void> = Promise.resolve();
   private closed = false;
+  private failed = false;
   private transferCancelled = false;
   private rejectBufferWait: ((reason: Error) => void) | null = null;
   private reconnectTimer: number | null = null;
@@ -501,11 +502,23 @@ export class P2PSession {
     }
   }
 
+  isFailed() { return this.failed; }
+
+  private rejectPendingOperations(error: Error) {
+    for (const waiter of this.transferReadyWaiters.splice(0)) waiter.reject(error);
+    this.rejectBufferWait?.(error);
+    this.pendingResume?.reject(error);
+    this.pendingResume = null;
+    this.pendingFileOffer?.reject(error);
+    this.pendingFileOffer = null;
+  }
+
   private attachChannel(channel: RTCDataChannel) {
     this.channel = channel;
     channel.binaryType = "arraybuffer";
     channel.bufferedAmountLowThreshold = BUFFER_LIMIT / 2;
     channel.onopen = () => {
+      this.failed = false;
       if (this.options.role === "sender" && this.options.transferKeyValue) {
         channel.send(JSON.stringify({ type: "session-key", key: this.options.transferKeyValue }));
         this.options.onStatus("Connected — securing the receiver…");
@@ -519,12 +532,22 @@ export class P2PSession {
     };
     channel.onclose = () => {
       if (this.channel !== channel) return;
+      this.failed = true;
+      const failure = new Error("The peer-to-peer data channel closed. Reconnect and retry the transfer.");
+      this.rejectPendingOperations(failure);
+      this.sessionKeyReady = false;
       this.options.onStatus("Transfer channel closed — saved checkpoint preserved");
-      this.pendingResume?.reject(new Error("Connection closed before resume confirmation."));
-      this.pendingResume = null;
       void this.suspendIncoming();
     };
-    channel.onerror = () => this.options.onError("The peer-to-peer data channel reported an error.");
+    channel.onerror = () => {
+      if (this.channel !== channel) return;
+      this.failed = true;
+      const failure = new Error("The peer-to-peer data channel reported an error. Reconnect and retry the transfer.");
+      this.rejectPendingOperations(failure);
+      this.sessionKeyReady = false;
+      this.options.onError(failure.message);
+      try { channel.close(); } catch { /* The connection may already be closed. */ }
+    };
     channel.onmessage = (event) => {
       this.dataQueue = this.dataQueue
         .then(() => this.handleData(event.data))
@@ -873,8 +896,9 @@ export class P2PSession {
   }
 
   private waitForTransferReady(timeoutMs = 120_000): Promise<void> {
-    if (this.sessionKeyReady && this.channel?.readyState === "open") return Promise.resolve();
+    if (this.sessionKeyReady && this.channel?.readyState === "open" && !this.failed) return Promise.resolve();
     if (this.closed) return Promise.reject(new Error("Session was disconnected."));
+    if (this.failed) return Promise.reject(new Error("The peer-to-peer connection failed. Reconnect and retry the transfer."));
     return new Promise<void>((resolve, reject) => {
       let finish: () => void = () => undefined;
       const timeout = window.setTimeout(() => {

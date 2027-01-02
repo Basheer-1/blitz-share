@@ -6,8 +6,10 @@ const DROP_ID = "blitz-share-anonymous-drop";
 test("devices on the same network automatically share an anonymous drop", async ({ browser }) => {
   const firstContext = await browser.newContext();
   const secondContext = await browser.newContext();
+  const thirdContext = await browser.newContext();
   const first = await firstContext.newPage();
   const second = await secondContext.newPage();
+  const third = await thirdContext.newPage();
 
   try {
     await Promise.all([first.goto("/local"), second.goto("/local")]);
@@ -32,7 +34,21 @@ test("devices on the same network automatically share an anonymous drop", async 
     const downloaded = await readFile(await download.path() as string, "utf8");
     expect(downloaded).toBe(content);
 
-    // A downloaded copy is kept locally and may serve later downloads.
+    // A device joining after the drop has been active for a while must establish
+    // its own peer session and download from an already-connected replica.
+    await first.waitForTimeout(60_000);
+    await third.goto("/local");
+    await expect(third.getByText("Connected to local drop")).toBeVisible({ timeout: 30_000 });
+    await expect(third.getByText("shared-test.txt")).toBeVisible({ timeout: 30_000 });
+    const lateDownloadPromise = third.waitForEvent("download");
+    await third.getByRole("button", { name: "Download shared-test.txt" }).click();
+    const lateDownload = await lateDownloadPromise;
+    expect(lateDownload.suggestedFilename()).toBe("shared-test.txt");
+    const lateDownloaded = await readFile(await lateDownload.path() as string, "utf8");
+    expect(lateDownloaded).toBe(content);
+    await expect(first.getByText("The peer-to-peer data channel reported an error.")).toHaveCount(0);
+
+    // A downloaded copy is kept locally and may serve later downloads. is kept locally and may serve later downloads.
     await expect.poll(() => second.evaluate(async (id) => {
       const root = await navigator.storage.getDirectory();
       const directory = await root.getDirectoryHandle(`blitz-share-board-${id}`, { create: false });
@@ -60,6 +76,7 @@ test("devices on the same network automatically share an anonymous drop", async 
       return false;
     }, DROP_ID)).toBe(false);
   } finally {
+    await thirdContext.close();
     await secondContext.close();
     await firstContext.close();
   }

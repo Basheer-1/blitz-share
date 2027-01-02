@@ -521,6 +521,20 @@ export function attachBoardSignaling(server: WebSocketServer) {
         return;
       }
 
+      if (data.type === "replica-failed") {
+        if (!board.dropMode || !hasOnlyKeys(data, ["type", "fileId"]) ||
+            typeof data.fileId !== "string" || !FILE_ID_PATTERN.test(data.fileId)) {
+          fail(socket, "Invalid replica failure report");
+          return;
+        }
+        const file = board.files.get(data.fileId);
+        if (file && file.createdBy !== peer.id) {
+          const owner = board.peers.get(file.createdBy);
+          if (owner) send(owner.socket, { type: "replica-failed", fileId: file.id, peerId: peer.id });
+        }
+        return;
+      }
+
       if (data.type === "replica-batch") {
         if (!hasOnlyKeys(data, ["type", "replicas"]) || !Array.isArray(data.replicas) || data.replicas.length > 100) {
           fail(socket, "Invalid replica status batch");

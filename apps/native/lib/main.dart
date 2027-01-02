@@ -1,3 +1,5 @@
+// Flutter SDK umbrella import; keep using the stable Material widgets API.
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 
 void main() {

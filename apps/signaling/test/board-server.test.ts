@@ -362,8 +362,8 @@ test("browser-persisted catalogue metadata rebuilds a fresh coordinator without 
   assert.equal((restoredEvent.file as { uploading: boolean }).uploading, true);
 
   // A different live peer with a durable local copy makes the restored file visible.
-  const ownerVerified = waitForMessage(owner.socket);
-  const restoringVerified = waitForMessage(restoringPeer.socket);
+  const ownerVerified = waitForType(owner.socket, "file-updated");
+  const restoringVerified = waitForType(restoringPeer.socket, "file-updated");
   restoringPeer.socket.send(JSON.stringify({ type: "replica-ready", fileId }));
   assert.equal((ownerVerified.file as { uploading: boolean }).uploading, false);
   assert.equal((await restoringVerified).type, "file-updated");

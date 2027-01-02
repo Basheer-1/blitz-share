@@ -539,14 +539,12 @@ export default function DistributedBoardPage() {
           setUploadProgress(`Saving ${index + 1}/${batch.length}: ${file.name}`);
           await storeBoardFile(boardId, file, prepared.id, prepared);
           storedFileIds.add(prepared.id);
-          const hasReceiversNow = peersRef.current.some((peer) => peer.id !== peerId);
-          setUploadProgress(`Waiting for a receiver to finish ${index + 1}/${batch.length}: ${file.name}`);
-          const remoteReplicaReady = await waitForRemoteReplica(prepared.id);
-          if (!remoteReplicaReady) {
-            // No receiver completed a durable copy: expose the sender's verified
-            // local copy so it remains available whenever this device is online.
-            client.publishFiles([prepared], false);
-          }
+          // The sender now has a verified durable copy. Publish it immediately
+          // and release the shared upload queue after this batch; remote replicas
+          // continue streaming in the background and advertise themselves when
+          // their durable save completes. Never hold the global sender queue
+          // while waiting for a receiver, as that can deadlock concurrent peers.
+          client.publishFiles([prepared], false);
         } catch (cause) {
           try { client.cancelPendingUpload(prepared.id); } catch { /* The connection may already be gone. */ }
           client.withdrawReplica(prepared.id);

@@ -36,6 +36,8 @@ Native platform adapters
   Linux: BlueZ + NetworkManager/nmcli D-Bus integration + desktop lifecycle
 ```
 
+Current implementation note: the Rust crate is presently a tested domain/transport-policy slice and is not yet bound to Flutter through FFI. The Android prototype currently implements its ECDH/AES-GCM record channel and transfer framing in Kotlin. Consolidating portable protocol/crypto orchestration into Rust and connecting it to Flutter is future integration work; Windows and Linux adapters must not be represented as implemented before that work is complete.
+
 The Rust core must not pretend that an operating-system transport exists. Platform adapters report concrete capabilities and errors; the core selects only a transport actually offered by the current device pair.
 
 ## Discovery and connection

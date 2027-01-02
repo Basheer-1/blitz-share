@@ -2,7 +2,7 @@
 
 Cross-platform Flutter application for Android, Windows, and Linux.
 
-This app is separate from the existing browser application in `apps/web`. Offline Sharing uses native platform adapters and the shared Rust core in `packages/native-core`.
+This app is separate from the existing browser application in `apps/web`. Offline Sharing is designed around native platform adapters and a shared Rust core in `packages/native-core`. The Rust crate currently contains tested domain/transport-policy logic but is not yet connected to Flutter through FFI; the Android transfer prototype currently runs in Kotlin.
 
 ## Bootstrap platform projects
 

@@ -87,7 +87,7 @@ The first observed public key is pinned locally using trust-on-first-use (TOFU).
 - The receiver explicitly enters receive mode and must approve each file offer before any payload is written.
 - Files stream in bounded 256 KiB encrypted chunks and progress is surfaced to Flutter.
 - SHA-256 is checked before publishing. Partial files remain in app-private storage for retry, and verified files are published through MediaStore into public Downloads/BlitzShare.
-- Multiple selected files are sent sequentially. One active peer session and one transfer at a time are currently supported.
+- A Wi-Fi Direct group owner can host multiple authenticated peer sessions, and the UI can select a connected recipient. A client joins one group owner. Multiple selected files are sent sequentially; one transfer is active at a time across the group.
 - A generic Wi-Fi Direct peer is not assumed to run BlitzShare; the UI labels app compatibility as unverified.
 - Successful Wi-Fi Direct group formation is only a link-layer connection; the signed secure-session handshake must also complete before the app reports a ready session.
 
@@ -106,7 +106,7 @@ Quick Share compatibility is an investigation track, not a prerequisite for Blit
 - Never overwrite an existing Downloads file; resolve name collisions safely.
 - History records device name, file name, size, timestamp, direction, and terminal status.
 
-These are product targets, not all implemented Android features. Multi-peer/concurrent scheduling, lock-screen request queueing, persistent transfer history, and process-death transfer recovery remain outstanding. The current Rust scheduler serializes selected files for the single active peer session.
+These are product targets, not all implemented Android features. Concurrent transfer scheduling, lock-screen request queueing, persistent transfer history, and process-death transfer recovery remain outstanding. The current Rust scheduler serializes selected files across the active Wi-Fi Direct group, which may contain multiple authenticated peer sessions.
 
 ## Background and power
 

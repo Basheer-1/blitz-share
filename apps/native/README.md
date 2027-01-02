@@ -28,7 +28,7 @@ Run the bootstrap script from the repository checkout. It generates Android, Win
 - A connected-device foreground service keeps the process at foreground priority while discovery is active; the scan/P2P callbacks are still Activity-owned and do not recover automatically after process death.
 - Runtime permissions distinguish Android 12+ Bluetooth, Android 13+ Nearby Wi-Fi, and pre-Android-13 location requirements.
 - Windows and Linux adapters are not implemented yet.
-- Peer identity authentication/TOFU persistence, service-owned discovery and full process-death recovery, multi-peer/concurrent transfer scheduling, and Windows/Linux platform adapters are not implemented yet. Transfers are currently one-at-a-time, with sender and receiver choosing their respective modes.
+- Persistent Android Keystore device identity with signed ephemeral ECDH and trust-on-first-use (TOFU) key pinning is implemented. A changed signing key for a previously trusted device ID is rejected. The first contact still cannot independently detect a man-in-the-middle attack; the app discloses this and displays the fingerprint for optional out-of-band comparison. Service-owned discovery and full process-death recovery, multi-peer/concurrent transfer scheduling, Rust FFI integration, and Windows/Linux platform adapters remain outstanding. Transfers are currently one-at-a-time, with sender and receiver choosing their respective modes.
 
 BLE discovery is not a bulk file-transfer transport. Wi-Fi Direct group formation is followed by an encrypted record session and a wired streaming transfer path, but peer identity is not authenticated yet. Generic Wi-Fi Direct peers are not assumed to be BlitzShare-compatible. No hotspot or internet relay fallback is implemented.
 

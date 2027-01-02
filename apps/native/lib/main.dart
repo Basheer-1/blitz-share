@@ -102,12 +102,6 @@ class _NearbyPageState extends State<NearbyPage> {
         return;
       }
       final result = await _methods.invokeMethod<String>('startDiscovery');
-      if (sdk >= 33) {
-        final nearbyWifi = await Permission.nearbyWifiDevices.request();
-        if (!nearbyWifi.isGranted && mounted) {
-          setState(() => _status = 'Bluetooth is active; Nearby Wi-Fi permission is needed for Wi-Fi Direct');
-        }
-      }
       try {
         await _methods.invokeMethod<String>('startWifiDirectDiscovery');
       } on PlatformException catch (error) {

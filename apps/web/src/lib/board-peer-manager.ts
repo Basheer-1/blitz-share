@@ -155,13 +155,11 @@ export class BoardPeerManager {
             } catch { /* The peer may already be disconnected. */ }
             throw new Error("This browser no longer has a verified local copy.");
           }
-          await this.options.client.acquireUploadLock();
-          try {
-            await session.sendFiles([sourceFile], fileId);
-            this.options.onStatus(peerId, `Sent ${sourceName}`);
-          } finally {
-            this.options.client.releaseUploadLock();
-          }
+          // Serving an existing replica is not a new board upload. Do not
+          // hold the board-wide publish lock while negotiating or streaming to
+          // a downloader; a stalled peer must never block other devices' uploads.
+          await session.sendFiles([sourceFile], fileId);
+          this.options.onStatus(peerId, `Sent ${sourceName}`);
         });
         try {
           await task;
@@ -258,9 +256,8 @@ export class BoardPeerManager {
       const session = await this.ensureSession(peerId, peerName);
       this.options.client.requestConnection(peerId);
       await this.startOfferIfInitiator(peerId, session);
-      await this.options.client.acquireUploadLock();
-      try { await session.resumeFile(file, offer); }
-      finally { this.options.client.releaseUploadLock(); }
+      // Resume is peer-to-peer replication, not a new shared-drop upload.
+      await session.resumeFile(file, offer);
     });
   }
 
@@ -269,9 +266,8 @@ export class BoardPeerManager {
       const session = await this.ensureSession(peerId, peerName);
       this.options.client.requestConnection(peerId);
       await this.startOfferIfInitiator(peerId, session);
-      await this.options.client.acquireUploadLock();
-      try { await session.sendFiles([file], fileId); }
-      finally { this.options.client.releaseUploadLock(); }
+      // Keep the shared publish lock reserved for new uploads only.
+      await session.sendFiles([file], fileId);
     });
   }
 

@@ -50,7 +50,8 @@ internal class SecureRecordChannel private constructor(
         val peerDeviceId: String,
         val peerDeviceName: String,
         val peerFingerprint: String,
-        val firstContact: Boolean
+        val firstContact: Boolean,
+        val selectedTransport: String
     )
 
     fun sendRecord(payload: ByteArray) {
@@ -93,7 +94,7 @@ internal class SecureRecordChannel private constructor(
     }
 
     companion object {
-        private const val PROTOCOL = "blitzshare/1"
+        private const val PROTOCOL = "blitzshare/2"
         private const val MAX_RECORD_BYTES = 1024 * 1024
         private const val TAG_BYTES = 16
         private const val PUBLIC_KEY_LIMIT = 1024
@@ -120,7 +121,7 @@ internal class SecureRecordChannel private constructor(
             val localIdentityPublic = identity.publicKeyEncoded
             val localId = identity.deviceId
             val signedPayload = signedPayload(
-                PROTOCOL, localRole, localId, localName, localEphemeral, localNonce
+                PROTOCOL, localRole, localId, localName, localEphemeral, localNonce, true, false
             )
             val localSignature = identity.sign(signedPayload)
             val localPacket = JSONObject().apply {
@@ -132,6 +133,8 @@ internal class SecureRecordChannel private constructor(
                 put("ephemeralKey", encode(localEphemeral))
                 put("nonce", encode(localNonce))
                 put("signature", encode(localSignature))
+                put("wifiDirect", true)
+                put("wifiAware", false)
             }.toString().toByteArray(StandardCharsets.UTF_8)
             require(localPacket.size <= IDENTITY_PACKET_LIMIT)
 
@@ -163,11 +166,25 @@ internal class SecureRecordChannel private constructor(
             val remoteSignature = decode(remotePacket.getString("signature"), 256)
             require(remoteNonce.size == NONCE_BYTES)
             val remoteSignedPayload = signedPayload(
-                PROTOCOL, expectedRemoteRole, remoteId, remoteName, remoteEphemeral, remoteNonce
+                PROTOCOL, expectedRemoteRole, remoteId, remoteName, remoteEphemeral, remoteNonce,
+                remotePacket.optBoolean("wifiDirect"), remotePacket.optBoolean("wifiAware")
             )
             identity.verify(remoteIdentityKey, remoteSignedPayload, remoteSignature)
             require(remoteId != identity.deviceId) { "A device cannot connect to itself" }
             val firstContact = identity.trustRemote(remoteId, remoteIdentityKey)
+
+            val selectedTransport = NativeCore.negotiateTransport(
+                localWifiDirect = true,
+                localWifiAware = false,
+                remoteWifiDirect = remotePacket.optBoolean("wifiDirect"),
+                remoteWifiAware = remotePacket.optBoolean("wifiAware")
+            )
+            require(selectedTransport != "none") {
+                "No mutually supported direct transport was negotiated"
+            }
+            require(selectedTransport == "wifi_direct") {
+                "The negotiated transport does not match the active Wi-Fi Direct link"
+            }
 
             val remotePublic = KeyFactory.getInstance("EC")
                 .generatePublic(X509EncodedKeySpec(remoteEphemeral))
@@ -206,7 +223,7 @@ internal class SecureRecordChannel private constructor(
                     clientPrefix, serverPrefix, remoteId, remoteName, fingerprint, firstContact
                 )
             }
-            return Established(channel, remoteId, remoteName, fingerprint, firstContact)
+            return Established(channel, remoteId, remoteName, fingerprint, firstContact, selectedTransport)
         }
 
         private fun signedPayload(
@@ -215,9 +232,12 @@ internal class SecureRecordChannel private constructor(
             deviceId: String,
             deviceName: String,
             ephemeralKey: ByteArray,
-            nonce: ByteArray
+            nonce: ByteArray,
+            wifiDirect: Boolean,
+            wifiAware: Boolean
         ): ByteArray = listOf(
-            protocol, role, deviceId, deviceName, encode(ephemeralKey), encode(nonce)
+            protocol, role, deviceId, deviceName, encode(ephemeralKey), encode(nonce),
+            wifiDirect.toString(), wifiAware.toString()
         ).joinToString("|").toByteArray(StandardCharsets.UTF_8)
 
         private fun encode(value: ByteArray): String = Base64.encodeToString(value, Base64.NO_WRAP)

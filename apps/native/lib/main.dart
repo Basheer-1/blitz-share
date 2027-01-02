@@ -213,7 +213,7 @@ class _NearbyPageState extends State<NearbyPage> {
         _status = 'Transferring file · $percent%';
       });
     } else if (type == 'fileSendComplete') {
-      setState(() { _transferProgress = 1; _sending = false; _status = 'Sent and verified: ${event['fileName'] ?? 'file'}'; });
+      setState(() { _transferProgress = 1; _status = 'Sent and verified: ${event['fileName'] ?? 'file'}'; });
     } else if (type == 'fileReceived') {
       setState(() { _transferProgress = 1; _status = 'File verified and saved to Downloads/BlitzShare'; });
     } else if (type == 'fileTransferError') {
@@ -237,7 +237,7 @@ class _NearbyPageState extends State<NearbyPage> {
       for (final file in selection.files) {
         final path = file.path;
         if (path == null) throw Exception('Could not access ${file.name}');
-        setState(() => _status = 'Sending ${file.name}…');
+        setState(() { _transferProgress = 0; _status = 'Sending ${file.name}…'; });
         await _methods.invokeMethod<String>('sendFile', {'path': path});
       }
     } on PlatformException catch (error) {

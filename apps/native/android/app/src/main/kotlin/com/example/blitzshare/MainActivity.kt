@@ -530,6 +530,7 @@ class MainActivity : FlutterActivity() {
                         activeRequestId = null
                     }
                 }
+                TransferStream.sendBatchComplete(channel)
                 val summary = if (failures.isEmpty()) {
                     "Sent and verified $sentCount file(s) to ${session.deviceName}"
                 } else {
@@ -567,7 +568,7 @@ class MainActivity : FlutterActivity() {
             try {
                 val partialDirectory = File(getExternalFilesDir(null) ?: cacheDir, "transfer-parts")
                 while (peerSessions[peerDeviceId] === session && !session.socket.isClosed) {
-                    val location = TransferStream.receiveFile(
+                    val receiveResult = TransferStream.receiveFile(
                         channel = session.channel,
                         partialDirectory = partialDirectory,
                         onOffer = { offer ->
@@ -600,12 +601,14 @@ class MainActivity : FlutterActivity() {
                             ))
                         }
                     )
-                    if (location != null) {
-                        publishWifiEvent(mapOf(
+                    when (receiveResult) {
+                        is TransferReceiveResult.Published -> publishWifiEvent(mapOf(
                             "type" to "fileReceived",
                             "peerDeviceId" to peerDeviceId,
-                            "location" to location
+                            "location" to receiveResult.location
                         ))
+                        TransferReceiveResult.Rejected -> Unit
+                        TransferReceiveResult.BatchComplete -> break
                     }
                 }
             } catch (error: Exception) {

@@ -1,6 +1,8 @@
-// Flutter SDK umbrella import; keep using the stable Material widgets API.
-// ignore: deprecated_member_use
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:permission_handler/permission_handler.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -30,18 +32,120 @@ class BlitzShareApp extends StatelessWidget {
   }
 }
 
-class NearbyPage extends StatelessWidget {
+class NearbyPeer {
+  const NearbyPeer({
+    required this.id,
+    required this.name,
+    required this.rssi,
+  });
+
+  final String id;
+  final String name;
+  final int rssi;
+
+  factory NearbyPeer.fromMap(Map<Object?, Object?> map) => NearbyPeer(
+        id: map['id'] as String? ?? 'unknown',
+        name: map['name'] as String? ?? 'Nearby device',
+        rssi: map['rssi'] as int? ?? -100,
+      );
+}
+
+class NearbyPage extends StatefulWidget {
   const NearbyPage({super.key});
+
+  @override
+  State<NearbyPage> createState() => _NearbyPageState();
+}
+
+class _NearbyPageState extends State<NearbyPage> {
+  static const _methods = MethodChannel('com.blitzshare/native_discovery');
+  static const _events = EventChannel('com.blitzshare/native_discovery/events');
+
+  StreamSubscription<Object?>? _subscription;
+  final Map<String, NearbyPeer> _peers = {};
+  String _status = 'Starting nearby discovery…';
+  bool _starting = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _subscription = _events.receiveBroadcastStream().listen(
+      _onDiscoveryEvent,
+      onError: (Object error) {
+        if (mounted) setState(() => _status = 'Discovery error: $error');
+      },
+    );
+    unawaited(_startDiscovery());
+  }
+
+  Future<void> _startDiscovery() async {
+    if (_starting) return;
+    _starting = true;
+    try {
+      final permissions = await _requestPermissions();
+      if (!permissions) {
+        if (mounted) {
+          setState(() => _status = 'Bluetooth permissions are required');
+        }
+        return;
+      }
+      final result = await _methods.invokeMethod<String>('startDiscovery');
+      if (mounted) setState(() => _status = result ?? 'Discovering nearby devices');
+    } on PlatformException catch (error) {
+      if (mounted) setState(() => _status = error.message ?? error.code);
+    } finally {
+      _starting = false;
+    }
+  }
+
+  Future<bool> _requestPermissions() async {
+    final requested = <Permission>[
+      Permission.bluetoothScan,
+      Permission.bluetoothAdvertise,
+      Permission.bluetoothConnect,
+    ];
+    final statuses = await requested.request();
+    return statuses.values.every((status) => status.isGranted);
+  }
+
+  void _onDiscoveryEvent(Object? event) {
+    if (!mounted || event is! Map) return;
+    final type = event['type'];
+    if (type == 'peer') {
+      final payload = event['peer'];
+      if (payload is Map) {
+        final peer = NearbyPeer.fromMap(payload.cast<Object?, Object?>());
+        setState(() {
+          _peers[peer.id] = peer;
+          _status = _peers.isEmpty
+              ? 'Discovering nearby devices…'
+              : '${_peers.length} device(s) found';
+        });
+      }
+    } else if (type == 'expired') {
+      final id = event['id'] as String?;
+      if (id != null) setState(() => _peers.remove(id));
+    } else if (type == 'status') {
+      setState(() => _status = event['message'] as String? ?? _status);
+    }
+  }
+
+  @override
+  void dispose() {
+    _subscription?.cancel();
+    unawaited(_methods.invokeMethod<void>('stopDiscovery'));
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final peers = _peers.values.toList()
+      ..sort((a, b) => b.rssi.compareTo(a.rssi));
     return Scaffold(
       appBar: AppBar(
-        title: const Text(
-          'BlitzShare',
-          style: TextStyle(fontWeight: FontWeight.w700),
-        ),
+        title: const Text('BlitzShare',
+            style: TextStyle(fontWeight: FontWeight.w700)),
         actions: [
           IconButton(
             tooltip: 'Settings',
@@ -66,63 +170,51 @@ class NearbyPage extends StatelessWidget {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Text(
-                              'Nearby devices',
-                              style: Theme.of(context)
-                                  .textTheme
-                                  .headlineMedium
-                                  ?.copyWith(fontWeight: FontWeight.w700),
-                            ),
+                            Text('Nearby devices',
+                                style: Theme.of(context)
+                                    .textTheme
+                                    .headlineMedium
+                                    ?.copyWith(fontWeight: FontWeight.w700)),
                             const SizedBox(height: 6),
-                            Text(
-                              'Find devices around you and share directly.',
-                              style: TextStyle(color: colors.onSurfaceVariant),
-                            ),
+                            Text(_status,
+                                style: TextStyle(
+                                    color: colors.onSurfaceVariant)),
                           ],
                         ),
                       ),
                       const _VisibilityChip(),
                     ],
                   ),
-                  const SizedBox(height: 28),
-                  Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 20,
-                      vertical: 28,
-                    ),
-                    decoration: BoxDecoration(
-                      color: colors.surfaceContainer,
-                      borderRadius: BorderRadius.circular(20),
-                      border: Border.all(color: colors.outlineVariant),
-                    ),
-                    child: Column(
-                      children: [
-                        Icon(
-                          Icons.radar_rounded,
-                          size: 42,
-                          color: colors.primary,
-                        ),
-                        const SizedBox(height: 14),
-                        const Text(
-                          'Nearby discovery is not connected yet',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w600,
+                  const SizedBox(height: 24),
+                  Expanded(
+                    child: peers.isEmpty
+                        ? _EmptyDiscovery(status: _status)
+                        : ListView.separated(
+                            itemCount: peers.length,
+                            separatorBuilder: (_, __) =>
+                                const SizedBox(height: 10),
+                            itemBuilder: (context, index) {
+                              final peer = peers[index];
+                              return Container(
+                                decoration: BoxDecoration(
+                                  color: colors.surfaceContainer,
+                                  borderRadius: BorderRadius.circular(16),
+                                  border: Border.all(
+                                      color: colors.outlineVariant),
+                                ),
+                                child: ListTile(
+                                  leading: const CircleAvatar(
+                                    child: Icon(Icons.devices_rounded),
+                                  ),
+                                  title: Text(peer.name),
+                                  subtitle: Text(
+                                      'BlitzShare · Signal ${peer.rssi} dBm'),
+                                  trailing: const Icon(Icons.near_me_outlined),
+                                ),
+                              );
+                            },
                           ),
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          'The native discovery engine will appear here '
-                          'when platform adapters are implemented.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: colors.onSurfaceVariant),
-                        ),
-                      ],
-                    ),
                   ),
-                  const Spacer(),
                   SizedBox(
                     width: double.infinity,
                     child: FilledButton.icon(
@@ -150,6 +242,40 @@ class NearbyPage extends StatelessWidget {
   }
 }
 
+class _EmptyDiscovery extends StatelessWidget {
+  const _EmptyDiscovery({required this.status});
+
+  final String status;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 28),
+      decoration: BoxDecoration(
+        color: colors.surfaceContainer,
+        borderRadius: BorderRadius.circular(20),
+        border: Border.all(color: colors.outlineVariant),
+      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(Icons.radar_rounded, size: 42, color: colors.primary),
+          const SizedBox(height: 14),
+          const Text('Looking for nearby BlitzShare devices',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600)),
+          const SizedBox(height: 8),
+          Text(status,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: colors.onSurfaceVariant)),
+        ],
+      ),
+    );
+  }
+}
+
 class _VisibilityChip extends StatelessWidget {
   const _VisibilityChip();
 
@@ -167,13 +293,10 @@ class _VisibilityChip extends StatelessWidget {
         children: [
           Icon(Icons.visibility_outlined, size: 16, color: colors.primary),
           const SizedBox(width: 7),
-          Text(
-            'Everyone',
-            style: TextStyle(
-              color: colors.onPrimaryContainer,
-              fontWeight: FontWeight.w600,
-            ),
-          ),
+          Text('Everyone',
+              style: TextStyle(
+                  color: colors.onPrimaryContainer,
+                  fontWeight: FontWeight.w600)),
         ],
       ),
     );

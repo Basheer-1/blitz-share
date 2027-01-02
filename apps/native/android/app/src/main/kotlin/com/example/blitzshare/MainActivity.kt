@@ -68,11 +68,18 @@ class MainActivity : FlutterActivity() {
     private var serviceEventReceiver: BroadcastReceiver? = null
     private val socketExecutor = Executors.newCachedThreadPool()
     @Volatile private var appSessionStarting = false
-    @Volatile private var appSocket: Socket? = null
-    @Volatile private var secureChannel: SecureRecordChannel? = null
     @Volatile private var appServerSocket: ServerSocket? = null
     @Volatile private var sendActive = false
-    @Volatile private var receiveActive = false
+    private data class PeerSession(
+        val deviceId: String,
+        val deviceName: String,
+        val socket: Socket,
+        val channel: SecureRecordChannel,
+        val fingerprint: String,
+        val firstContact: Boolean
+    )
+    private val peerSessions = java.util.concurrent.ConcurrentHashMap<String, PeerSession>()
+    private val receivingPeers = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
     private data class PendingApproval(val latch: CountDownLatch, @Volatile var accepted: Boolean = false)
     private val pendingApprovals = java.util.concurrent.ConcurrentHashMap<String, PendingApproval>()
 

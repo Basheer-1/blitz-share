@@ -401,7 +401,10 @@ export default function DistributedBoardPage() {
         boardId: ANONYMOUS_DROP_ID,
         boardToken: ANONYMOUS_DROP_TOKEN,
         client,
-        onStatus: () => undefined,
+        onStatus: (sourcePeerId, value) => {
+          const source = peersRef.current.find((peer) => peer.id === sourcePeerId);
+          setStatus(source ? `${source.name}: ${value}` : value);
+        },
         onProgress: (sourcePeerId, progress) => {
           setTransferProgress((current) => {
             if (!progress) return current.filter((item) => item.peerId !== sourcePeerId);
@@ -711,10 +714,14 @@ export default function DistributedBoardPage() {
           }
           return;
         }
-        const sources = peersRef.current.filter((peer) =>
-          peer.id !== getPersistentPeerId() && file.replicaPeerIds.includes(peer.id)
-        );
-        if (!sources.length) throw new Error("No online peer currently has a verified copy of this file.");
+        const localPeerId = getPersistentPeerId();
+        const onlinePeers = peersRef.current.filter((peer) => peer.id !== localPeerId);
+        // Replica metadata can lag behind peer reconnects or a catalogue repair.
+        // Probe every online peer, preferring peers currently advertised as replicas.
+        const advertised = onlinePeers.filter((peer) => file.replicaPeerIds.includes(peer.id));
+        const unadvertised = onlinePeers.filter((peer) => !file.replicaPeerIds.includes(peer.id));
+        const sources = [...advertised, ...unadvertised];
+        if (!sources.length) throw new Error("No other device is currently online to provide this file.");
         // Arm the overall timeout only when this file reaches the head of the receive
         // queue, not while it is waiting behind other large transfers.
         const timeout = window.setTimeout(() => {
@@ -882,7 +889,9 @@ export default function DistributedBoardPage() {
               {completedFiles.length === 0 ? <div className="mt-5 rounded-xl border border-dashed border-white/10 p-8 text-center text-sm text-slate-500">{files.some((file) => file.uploading) ? "A transfer is in progress. Completed files will appear here." : "Nothing here yet. Drop a file to share it with this network."}</div> : (
                 <div className="mt-4 divide-y divide-white/10">
                   {completedFiles.map((file) => {
-                    const canDownload = file.replicaPeerIds.includes(peerId) || peers.some((peer) => file.replicaPeerIds.includes(peer.id));
+                    // An online peer may have a valid copy even if its replica
+                    // advertisement is stale; let the downloader probe online peers.
+                    const canDownload = file.replicaPeerIds.includes(peerId) || peers.some((peer) => peer.id !== peerId);
                     return <div key={file.id} className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center">
                       <div className="flex min-w-0 flex-1 items-center gap-3">
                         <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-white/[0.05] text-slate-300"><FileIcon size={18} /></span>

@@ -376,6 +376,7 @@ class MainActivity : FlutterActivity() {
                 localDeviceName()
             )
             socket.soTimeout = 0
+            val coreVersion = NativeCore.version()
             val session = PeerSession(
                 deviceId = established.peerDeviceId,
                 deviceName = established.peerDeviceName,
@@ -398,7 +399,7 @@ class MainActivity : FlutterActivity() {
                 "identityVerified" to true,
                 "firstContact" to established.firstContact,
                 "selectedTransport" to established.selectedTransport,
-                "nativeCoreVersion" to NativeCore.version(),
+                "nativeCoreVersion" to coreVersion,
                 "connectedPeerCount" to peerSessions.size
             ))
         } catch (error: Exception) {

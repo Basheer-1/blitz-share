@@ -65,7 +65,7 @@ The Android adapter advertises and scans for the versioned BlitzShare BLE servic
 
 The Android manifest declares BLE and Wi-Fi Direct capabilities and API-appropriate nearby-device permissions. Runtime permission requests distinguish Android 12+ Bluetooth permissions, Android 13+ NEARBY_WIFI_DEVICES, and location permission required for pre-Android-13 Wi-Fi Direct discovery.
 
-This is still a foreground Activity-scoped prototype. It does not yet implement a foreground service, screen-lock/background guarantees, authenticated peer identity, receiver approval UI, or end-to-end file-transfer wiring. The encrypted record channel and streaming/resume file protocol helper exist as separate Android components, but are not yet connected to the Flutter send/receive flow. A generic Wi-Fi Direct peer is not assumed to run BlitzShare; the UI labels its app compatibility as unverified. Successful Wi-Fi Direct group formation is only a link-layer connection; the encrypted session hello must also complete before the app reports a ready session.
+The Android foreground Activity now exposes send and receive modes over the encrypted record channel. The receiver is explicitly put into receive mode and must approve each file offer before bytes are written. Files stream in bounded 256 KiB chunks, progress is surfaced to Flutter, SHA-256 is checked before publishing, partial files remain in app-private storage for retry, and verified files are published through MediaStore into public Downloads/BlitzShare. This remains a one-transfer-at-a-time flow; the sender and receiver choose their respective modes. A generic Wi-Fi Direct peer is not assumed to run BlitzShare; the UI labels its app compatibility as unverified. Successful Wi-Fi Direct group formation is only a link-layer connection; the encrypted session hello must also complete before the app reports a ready session.
 
 ## Quick Share interoperability
 
@@ -103,7 +103,7 @@ Quick Share compatibility is an investigation track, not a prerequisite for Blit
 1. Native Flutter shell and typed platform/core boundary.
 2. Rust domain models and protocol/state-machine tests.
 3. Android Blitz-to-Blitz BLE discovery and Wi-Fi Direct connection.
-4. Android direct transfer, approval, Downloads, integrity, and resume.
+4. Android direct transfer, approval, Downloads, integrity, and resume (wired; physical-device validation pending).
 5. Windows adapter and cross-platform Android/Windows testing.
 6. Linux adapter and Android/Windows/Linux testing.
 7. Quick Share interoperability research and isolated adapter spike.

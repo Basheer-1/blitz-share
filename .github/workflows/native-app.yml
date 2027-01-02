@@ -7,6 +7,7 @@ on:
       - "apps/native/**"
       - "packages/native-core/**"
       - "docs/NATIVE-APP-ARCHITECTURE.md"
+      - "scripts/bootstrap-native-app.sh"
       - ".github/workflows/native-app.yml"
   push:
     branches: [main]

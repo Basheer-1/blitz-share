@@ -264,6 +264,12 @@ export class DistributedBoardClient {
         this.joined = false;
         this.pendingProbe?.(false);
         this.pendingProbe = null;
+        this.uploadLockDepth = 0;
+        if (this.uploadLockWaiter) {
+          window.clearTimeout(this.uploadLockWaiter.timeout);
+          this.uploadLockWaiter.reject(new Error("Connection closed while waiting for the upload queue."));
+          this.uploadLockWaiter = null;
+        }
         if (!this.closed) {
           const detail = event.reason ? `: ${event.reason}` : "";
           this.options.onStatus(`${this.options.dropMode ? "Local drop" : "Board"} connection closed (${event.code})${detail}`);

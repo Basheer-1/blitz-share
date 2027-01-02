@@ -140,6 +140,13 @@ export class BoardPeerManager {
         try {
           await task;
         } catch (error) {
+          try {
+            session.sendControl({
+              type: "file-unavailable",
+              fileId,
+              reason: error instanceof Error ? error.message : "Could not serve this shared file."
+            });
+          } catch { /* The requester may already be disconnected. */ }
           this.options.onError(error instanceof Error ? error.message : "Could not serve this shared file.");
         } finally {
           this.activeFileSends.delete(sendKey);

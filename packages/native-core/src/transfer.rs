@@ -1,5 +1,5 @@
 use crate::discovery::DeviceId;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{HashMap, VecDeque};
 
 /// Direction of a transfer relative to this device.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

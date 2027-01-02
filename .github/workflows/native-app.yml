@@ -33,6 +33,16 @@ jobs:
         with:
           channel: stable
           cache: true
+      - name: Generate Android Gradle scaffold for validation
+        working-directory: apps/native
+        run: |
+          mkdir -p /tmp/native-custom
+          cp android/app/src/main/AndroidManifest.xml /tmp/native-custom/AndroidManifest.xml
+          cp android/app/src/main/kotlin/com/example/blitzshare/MainActivity.kt /tmp/native-custom/MainActivity.kt
+          flutter create --platforms=android --project-name blitzshare /tmp/native-scaffold
+          cp -a /tmp/native-scaffold/android ./android
+          cp /tmp/native-custom/AndroidManifest.xml android/app/src/main/AndroidManifest.xml
+          cp /tmp/native-custom/MainActivity.kt android/app/src/main/kotlin/com/example/blitzshare/MainActivity.kt
       - name: Resolve Flutter dependencies
         working-directory: apps/native
         run: flutter pub get
@@ -42,3 +52,6 @@ jobs:
       - name: Run Flutter tests
         working-directory: apps/native
         run: flutter test
+      - name: Build Android debug APK
+        working-directory: apps/native
+        run: flutter build apk --debug

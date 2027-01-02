@@ -46,7 +46,7 @@ docs/           Architecture, security, resume, and development notes
 
 ## Development status
 
-See [ROADMAP.md](./ROADMAP.md), [ARCHITECTURE.md](./docs/ARCHITECTURE.md), [SECURITY.md](./docs/SECURITY.md), [TRANSFER-RESUME.md](./docs/TRANSFER-RESUME.md), and [DEPLOYMENT.md](./docs/DEPLOYMENT.md).
+The native application foundation is being developed separately from the browser app. See [Native App Architecture](./docs/NATIVE-APP-ARCHITECTURE.md) for its platform, discovery, security, and transfer design.\n\nSee [ROADMAP.md](./ROADMAP.md), [ARCHITECTURE.md](./docs/ARCHITECTURE.md), [SECURITY.md](./docs/SECURITY.md), [TRANSFER-RESUME.md](./docs/TRANSFER-RESUME.md), and [DEPLOYMENT.md](./docs/DEPLOYMENT.md).
 
 ## Security notice
 

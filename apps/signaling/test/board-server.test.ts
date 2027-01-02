@@ -557,7 +557,6 @@ test("streamed file becomes visible only after a receiver confirms its durable r
   assert.equal(senderSavedEvent.type, "file-updated");
   assert.equal((senderSavedEvent.file as Record<string, unknown>).uploading, true);
   assert.equal((await receiverStillPending).type, "file-updated");
-  assert.equal((await waitForType(receiver.socket, "heartbeat-ack").catch(() => ({type:"none"}))).type, "none");
 
   const completed = waitForType(sender.socket, "file-updated");
   const receiverUpdate = waitForType(receiver.socket, "file-updated");

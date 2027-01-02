@@ -21,7 +21,7 @@ cp README.md "$TMP/README.md"
 cp lib/main.dart "$TMP/lib/main.dart"
 cp test/widget_test.dart "$TMP/test/widget_test.dart"
 cp android/app/src/main/AndroidManifest.xml "$TMP/android/AndroidManifest.xml"
-cp android/app/src/main/kotlin/com/example/blitzshare/MainActivity.kt "$TMP/android/MainActivity.kt"
+cp -a android/app/src/main/kotlin/com/example/blitzshare/. "$TMP/android/app/src/main/kotlin/com/example/blitzshare/"
 
 rm -rf android
 flutter create --platforms=android,windows,linux --project-name blitzshare --org com.example .

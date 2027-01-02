@@ -224,7 +224,11 @@ export default function DistributedBoardPage() {
       case "peer-joined": {
         const peer = event.peer as BoardPeer | undefined;
         if (peer?.id) {
-          setPeers((current) => current.some((item) => item.id === peer.id) ? current : [...current, peer]);
+          const nextPeers = peersRef.current.some((item) => item.id === peer.id)
+            ? peersRef.current
+            : [...peersRef.current, peer];
+          peersRef.current = nextPeers;
+          setPeers(nextPeers);
         }
         break;
       }

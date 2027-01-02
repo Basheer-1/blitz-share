@@ -38,6 +38,11 @@ internal object NativeCore {
         return nativeFinishTransfer(requestId, success)
     }
 
+    fun clearPendingTransfers(): Int {
+        check(libraryLoaded) { "BlitzShare Rust core is not packaged for this Android ABI" }
+        return nativeClearPendingTransfers()
+    }
+
     fun negotiateTransport(
         localWifiDirect: Boolean,
         localWifiAware: Boolean,
@@ -71,4 +76,5 @@ internal object NativeCore {
     private external fun nativeStartNextTransfer(): String
     private external fun nativeMarkTransferTransferring(requestId: String): Boolean
     private external fun nativeFinishTransfer(requestId: String, success: Boolean): Boolean
+    private external fun nativeClearPendingTransfers(): Int
 }

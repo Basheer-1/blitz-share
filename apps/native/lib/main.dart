@@ -190,10 +190,33 @@ class _NearbyPageState extends State<NearbyPage> {
       setState(() => _status = 'Wi-Fi Direct ready · waiting for BlitzShare peer');
     } else if (type == 'appSessionReady') {
       final peerName = event['peerName'] as String? ?? 'Nearby device';
+      final firstContact = event['firstContact'] == true;
+      final fingerprint = event['peerFingerprint'] as String? ?? '';
       setState(() {
         _sessionReady = true;
-        _status = 'Encrypted link ready with $peerName · first-contact identity verification pending';
+        _status = firstContact
+            ? 'Encrypted link with $peerName · new identity saved on first contact. First-contact MITM is not detectable.'
+            : 'Encrypted link with trusted device $peerName';
       });
+      if (firstContact && mounted) {
+        unawaited(showDialog<void>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('New nearby device'),
+            content: Text(
+              'BlitzShare has saved this device identity for future connections. '
+              'No PIN is used. The first connection cannot independently detect a man-in-the-middle attack. '
+              'If you want to verify this device out of band, compare this fingerprint:\\n\\n$fingerprint',
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext),
+                child: const Text('Continue'),
+              ),
+            ],
+          ),
+        ));
+      }
     } else if (type == 'appSessionFailed') {
       setState(() {
         _sessionReady = false;

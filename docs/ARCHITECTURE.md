@@ -1,31 +1,54 @@
 # Architecture
 
-## High-level flow
+## Internet Sharing
 
-1. Sender creates a cryptographically random, 10-character room code and a private sender reconnect token.
-2. Sender selects files and may queue the transfer immediately; the sender waits for a receiver without requiring a pre-connected peer.
-3. Receiver enters the room code and creates a private receiver reconnect token.
-4. Both browsers connect to the signaling service. It authorizes the sender/receiver roles and forwards WebRTC offer, answer, and ICE messages only.
-5. Browsers establish a WebRTC DataChannel. The sender sends the application AES-256-GCM key over that DTLS-protected channel; the receiver acknowledges that it is ready.
-6. File bytes travel directly between browsers in bounded chunks. The signaling service never receives file contents or the application key.
+1. Sender creates a cryptographically random room code and private reconnect capability.
+2. Receiver joins the room and receives a separate reconnect capability.
+3. Browsers connect to the public signaling service, which authorizes roles and forwards WebRTC offer, answer, and ICE metadata only.
+4. Browsers establish a WebRTC DataChannel and exchange the application encryption key over that DTLS-protected channel.
+5. File bytes travel directly between browsers in bounded chunks. The signaling service never receives file contents or the application key.
+6. TURN may relay encrypted WebRTC packets if direct connectivity fails.
 
-Legacy invite links remain supported for existing rooms. Their key and receiver capability remain in the URL fragment.
+Legacy invite links remain supported. Their key and receiver capability remain in the URL fragment.
 
-## Network behavior
+## Distributed LAN Board (Local Wi-Fi)
 
-WebRTC ICE attempts direct connectivity and can select local host candidates when both browsers are on the same LAN and the browser/network exposes usable candidates. STUN helps discover reachable addresses. Some NAT and firewall combinations prevent a direct connection; a TURN server may then relay encrypted WebRTC packets.
+The Local Wi-Fi target is an equal-peer shared board, not a sender/receiver room and not a host/helper session.
 
-Browser APIs do not provide unrestricted LAN device discovery. A browser-only website cannot silently discover every receiver on the same Wi-Fi or guarantee a no-code local pairing flow. The receiver must open Blitz Share and join the sender's room code. Once paired, the browser attempts the best available direct route; on the same WLAN this is commonly a local peer-to-peer path. The signaling server coordinates setup only.
+1. Every participant opens the normal Blitz Share HTTPS website and joins the same board through a shareable board URL.
+2. The separate `/board-signal` WebSocket namespace coordinates short-lived membership, peer presence, catalogue metadata, replica advertisements, deletion tombstones, and targeted WebRTC signaling.
+3. No participant has a permanent host role. Every connected participant can upload, download, and request removal.
+4. Each browser stores file bytes and SHA-256 chunk manifests in its own board-specific OPFS directory. Browser quota and device availability apply.
+5. Browsers establish selective WebRTC DataChannels with local-only ICE. File bytes move directly between peers; the signaling service never receives file payloads. The local-board mode must not silently fall back to TURN or cloud file relay.
+6. The client attempts a second replica on another suitable online peer, subject to that peer's approval. The sender counts the copy only after the receiver verifies and stores it and the coordinator advertises the replica. Repair after silent storage eviction and quota changes remains incomplete.
+7. Catalogue updates use versioned records and deletion tombstones. The signaling process keeps a live in-memory view; each browser persists catalogue metadata and deletion tombstones in IndexedDB. On reconnect, browsers restore tombstones first, then catalogue metadata with zero trusted replica claims, and re-advertise only verified local OPFS copies.
+
+### Browser constraints
+
+A normal website cannot listen on a LAN port, scan local devices, read another browser's storage, or guarantee background execution after a tab closes. Therefore the board URL is the discovery/bootstrap boundary; completely automatic discovery with no link, code, or local helper is not available to ordinary browser JavaScript.
+
+WebRTC LAN-direct behavior depends on browser candidate privacy, mDNS, Wi-Fi multicast, client isolation, firewalls, and network topology. These must be tested on real devices. If direct connectivity fails, the app must report it rather than upload file data to a cloud relay.
+
+A peer's copy is available only while that peer is online and reachable. If every device holding a file is offline, the file is temporarily unavailable. Browser quota exhaustion, site-data clearing, private browsing, and device shutdown can remove or hide replicas.
+
+See [DISTRIBUTED-LAN-BOARD.md](./DISTRIBUTED-LAN-BOARD.md) for the full protocol, consistency model, security requirements, and release gates.
+
+## Legacy Local Wi-Fi prototype (not target UX)
+
+The feature branch contains an earlier prototype in `apps/local-host` that required one computer to run a companion process. The current `/local` route no longer uses that helper.
 
 ## Security layers
 
 - WebRTC DataChannels use DTLS transport encryption.
-- The application AES-256-GCM key is sent only inside the established DataChannel in room-code mode; it is not sent through the signaling WebSocket.
-- Room codes are random and short-lived. Sender and receiver reconnect capabilities are separate and never displayed as room codes.
-- The receiver can claim the receiver role only after a sender has created the room.
-- Signaling payload limits, origin restrictions, room limits, rate limits, and expiry bound the public signaling service.
-- Room codes are invitations: only share them with the intended receiver. Do not use this early-development version for sensitive or irreplaceable data before independent security review.
+- The application uses AES-256-GCM chunk encryption and SHA-256 integrity checks.
+- Board peer keys are derived with HKDF from the board capability and stable peer IDs.
+- Signaling validates authorization, message schemas, SDP/ICE bounds, and per-client rates.
+- Board links are membership capabilities and must be treated as secrets; display names are not authentication.
+- File bytes must never enter the signaling service. Integration tests reject binary frames and unexpected file-payload fields.
+- Replicas are advertised only after local chunk-manifest verification.
+- Deletion tombstones must prevent stale offline copies from reappearing in the shared catalogue.
+- Internet Sharing and the Distributed LAN Board use separate namespaces and transport policies. The local board must never silently use TURN.
 
-## Current implementation
+## Release status
 
-The web app supports short room-code creation/joining, legacy invite-link restoration, sender-side queued file sending, DataChannel key exchange, chunked encrypted transfer, integrity verification, disk-backed receiving, and verified resume. Signaling forwards connection metadata only; it does not store or relay file contents.
+The distributed-board implementation is in the feature branch and `/local` now uses it. CI covers typechecking, lint, builds, signaling integration tests, and a Chromium two-peer browser flow for upload, verified replication, download, corrupt-copy repair, and offline deletion-tombstone recovery. Per-browser catalogue metadata and deletion history are persisted in IndexedDB and restored on reconnect; the coordinator's live catalogue is reconstructed from returning peers. Real-device same-Wi-Fi WebRTC, cross-browser behavior, mobile lifecycle, comprehensive replica repair, and 2/10/25/50-peer load tests remain outstanding. Do not treat this implementation as production-ready or deploy it to production before those gates pass.

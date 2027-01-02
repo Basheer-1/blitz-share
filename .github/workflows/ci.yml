@@ -2,9 +2,9 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, feat/local-wifi-sharing, feat/distributed-lan-board, fix/webrtc-connection-reliability]
   pull_request:
-    branches: [main]
+    branches: [main, feat/local-wifi-sharing, fix/webrtc-connection-reliability]
 
 jobs:
   verify:
@@ -14,6 +14,8 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Validate Linux installer syntax
+        run: bash -n apps/local-host/install-linux.sh
       - name: Install dependencies
         run: npm install
       - name: Enforce dependency audit
@@ -24,11 +26,47 @@ jobs:
           node -e 'const r = JSON.parse(require("node:fs").readFileSync("/tmp/npm-audit.json", "utf8")); console.log("Vulnerability totals:", JSON.stringify(r.metadata?.vulnerabilities ?? {})); for (const [name, item] of Object.entries(r.vulnerabilities ?? {})) console.log(name, item.severity, "range:", item.range, "fix:", JSON.stringify(item.fixAvailable), "via:", JSON.stringify(item.via.map(v => typeof v === "string" ? v : v.title)));'
       - name: Typecheck workspaces
         run: npm run typecheck
-      - name: Test signaling room reservations
+      - name: Test signaling room and distributed board protocols
         run: npm run test:signaling
       - name: Lint web application
         run: npm run lint --workspace @blitz-share/web
       - name: Build signaling service
         run: npm run build:signaling
+      - name: Test local host signaling protocol
+        run: npm run test:local-host
+      - name: Build local host service
+        run: npm run build:local
       - name: Build web application
         run: npm run build:web
+        env:
+          NEXT_PUBLIC_SIGNALING_URL: ws://127.0.0.1:4000
+      - name: Install Playwright
+        run: npm install --no-save --package-lock=false @playwright/test
+      - name: Install Chromium for browser tests
+        run: npx playwright install --with-deps chromium
+      - name: Start local board test services
+        run: |
+          NODE_ENV=production PORT=4000 ALLOWED_ORIGINS=http://127.0.0.1:3000 node apps/signaling/dist/server.js > /tmp/blitz-signaling.log 2>&1 &
+          NEXT_PUBLIC_SIGNALING_URL=ws://127.0.0.1:4000 PORT=3000 npm run start --workspace @blitz-share/web > /tmp/blitz-web.log 2>&1 &
+          for attempt in {1..60}; do
+            if curl -fsS http://127.0.0.1:4000/health >/dev/null && curl -fsS http://127.0.0.1:3000/local >/dev/null; then
+              exit 0
+            fi
+            sleep 2
+          done
+          cat /tmp/blitz-signaling.log
+          cat /tmp/blitz-web.log
+          exit 1
+      - name: Run two-peer browser integration test
+        run: npx playwright test
+      - name: Upload browser test diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: distributed-board-browser-test-results
+          path: |
+            test-results/
+            playwright-report/
+            /tmp/blitz-signaling.log
+            /tmp/blitz-web.log
+          if-no-files-found: ignore

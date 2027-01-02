@@ -86,8 +86,8 @@ pub extern "system" fn Java_com_example_blitzshare_NativeCore_nativeQueueTransfe
         status: TransferStatus::Queued,
     };
     match scheduler().lock() {
-        Ok(mut queue) if queue.enqueue(transfer) => JNI_TRUE,
-        _ => JNI_FALSE,
+        Ok(mut queue) => if queue.enqueue(transfer) { JNI_TRUE } else { JNI_FALSE },
+        Err(_) => JNI_FALSE,
     }
 }
 
@@ -110,8 +110,8 @@ pub extern "system" fn Java_com_example_blitzshare_NativeCore_nativeMarkTransfer
         return JNI_FALSE;
     };
     match scheduler().lock() {
-        Ok(mut queue) if queue.mark_transferring(&request_id) => JNI_TRUE,
-        _ => JNI_FALSE,
+        Ok(mut queue) => if queue.mark_transferring(&request_id) { JNI_TRUE } else { JNI_FALSE },
+        Err(_) => JNI_FALSE,
     }
 }
 
@@ -126,8 +126,8 @@ pub extern "system" fn Java_com_example_blitzshare_NativeCore_nativeFinishTransf
         return JNI_FALSE;
     };
     match scheduler().lock() {
-        Ok(mut queue) if queue.finish(&request_id, success != JNI_FALSE) => JNI_TRUE,
-        _ => JNI_FALSE,
+        Ok(mut queue) => if queue.finish(&request_id, success != JNI_FALSE) { JNI_TRUE } else { JNI_FALSE },
+        Err(_) => JNI_FALSE,
     }
 }
 

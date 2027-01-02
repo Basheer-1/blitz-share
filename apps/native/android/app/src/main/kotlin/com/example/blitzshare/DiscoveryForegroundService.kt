@@ -338,6 +338,10 @@ class DiscoveryForegroundService : Service() {
         p2pReceiver = null
         p2pManager = null
         p2pChannel = null
+        wifiPeerCache.keys.toList().forEach { id ->
+            emit("wifiPeerExpired", mapOf("id" to id))
+        }
+        wifiPeerCache.clear()
     }
 
     private fun wifiDeviceStatus(status: Int): String = when (status) {

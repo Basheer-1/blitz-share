@@ -139,6 +139,7 @@ export class DistributedBoardClient {
   private pendingProbe: ((alive: boolean) => void) | null = null;
   private probePromise: Promise<boolean> | null = null;
   private uploadLockWaiter: { resolve: () => void; reject: (error: Error) => void; timeout: number } | null = null;
+  private uploadLockDepth = 0;
 
   constructor(
     private readonly options: {
@@ -227,6 +228,7 @@ export class DistributedBoardClient {
         }
         if (event.type === "upload-lock-granted" && this.uploadLockWaiter) {
           window.clearTimeout(this.uploadLockWaiter.timeout);
+          this.uploadLockDepth = 1;
           this.uploadLockWaiter.resolve();
           this.uploadLockWaiter = null;
         }
@@ -329,6 +331,7 @@ export class DistributedBoardClient {
 
   activity() { this.send({ type: "activity" }); }
   acquireUploadLock(): Promise<void> {
+    if (this.uploadLockDepth > 0) { this.uploadLockDepth += 1; return Promise.resolve(); }
     if (this.uploadLockWaiter) return Promise.reject(new Error("An upload is already waiting for its turn."));
     return new Promise<void>((resolve, reject) => {
       const timeout = window.setTimeout(() => {
@@ -341,6 +344,8 @@ export class DistributedBoardClient {
     });
   }
   releaseUploadLock() {
+    if (this.uploadLockDepth > 1) { this.uploadLockDepth -= 1; return; }
+    if (this.uploadLockDepth === 1) this.uploadLockDepth = 0;
     if (this.uploadLockWaiter) {
       window.clearTimeout(this.uploadLockWaiter.timeout);
       this.uploadLockWaiter.reject(new Error("Upload queue was released."));
@@ -388,6 +393,7 @@ export class DistributedBoardClient {
   close() {
     this.closed = true;
     this.joined = false;
+    this.uploadLockDepth = 0;
     if (this.uploadLockWaiter) {
       window.clearTimeout(this.uploadLockWaiter.timeout);
       this.uploadLockWaiter.reject(new Error("Connection closed while waiting for the upload queue."));

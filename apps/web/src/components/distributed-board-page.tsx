@@ -677,14 +677,14 @@ export default function DistributedBoardPage() {
   };
 
   const downloadAll = async () => {
-    if (!files.length || downloadingAll) return;
+    if (!completedFiles.length || downloadingAll) return;
     setDownloadingAll(true);
     setError("");
     clientRef.current?.activity();
     const entries: Array<{ name: string; file: File }> = [];
     try {
-      for (let index = 0; index < files.length; index += 1) {
-        const item = files[index];
+      for (let index = 0; index < completedFiles.length; index += 1) {
+        const item = completedFiles[index];
         let local = await getStoredBoardFile(boardIdRef.current, item.id).catch(() => null);
         if (!local) {
           await ensureLocalFile(item);
@@ -705,7 +705,7 @@ export default function DistributedBoardPage() {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not create the ZIP archive.");
     } finally {
-      for (const item of files) {
+      for (const item of completedFiles) {
         bulkReceiversRef.current.delete(item.id);
         bulkRejectorsRef.current.get(item.id)?.(new Error("Bulk download was cancelled."));
         bulkRejectorsRef.current.delete(item.id);
@@ -722,6 +722,7 @@ export default function DistributedBoardPage() {
   };
 
   const isConnected = connected;
+  const completedFiles = files.filter((file) => file.uploading !== true);
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-5xl flex-col px-5 py-7 sm:px-8">
       <header className="flex items-center justify-between border-b border-white/10 pb-6">
@@ -762,7 +763,7 @@ export default function DistributedBoardPage() {
             <div className="rounded-2xl border border-dashed border-white/15 bg-white/[0.025] p-5" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); void uploadFiles(Array.from(event.dataTransfer.files)); }}>
               <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">Shared drop</h2><p className="mt-1 text-xs text-slate-500">Anyone on this network can add, download, or remove files.</p></div>
                 <div className="flex flex-wrap items-center gap-2">
-                <button type="button" onClick={() => void downloadAll()} disabled={!files.length || downloadingAll} className="inline-flex items-center gap-2 rounded-xl border border-white/10 px-4 py-2.5 text-xs font-semibold text-slate-200 hover:bg-white/5 disabled:opacity-40">
+                <button type="button" onClick={() => void downloadAll()} disabled={!completedFiles.length || downloadingAll} className="inline-flex items-center gap-2 rounded-xl border border-white/10 px-4 py-2.5 text-xs font-semibold text-slate-200 hover:bg-white/5 disabled:opacity-40">
                   <Archive size={15} /> Download all
                 </button>
                 <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-lime-300 px-4 py-2.5 text-xs font-semibold text-slate-950">
@@ -772,9 +773,9 @@ export default function DistributedBoardPage() {
                 </div>
               </div>
               {uploadProgress && <p className="mt-3 flex items-center gap-2 text-xs text-lime-200"><LoaderCircle size={14} className="animate-spin" />{uploadProgress}</p>}
-              {files.length === 0 ? <div className="mt-5 rounded-xl border border-dashed border-white/10 p-8 text-center text-sm text-slate-500">Nothing here yet. Drop a file to share it with this network.</div> : (
+              {completedFiles.length === 0 ? <div className="mt-5 rounded-xl border border-dashed border-white/10 p-8 text-center text-sm text-slate-500">{files.some((file) => file.uploading) ? "A transfer is in progress. Completed files will appear here." : "Nothing here yet. Drop a file to share it with this network."}</div> : (
                 <div className="mt-4 divide-y divide-white/10">
-                  {files.map((file) => {
+                  {completedFiles.map((file) => {
                     const canDownload = file.replicaPeerIds.includes(peerId) || peers.some((peer) => file.replicaPeerIds.includes(peer.id));
                     return <div key={file.id} className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center">
                       <div className="flex min-w-0 flex-1 items-center gap-3">

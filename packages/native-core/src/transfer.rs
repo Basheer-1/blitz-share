@@ -146,6 +146,12 @@ impl TransferScheduler {
         self.active.len()
     }
 
+    pub fn clear_pending(&mut self) -> usize {
+        let count = self.pending.len();
+        self.pending.clear();
+        count
+    }
+
     pub fn status(&self, request_id: &str) -> Option<TransferStatus> {
         self.active.iter()
             .find(|item| item.request_id == request_id)

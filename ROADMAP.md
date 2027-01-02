@@ -24,6 +24,18 @@ This roadmap is directional; features are not complete until implemented and tes
 - [ ] Create the Render signaling service and Vercel frontend project, configure origins/URL, and verify a live transfer.
 - [ ] Production deployment and operational monitoring.
 
+## Native application
+
+- [x] Agree on Android, Windows, and Linux targets with Flutter UI and Rust core.
+- [x] Document native discovery, transport, security, background, and transfer architecture.
+- [x] Add initial Flutter UI shell and Rust domain model scaffold.
+- [ ] Generate and validate Android, Windows, and Linux platform projects.
+- [ ] Implement Android BLE discovery and Wi-Fi Direct adapter.
+- [ ] Implement and test Android-to-Android direct file transfer.
+- [ ] Add Windows and Linux native adapters.
+- [ ] Investigate isolated Google Quick Share interoperability adapter.
+- [ ] Validate background discovery, battery behaviour, resume, and multi-device transfers.
+
 ## Milestones
 
 ### v0.1 — Foundation

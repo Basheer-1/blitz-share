@@ -38,6 +38,30 @@ export default function DistributedBoardPage() {
   const bulkReceiversRef = useRef(new Map<string, (file: File) => void>());
   const bulkRejectorsRef = useRef(new Map<string, (error: Error) => void>());
   const bulkPromisesRef = useRef(new Map<string, Promise<File>>());
+  const bulkTimeoutsRef = useRef(new Map<string, number>());
+  const remoteReplicaWaitersRef = useRef(new Map<string, { resolve: (ready: boolean) => void; timeout: number }>());
+  const settleRemoteReplica = (fileId: string, ready: boolean) => {
+    const waiter = remoteReplicaWaitersRef.current.get(fileId);
+    if (!waiter) return;
+    window.clearTimeout(waiter.timeout);
+    remoteReplicaWaitersRef.current.delete(fileId);
+    waiter.resolve(ready);
+  };
+  const waitForRemoteReplica = (fileId: string): Promise<boolean> => {
+    const localPeer = getPersistentPeerId();
+    const current = filesRef.current.find((file) => file.id === fileId);
+    if (current?.replicaPeerIds.some((id) => id !== localPeer && peersRef.current.some((peer) => peer.id === id))) {
+      return Promise.resolve(true);
+    }
+    if (peersRef.current.length === 0) return Promise.resolve(false);
+    return new Promise((resolve) => {
+      const timeout = window.setTimeout(() => {
+        remoteReplicaWaitersRef.current.delete(fileId);
+        resolve(false);
+      }, 60 * 60_000);
+      remoteReplicaWaitersRef.current.set(fileId, { resolve, timeout });
+    });
+  };
   const [peerId, setPeerId] = useState("");
   const [peers, setPeers] = useState<BoardPeer[]>([]);
   const [files, setFiles] = useState<BoardFileRecord[]>([]);
@@ -89,19 +113,15 @@ export default function DistributedBoardPage() {
         bulkRejectorsRef.current.delete(fileId);
         bulkReceiver(saved.file);
       } else {
-        const downloadUrl = URL.createObjectURL(saved.file);
-        const anchor = document.createElement("a");
-        anchor.href = downloadUrl;
-        anchor.download = saved.record.name;
-        document.body.appendChild(anchor);
-        anchor.click();
-        anchor.remove();
-        window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 60_000);
-        setStatus(`Downloaded ${received.name}`);
+        // Background replication and resumed transfers must not trigger a
+        // browser download outside a user gesture. The file is already saved;
+        // the Download button can now read this durable copy synchronously.
+        setStatus(`Saved ${received.name} to this device`);
       }
     } catch (cause) {
       const failure = cause instanceof Error ? cause : new Error("Could not store the received board file.");
       if (received.boardFileId) {
+        try { clientRef.current?.reportReplicaFailure(received.boardFileId); } catch { /* Signaling may already be disconnected. */ }
         bulkRejectorsRef.current.get(received.boardFileId)?.(failure);
         bulkReceiversRef.current.delete(received.boardFileId);
         bulkRejectorsRef.current.delete(received.boardFileId);
@@ -228,15 +248,36 @@ export default function DistributedBoardPage() {
       case "peer-joined": {
         const peer = event.peer as BoardPeer | undefined;
         if (peer?.id) {
-          setPeers((current) => current.some((item) => item.id === peer.id) ? current : [...current, peer]);
+          const nextPeers = peersRef.current.some((item) => item.id === peer.id)
+            ? peersRef.current
+            : [...peersRef.current, peer];
+          peersRef.current = nextPeers;
+          setPeers(nextPeers);
         }
         break;
       }
       case "peer-left":
         if (typeof event.peerId === "string") {
-          setPeers((current) => current.filter((item) => item.id !== event.peerId));
+          const remainingPeers = peersRef.current.filter((item) => item.id !== event.peerId);
+          peersRef.current = remainingPeers;
+          setPeers(remainingPeers);
+          managerRef.current?.closePeer(event.peerId);
+          if (remainingPeers.length === 0) {
+            // No remote receiver remains; let the active upload finish using
+            // its sender-side durable copy instead of holding the batch lock.
+            for (const fileId of remoteReplicaWaitersRef.current.keys()) {
+              settleRemoteReplica(fileId, false);
+            }
+          }
         }
         break;
+      case "replica-failed": {
+        const fileId = typeof event.fileId === "string" ? event.fileId : "";
+        const failedPeerId = typeof event.peerId === "string" ? event.peerId : "";
+        const otherReceivers = peersRef.current.filter((peer) => peer.id !== failedPeerId);
+        if (fileId && otherReceivers.length === 0) settleRemoteReplica(fileId, false);
+        break;
+      }
       case "file-added":
       case "file-updated": {
         const file = event.file as BoardFileRecord | undefined;
@@ -247,7 +288,14 @@ export default function DistributedBoardPage() {
           const boardId = boardIdRef.current;
           if (boardId) void storeBoardCatalogue(boardId, [file]).catch((cause) =>
             setError(cause instanceof Error ? cause.message : "Could not persist board catalogue metadata."));
-          void replicateFileIfNeeded(file);
+          // Resolve the sender's batch gate only after a remote peer has
+          // advertised its verified durable replica.
+          if (file.createdBy === getPersistentPeerId() &&
+              file.replicaPeerIds.some((id) => id !== getPersistentPeerId() && peersRef.current.some((peer) => peer.id === id))) {
+            settleRemoteReplica(file.id, true);
+          } else if (file.createdBy !== getPersistentPeerId()) {
+            void replicateFileIfNeeded(file);
+          }
         }
         break;
       }
@@ -455,11 +503,10 @@ export default function DistributedBoardPage() {
     setUploading(true);
     setError("");
     let activityTimer: number | null = null;
+    let lockAcquired = false;
     const preparedFileIds: string[] = [];
     const storedFileIds = new Set<string>();
     try {
-      // Check the actual server-side session. Keep a healthy socket; reconnect only
-      // if its heartbeat is not acknowledged (common after mobile picker suspension).
       const previousClient = clientRef.current;
       const alive = previousClient ? await previousClient.verifyConnection() : false;
       if (!alive) await connect(Boolean(previousClient));
@@ -469,36 +516,43 @@ export default function DistributedBoardPage() {
         throw new Error("Could not reconnect to the local drop. Please try uploading again.");
       }
 
+      setUploadProgress("Waiting for your turn in the shared upload queue…");
+      await client.acquireUploadLock();
+      lockAcquired = true;
       client.activity();
       activityTimer = window.setInterval(() => {
         try { client.activity(); } catch { /* The socket may close while the file is being stored. */ }
       }, 60_000);
 
       const batch = Array.from(selected);
-      const preparedFiles = [];
       for (let index = 0; index < batch.length; index += 1) {
         const file = batch[index];
         setUploadProgress(`Preparing ${index + 1}/${batch.length}: ${file.name}`);
         const prepared = await prepareBoardFile(boardId, file);
-        preparedFiles.push(prepared);
         preparedFileIds.push(prepared.id);
         managerRef.current?.registerSourceFile(prepared.id, file);
-        // Publish as soon as the verified manifest exists. Peers can request
-        // the original File immediately while this device persists its replica.
-        client.publishFiles([prepared]);
-      }
 
-      // Persist this device's own replica concurrently with peer-to-peer sends.
-      for (let index = 0; index < batch.length; index += 1) {
-        const file = batch[index];
-        const prepared = preparedFiles[index];
         try {
-          setUploadProgress(`Saving locally ${index + 1}/${batch.length}: ${file.name}`);
+          // Publish a hidden manifest first. With no receiver this only stores
+          // locally; a peer joining during the save can still start streaming.
+          client.publishFiles([prepared], true);
+          setUploadProgress(`Saving ${index + 1}/${batch.length}: ${file.name}`);
           await storeBoardFile(boardId, file, prepared.id, prepared);
           storedFileIds.add(prepared.id);
+          const hasReceiversNow = peersRef.current.some((peer) => peer.id !== peerId);
+          setUploadProgress(`Waiting for a receiver to finish ${index + 1}/${batch.length}: ${file.name}`);
+          const remoteReplicaReady = await waitForRemoteReplica(prepared.id);
+          if (!remoteReplicaReady) {
+            // No receiver completed a durable copy: expose the sender's verified
+            // local copy so it remains available whenever this device is online.
+            client.publishFiles([prepared], false);
+          }
         } catch (cause) {
+          try { client.cancelPendingUpload(prepared.id); } catch { /* The connection may already be gone. */ }
           client.withdrawReplica(prepared.id);
           throw cause;
+        } finally {
+          managerRef.current?.forgetSourceFile(prepared.id);
         }
       }
       setUploadProgress(`Added ${storedFileIds.size} file(s) to the drop.`);
@@ -509,14 +563,16 @@ export default function DistributedBoardPage() {
       for (const fileId of preparedFileIds) {
         managerRef.current?.forgetSourceFile(fileId);
         if (!storedFileIds.has(fileId)) {
-          try { clientRef.current?.withdrawReplica(fileId); } catch { /* Best-effort cleanup after a failed publish or save. */ }
+          try { clientRef.current?.withdrawReplica(fileId); } catch { /* Best-effort cleanup after a failed upload. */ }
         }
+      }
+      if (lockAcquired) {
+        try { clientRef.current?.releaseUploadLock(); } catch { /* Connection may have closed. */ }
       }
       if (activityTimer !== null) window.clearInterval(activityTimer);
       setUploading(false);
     }
   };
-
   const copyNote = async () => {
     try {
       await navigator.clipboard.writeText(noteText);
@@ -582,22 +638,19 @@ export default function DistributedBoardPage() {
     const existing = bulkPromisesRef.current.get(file.id);
     if (existing) return existing;
     const promise = new Promise<File>((resolve, reject) => {
-      const timeout = window.setTimeout(() => {
-        bulkReceiversRef.current.delete(file.id);
-        bulkRejectorsRef.current.delete(file.id);
-        bulkPromisesRef.current.delete(file.id);
-        expectedRequestsRef.current.delete(file.id);
-        reject(new Error(`Timed out while downloading ${file.name}.`));
-      }, 180_000);
       bulkRejectorsRef.current.set(file.id, (error) => {
-        window.clearTimeout(timeout);
+        const timeout = bulkTimeoutsRef.current.get(file.id);
+        if (timeout !== undefined) window.clearTimeout(timeout);
+        bulkTimeoutsRef.current.delete(file.id);
         bulkReceiversRef.current.delete(file.id);
         bulkRejectorsRef.current.delete(file.id);
         bulkPromisesRef.current.delete(file.id);
         reject(error);
       });
       bulkReceiversRef.current.set(file.id, (received) => {
-        window.clearTimeout(timeout);
+        const timeout = bulkTimeoutsRef.current.get(file.id);
+        if (timeout !== undefined) window.clearTimeout(timeout);
+        bulkTimeoutsRef.current.delete(file.id);
         bulkReceiversRef.current.delete(file.id);
         bulkRejectorsRef.current.delete(file.id);
         bulkPromisesRef.current.delete(file.id);
@@ -608,13 +661,16 @@ export default function DistributedBoardPage() {
     return promise;
   };
 
-  // One shared promise owns the complete receive operation for each file.
-  // Background replication, Download, and Download all all reuse it.
+  // Only one incoming transfer may write to a P2PSession at a time. Queue
+  // every file request until its verified receive and durable board save finish.
+  const receiveQueueRef = useRef<Promise<void>>(Promise.resolve());
+
   const ensureLocalFile = (file: BoardFileRecord): Promise<File> => {
     const existing = bulkPromisesRef.current.get(file.id);
     if (existing) return existing;
     const received = waitForBulkFile(file);
-    void (async () => {
+    const previous = receiveQueueRef.current;
+    const task = previous.catch(() => undefined).then(async () => {
       try {
         const boardId = boardIdRef.current;
         if (!boardId || !managerRef.current) throw new Error("The local drop is not connected.");
@@ -632,6 +688,14 @@ export default function DistributedBoardPage() {
           peer.id !== peerId && file.replicaPeerIds.includes(peer.id)
         );
         if (!source) throw new Error("No online peer currently has a verified copy of this file.");
+        // Arm the timeout only when this file reaches the head of the receive
+        // queue, not while it is waiting behind other large transfers.
+        const timeout = window.setTimeout(() => {
+          bulkTimeoutsRef.current.delete(file.id);
+          bulkRejectorsRef.current.get(file.id)?.(new Error(`Timed out while downloading ${file.name}.`));
+          expectedRequestsRef.current.delete(file.id);
+        }, 60 * 60_000);
+        bulkTimeoutsRef.current.set(file.id, timeout);
         const checkpoints = await listReceiveCheckpoints().catch(() => []);
         const checkpointExists = checkpoints.some((item) =>
           item.name === file.name && item.size === file.size && item.mimeType === file.mimeType
@@ -642,6 +706,9 @@ export default function DistributedBoardPage() {
           expectedRequestsRef.current.add(file.id);
           await managerRef.current.requestFile(source.id, source.name, file.id);
         }
+        // Keep the queue occupied until the incoming transfer has been verified
+        // and moved into durable shared-board storage by handleReceived().
+        await received;
       } catch (cause) {
         const failure = cause instanceof Error ? cause : new Error(`Could not receive ${file.name}.`);
         bulkRejectorsRef.current.get(file.id)?.(failure);
@@ -651,10 +718,11 @@ export default function DistributedBoardPage() {
         expectedRequestsRef.current.delete(file.id);
         throw failure;
       }
-    })().catch(() => undefined);
+    });
+    receiveQueueRef.current = task.then(() => undefined, () => undefined);
+    void task.catch(() => undefined);
     return received;
   };
-
   const replicateFileIfNeeded = async (file: BoardFileRecord) => {
     try {
       await ensureLocalFile(file);
@@ -664,14 +732,14 @@ export default function DistributedBoardPage() {
   };
 
   const downloadAll = async () => {
-    if (!files.length || downloadingAll) return;
+    if (!completedFiles.length || downloadingAll) return;
     setDownloadingAll(true);
     setError("");
     clientRef.current?.activity();
     const entries: Array<{ name: string; file: File }> = [];
     try {
-      for (let index = 0; index < files.length; index += 1) {
-        const item = files[index];
+      for (let index = 0; index < completedFiles.length; index += 1) {
+        const item = completedFiles[index];
         let local = await getStoredBoardFile(boardIdRef.current, item.id).catch(() => null);
         if (!local) {
           await ensureLocalFile(item);
@@ -692,7 +760,7 @@ export default function DistributedBoardPage() {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "Could not create the ZIP archive.");
     } finally {
-      for (const item of files) {
+      for (const item of completedFiles) {
         bulkReceiversRef.current.delete(item.id);
         bulkRejectorsRef.current.get(item.id)?.(new Error("Bulk download was cancelled."));
         bulkRejectorsRef.current.delete(item.id);
@@ -709,6 +777,7 @@ export default function DistributedBoardPage() {
   };
 
   const isConnected = connected;
+  const completedFiles = files.filter((file) => file.uploading !== true);
   return (
     <main className="mx-auto flex min-h-screen w-full max-w-5xl flex-col px-5 py-7 sm:px-8">
       <header className="flex items-center justify-between border-b border-white/10 pb-6">
@@ -749,7 +818,7 @@ export default function DistributedBoardPage() {
             <div className="rounded-2xl border border-dashed border-white/15 bg-white/[0.025] p-5" onDragOver={(event) => event.preventDefault()} onDrop={(event) => { event.preventDefault(); void uploadFiles(Array.from(event.dataTransfer.files)); }}>
               <div className="flex flex-wrap items-center justify-between gap-3"><div><h2 className="font-semibold">Shared drop</h2><p className="mt-1 text-xs text-slate-500">Anyone on this network can add, download, or remove files.</p></div>
                 <div className="flex flex-wrap items-center gap-2">
-                <button type="button" onClick={() => void downloadAll()} disabled={!files.length || downloadingAll} className="inline-flex items-center gap-2 rounded-xl border border-white/10 px-4 py-2.5 text-xs font-semibold text-slate-200 hover:bg-white/5 disabled:opacity-40">
+                <button type="button" onClick={() => void downloadAll()} disabled={!completedFiles.length || downloadingAll} className="inline-flex items-center gap-2 rounded-xl border border-white/10 px-4 py-2.5 text-xs font-semibold text-slate-200 hover:bg-white/5 disabled:opacity-40">
                   <Archive size={15} /> Download all
                 </button>
                 <label className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-lime-300 px-4 py-2.5 text-xs font-semibold text-slate-950">
@@ -759,9 +828,9 @@ export default function DistributedBoardPage() {
                 </div>
               </div>
               {uploadProgress && <p className="mt-3 flex items-center gap-2 text-xs text-lime-200"><LoaderCircle size={14} className="animate-spin" />{uploadProgress}</p>}
-              {files.length === 0 ? <div className="mt-5 rounded-xl border border-dashed border-white/10 p-8 text-center text-sm text-slate-500">Nothing here yet. Drop a file to share it with this network.</div> : (
+              {completedFiles.length === 0 ? <div className="mt-5 rounded-xl border border-dashed border-white/10 p-8 text-center text-sm text-slate-500">{files.some((file) => file.uploading) ? "A transfer is in progress. Completed files will appear here." : "Nothing here yet. Drop a file to share it with this network."}</div> : (
                 <div className="mt-4 divide-y divide-white/10">
-                  {files.map((file) => {
+                  {completedFiles.map((file) => {
                     const canDownload = file.replicaPeerIds.includes(peerId) || peers.some((peer) => file.replicaPeerIds.includes(peer.id));
                     return <div key={file.id} className="flex flex-col gap-3 py-4 sm:flex-row sm:items-center">
                       <div className="flex min-w-0 flex-1 items-center gap-3">

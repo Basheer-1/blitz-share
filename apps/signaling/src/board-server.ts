@@ -32,6 +32,7 @@ type FileRecord = {
   createdBy: string;
   version: number;
   replicas: Set<string>;
+  uploading: boolean;
 };
 
 type Tombstone = { fileId: string; version: number; deletedAt: number; deletedBy: string };
@@ -56,6 +57,8 @@ type Board = {
   generation: number;
   notepad: string;
   notepadRevision: number;
+  activeUploaderPeerId: string | null;
+  uploadQueue: string[];
 };
 type BoardClient = { boardId: string; peerId: string };
 
@@ -119,11 +122,24 @@ function isValidSignalPayload(type: "offer" | "answer" | "ice", payload: unknown
 function publicPeer(peer: BoardPeer) {
   return { id: peer.id, name: peer.name, joinedAt: peer.joinedAt, storageBytes: peer.storageBytes };
 }
+function grantNextUploader(board: Board) {
+  if (board.activeUploaderPeerId) return;
+  while (board.uploadQueue.length) {
+    const nextId = board.uploadQueue.shift()!;
+    const next = board.peers.get(nextId);
+    if (!next) continue;
+    board.activeUploaderPeerId = nextId;
+    send(next.socket, { type: "upload-lock-granted" });
+    break;
+  }
+  broadcast(board, { type: "upload-lock-state", activePeerId: board.activeUploaderPeerId, queue: [...board.uploadQueue] });
+}
+
 function publicFile(file: FileRecord) {
   return {
     id: file.id, name: file.name, size: file.size, mimeType: file.mimeType,
     sha256: file.sha256, createdAt: file.createdAt, createdBy: file.createdBy,
-    version: file.version, replicaPeerIds: [...file.replicas]
+    version: file.version, replicaPeerIds: [...file.replicas], uploading: file.uploading
   };
 }
 
@@ -144,7 +160,13 @@ export function attachBoardSignaling(server: WebSocketServer) {
       const peer = board.peers.get(client.peerId);
       if (peer?.socket === socket) {
         board.peers.delete(client.peerId);
-        for (const file of board.files.values()) file.replicas.delete(client.peerId);
+        for (const [fileId, file] of board.files) {
+          file.replicas.delete(client.peerId);
+          if (file.uploading && file.createdBy === client.peerId) board.files.delete(fileId);
+        }
+        board.uploadQueue = board.uploadQueue.filter((id) => id !== client.peerId);
+        if (board.activeUploaderPeerId === client.peerId) board.activeUploaderPeerId = null;
+        grantNextUploader(board);
         board.touchedAt = Date.now();
         if (board.dropMode && board.peers.size === 0) {
           // Start the retention window only after the final connected device leaves.
@@ -215,7 +237,7 @@ export function attachBoardSignaling(server: WebSocketServer) {
             id: boardId, tokenHash: digest, peers: new Map(), files: new Map(),
             tombstones: new Map(), version: 0, touchedAt: now,
             dropMode: data.dropMode === true, lastActivityAt: now, generation: 0,
-            notepad: "", notepadRevision: 0
+            notepad: "", notepadRevision: 0, activeUploaderPeerId: null, uploadQueue: []
           };
           boards.set(boardId, board);
         } else if (board.tokenHash !== digest) {
@@ -263,6 +285,7 @@ export function attachBoardSignaling(server: WebSocketServer) {
           generation: board.generation,
           notepad: board.notepad,
           notepadRevision: board.notepadRevision,
+          uploadLock: { activePeerId: board.activeUploaderPeerId, queue: [...board.uploadQueue] },
           dropEpoch: DROP_EPOCH
         });
         broadcast(board, { type: "peer-joined", peer: publicPeer(peer) }, peerId);
@@ -392,7 +415,7 @@ export function attachBoardSignaling(server: WebSocketServer) {
             createdAt: value.createdAt,
             createdBy: value.createdBy,
             version,
-            replicas: new Set()
+            replicas: new Set(), uploading: false
           };
           board.files.set(file.id, file);
           broadcast(board, { type: "file-added", file: publicFile(file) });
@@ -413,7 +436,8 @@ export function attachBoardSignaling(server: WebSocketServer) {
             return;
           }
           const value = item as Record<string, unknown>;
-          if (!hasOnlyKeys(value, ["fileId", "name", "size", "mimeType", "sha256"]) ||
+          if (!hasOnlyKeys(value, ["fileId", "name", "size", "mimeType", "sha256", "uploading"]) ||
+              (value.uploading !== undefined && typeof value.uploading !== "boolean") ||
               typeof value.fileId !== "string" || !FILE_ID_PATTERN.test(value.fileId) ||
               typeof value.name !== "string" || !value.name.trim() || value.name.length > 255 ||
               typeof value.size !== "number" || !Number.isSafeInteger(value.size) || value.size < 0 ||
@@ -433,6 +457,7 @@ export function attachBoardSignaling(server: WebSocketServer) {
               return;
             }
             existing.replicas.add(peer.id);
+            if (existing.createdBy === peer.id && value.uploading === false) existing.uploading = false;
             existing.version = ++board.version;
             broadcast(board, { type: "file-updated", file: publicFile(existing) });
             continue;
@@ -450,7 +475,7 @@ export function attachBoardSignaling(server: WebSocketServer) {
             createdAt: now,
             createdBy: peer.id,
             version: ++board.version,
-            replicas: new Set([peer.id])
+            replicas: new Set([peer.id]), uploading: value.uploading === true
           };
           board.files.set(file.id, file);
           broadcast(board, { type: "file-added", file: publicFile(file) });
@@ -488,11 +513,25 @@ export function attachBoardSignaling(server: WebSocketServer) {
         if (board.files.size >= MAX_FILES_PER_BOARD) { fail(socket, "Board catalogue is full", 1013); return; }
         const file: FileRecord = {
           id, name: name.trim(), size, mimeType, sha256: sha256.toLowerCase(),
-          createdAt: now, createdBy: peer.id, version: ++board.version, replicas: new Set([peer.id])
+          createdAt: now, createdBy: peer.id, version: ++board.version, replicas: new Set([peer.id]), uploading: false
         };
         board.files.set(id, file);
         const publicRecord = publicFile(file);
         broadcast(board, { type: "file-added", file: publicRecord });
+        return;
+      }
+
+      if (data.type === "replica-failed") {
+        if (!board.dropMode || !hasOnlyKeys(data, ["type", "fileId"]) ||
+            typeof data.fileId !== "string" || !FILE_ID_PATTERN.test(data.fileId)) {
+          fail(socket, "Invalid replica failure report");
+          return;
+        }
+        const file = board.files.get(data.fileId);
+        if (file && file.createdBy !== peer.id) {
+          const owner = board.peers.get(file.createdBy);
+          if (owner) send(owner.socket, { type: "replica-failed", fileId: file.id, peerId: peer.id });
+        }
         return;
       }
 
@@ -517,12 +556,49 @@ export function attachBoardSignaling(server: WebSocketServer) {
           const file = board.files.get(value.fileId);
           if (!file) continue;
           const hadReplica = file.replicas.has(peer.id);
-          if (value.available) file.replicas.add(peer.id);
-          else file.replicas.delete(peer.id);
-          if (hadReplica !== value.available) {
+          const wasUploading = file.uploading;
+          if (value.available) {
+            file.replicas.add(peer.id);
+            if (file.createdBy !== peer.id) file.uploading = false;
+          } else {
+            file.replicas.delete(peer.id);
+          }
+          if (hadReplica !== value.available || wasUploading !== file.uploading) {
             file.version = ++board.version;
             broadcast(board, { type: "file-updated", file: publicFile(file) });
           }
+        }
+        return;
+      }
+
+      if (data.type === "upload-lock-request") {
+        if (!board.dropMode || !hasOnlyKeys(data, ["type"])) { fail(socket, "Invalid upload lock request"); return; }
+        if (board.activeUploaderPeerId === peer.id) { send(socket, { type: "upload-lock-granted" }); return; }
+        if (!board.uploadQueue.includes(peer.id)) board.uploadQueue.push(peer.id);
+        grantNextUploader(board);
+        send(socket, { type: "upload-lock-state", activePeerId: board.activeUploaderPeerId, queue: [...board.uploadQueue] });
+        return;
+      }
+      if (data.type === "upload-lock-release") {
+        if (!board.dropMode || !hasOnlyKeys(data, ["type"])) { fail(socket, "Invalid upload lock release"); return; }
+        if (board.activeUploaderPeerId === peer.id) board.activeUploaderPeerId = null;
+        board.uploadQueue = board.uploadQueue.filter((id) => id !== peer.id);
+        grantNextUploader(board);
+        return;
+      }
+
+      if (data.type === "cancel-upload") {
+        if (!board.dropMode || !hasOnlyKeys(data, ["type", "fileId"]) ||
+            typeof data.fileId !== "string" || !FILE_ID_PATTERN.test(data.fileId)) {
+          fail(socket, "Invalid upload cancellation");
+          return;
+        }
+        const pending = board.files.get(data.fileId);
+        // Only the original uploader may cancel a still-pending upload. If a
+        // receiver has already committed a replica, preserve that completed file.
+        if (pending?.createdBy === peer.id && pending.uploading) {
+          board.files.delete(data.fileId);
+          broadcast(board, { type: "catalogue-snapshot", files: [...board.files.values()].map(publicFile) });
         }
         return;
       }
@@ -534,8 +610,13 @@ export function attachBoardSignaling(server: WebSocketServer) {
         if (board.tombstones.has(fileId)) { send(socket, { type: "replica-rejected", fileId, reason: "deleted" }); return; }
         const file = board.files.get(fileId);
         if (!file) { send(socket, { type: "replica-rejected", fileId, reason: "unknown-file" }); return; }
-        if (data.type === "replica-ready") file.replicas.add(peer.id);
-        else file.replicas.delete(peer.id);
+        if (data.type === "replica-ready") {
+          file.replicas.add(peer.id);
+          // A remote replica is proof that the streamed transfer finished and
+          // the receiver committed a durable copy. The source's own local save
+          // is not enough to expose a live-stream upload in the shared drop.
+          if (file.createdBy !== peer.id) file.uploading = false;
+        } else file.replicas.delete(peer.id);
         file.version = ++board.version;
         broadcast(board, { type: "file-updated", file: publicFile(file) });
         return;

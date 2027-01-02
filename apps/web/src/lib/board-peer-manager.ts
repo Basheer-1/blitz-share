@@ -61,7 +61,12 @@ export class BoardPeerManager {
     if (!UUID_PATTERN.test(peerId) || peerId === this.localPeerId) throw new Error("Invalid peer identifier.");
     this.names.set(peerId, peerName);
     const existing = this.sessions.get(peerId);
-    if (existing) return existing;
+    if (existing && !existing.isFailed()) return existing;
+    if (existing) {
+      existing.close();
+      this.sessions.delete(peerId);
+      this.initiated.delete(peerId);
+    }
 
     const pending = this.sessionPromises.get(peerId);
     if (pending) return pending;

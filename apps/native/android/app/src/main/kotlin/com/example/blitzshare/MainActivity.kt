@@ -274,6 +274,9 @@ class MainActivity : FlutterActivity() {
         }
         val config = WifiP2pConfig().apply {
             deviceAddress = address
+            // Prefer the selected peer as group owner so it can accept other
+            // nearby clients in the same Wi-Fi Direct group.
+            groupOwnerIntent = 0
             wps.setup = WpsInfo.PBC
         }
         try {

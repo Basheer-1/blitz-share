@@ -1,4 +1,4 @@
-package com.blitzshare
+package com.example.blitzshare
 
 import org.json.JSONObject
 import java.io.File

@@ -177,7 +177,10 @@ class _NearbyPageState extends State<NearbyPage> {
         _status = 'Encrypted link ready with $peerName · first-contact identity verification pending';
       });
     } else if (type == 'appSessionFailed') {
-      setState(() => _status = 'Wi-Fi Direct connected, but no compatible BlitzShare session: ${event['message'] ?? 'handshake failed'}');
+      setState(() {
+        _sessionReady = false;
+        _status = 'Wi-Fi Direct connected, but no compatible BlitzShare session: ${event['message'] ?? 'handshake failed'}';
+      });
     } else if (type == 'wifiDisconnected') {
       setState(() {
         _sessionReady = false;
@@ -248,7 +251,7 @@ class _NearbyPageState extends State<NearbyPage> {
       barrierDismissible: false,
       builder: (dialogContext) => AlertDialog(
         title: const Text('Incoming file'),
-        content: Text('$name\\n${_formatBytes(size)}\\n\\nAccept this file from the nearby BlitzShare device?'),
+        content: Text('$name\n${_formatBytes(size)}\n\nAccept this file from the nearby BlitzShare device?'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(dialogContext, false), child: const Text('Reject')),
           FilledButton(onPressed: () => Navigator.pop(dialogContext, true), child: const Text('Accept')),

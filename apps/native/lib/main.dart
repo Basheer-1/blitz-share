@@ -123,15 +123,21 @@ class _NearbyPageState extends State<NearbyPage> {
 
   Future<bool> _requestPermissions() async {
     final sdk = await _methods.invokeMethod<int>('getAndroidSdk') ?? 0;
-    if (sdk < 31) {
-      final status = await Permission.locationWhenInUse.request();
-      return status.isGranted;
+    final requested = <Permission>[];
+    if (sdk >= 31) {
+      requested.addAll([
+        Permission.bluetoothScan,
+        Permission.bluetoothAdvertise,
+        Permission.bluetoothConnect,
+      ]);
     }
-    final requested = <Permission>[
-      Permission.bluetoothScan,
-      Permission.bluetoothAdvertise,
-      Permission.bluetoothConnect,
-    ];
+    if (sdk >= 33) {
+      requested.add(Permission.nearbyWifiDevices);
+    } else {
+      // Android Wi-Fi Direct peer discovery requires location permission
+      // on releases before NEARBY_WIFI_DEVICES was introduced.
+      requested.add(Permission.locationWhenInUse);
+    }
     final statuses = await requested.request();
     return statuses.values.every((status) => status.isGranted);
   }

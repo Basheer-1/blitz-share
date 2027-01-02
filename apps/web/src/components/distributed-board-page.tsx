@@ -534,7 +534,6 @@ export default function DistributedBoardPage() {
     setUploading(true);
     setError("");
     let activityTimer: number | null = null;
-    let lockAcquired = false;
     const preparedFileIds: string[] = [];
     const storedFileIds = new Set<string>();
     try {
@@ -547,9 +546,10 @@ export default function DistributedBoardPage() {
         throw new Error("Could not reconnect to the local drop. Please try uploading again.");
       }
 
-      setUploadProgress("Waiting for your turn in the shared upload queue…");
-      await client.acquireUploadLock();
-      lockAcquired = true;
+      // Each upload has a unique file ID and independent OPFS destination.
+      // Do not serialize unrelated devices behind one global lock: a mobile
+      // browser suspended in its file picker can otherwise stall every uploader.
+      setUploadProgress("Preparing upload…");
       client.activity();
       activityTimer = window.setInterval(() => {
         try { client.activity(); } catch { /* The socket may close while the file is being stored. */ }
@@ -595,9 +595,6 @@ export default function DistributedBoardPage() {
           managerRef.current?.forgetSourceFile(fileId);
           try { clientRef.current?.withdrawReplica(fileId); } catch { /* Best-effort cleanup after a failed upload. */ }
         }
-      }
-      if (lockAcquired) {
-        try { clientRef.current?.releaseUploadLock(); } catch { /* Connection may have closed. */ }
       }
       if (activityTimer !== null) window.clearInterval(activityTimer);
       setUploading(false);

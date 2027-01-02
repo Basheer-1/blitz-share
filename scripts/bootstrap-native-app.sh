@@ -1,0 +1,39 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+APP="$ROOT/apps/native"
+cd "$APP"
+
+if [[ -f android/gradlew || -d windows || -d linux ]]; then
+  echo "Native platform scaffold already exists; leaving it untouched."
+  exit 0
+fi
+
+TMP="$(mktemp -d)"
+cleanup() { rm -rf "$TMP"; }
+trap cleanup EXIT
+
+mkdir -p "$TMP/lib" "$TMP/test" "$TMP/android/app/src/main/kotlin/com/example/blitzshare"
+cp pubspec.yaml "$TMP/pubspec.yaml"
+cp analysis_options.yaml "$TMP/analysis_options.yaml"
+cp README.md "$TMP/README.md"
+cp lib/main.dart "$TMP/lib/main.dart"
+cp test/widget_test.dart "$TMP/test/widget_test.dart"
+cp android/app/src/main/AndroidManifest.xml "$TMP/android/AndroidManifest.xml"
+cp android/app/src/main/kotlin/com/example/blitzshare/MainActivity.kt "$TMP/android/MainActivity.kt"
+
+rm -rf android
+flutter create --platforms=android,windows,linux --project-name blitzshare --org com.example .
+
+cp "$TMP/pubspec.yaml" pubspec.yaml
+cp "$TMP/analysis_options.yaml" analysis_options.yaml
+cp "$TMP/README.md" README.md
+cp "$TMP/lib/main.dart" lib/main.dart
+cp "$TMP/test/widget_test.dart" test/widget_test.dart
+cp "$TMP/android/AndroidManifest.xml" android/app/src/main/AndroidManifest.xml
+mkdir -p android/app/src/main/kotlin/com/example/blitzshare
+cp "$TMP/android/MainActivity.kt" android/app/src/main/kotlin/com/example/blitzshare/MainActivity.kt
+
+flutter pub get
+echo "Android, Windows, and Linux Flutter platform projects are ready."

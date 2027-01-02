@@ -50,7 +50,7 @@ class MainActivity : FlutterActivity() {
         private val SERVICE_UUID: UUID = UUID.fromString("b17a5a11-2b51-4a55-9f44-6c69747a7368")
         private const val PEER_TIMEOUT_MS = 10_000L
         private const val APP_SESSION_PORT = 42621
-        private const val APP_PROTOCOL = "blitzshare/1"
+        private const val APP_PROTOCOL = "blitzshare/2"
     }
 
     private val handler = Handler(Looper.getMainLooper())
@@ -344,7 +344,9 @@ class MainActivity : FlutterActivity() {
                     "protocol" to APP_PROTOCOL,
                     "encrypted" to true,
                     "identityVerified" to true,
-                    "firstContact" to established.firstContact
+                    "firstContact" to established.firstContact,
+                    "selectedTransport" to established.selectedTransport,
+                    "nativeCoreVersion" to NativeCore.version()
                 ))
                 candidate = null
             } catch (error: Exception) {

@@ -6,7 +6,7 @@ This app is separate from the existing browser application in `apps/web`. Offlin
 
 ## Bootstrap platform projects
 
-The Flutter/Dart application source and custom Android BLE adapter are tracked. Generated Flutter platform projects are created locally with:
+The Flutter/Dart application source and custom Android BLE + Wi-Fi Direct discovery adapter are tracked. Generated Flutter platform projects are created locally with:
 
 ```sh
 bash ../../scripts/bootstrap-native-app.sh
@@ -18,12 +18,14 @@ Run the bootstrap script from the repository checkout. It generates Android, Win
 ## Current implementation status
 
 - Flutter Nearby Devices screen and Android BLE scan/advertise adapter are implemented.
-- Android peers advertising the BlitzShare service UUID can be listed with their device name and signal strength.
-- Balanced BLE scan/advertising settings and 10-second peer expiry are implemented.
-- Android runtime permissions are requested based on the Android SDK version.
+- Android peers advertising the BlitzShare BLE service can be listed with name and signal strength.
+- Android Wi-Fi Direct peer discovery is wired through WifiP2pManager; discovered P2P peers are listed separately and can be selected to initiate group negotiation.
+- Wi-Fi Direct connection-state events and group-owner address are surfaced to Flutter.
+- Balanced BLE scan/advertising settings and 10-second BLE peer expiry are implemented.
+- Runtime permissions distinguish Android 12+ Bluetooth, Android 13+ Nearby Wi-Fi, and pre-Android-13 location requirements.
 - Windows and Linux adapters are not implemented yet.
-- Background service, Wi-Fi Direct negotiation, secure session, file transfer, resume, and Quick Share interoperability are not implemented yet.
+- Background service, authenticated application session, TCP data channel, receiver approval, file transfer, resume, and Quick Share interoperability are not implemented yet.
 
-BLE discovery is not a bulk file-transfer transport and does not guarantee that Wi-Fi Direct is available. No hotspot or internet relay fallback is implemented.
+BLE discovery is not a bulk file-transfer transport. Wi-Fi Direct group formation is only a network link; it does not yet establish a BlitzShare application session or transfer files. Generic Wi-Fi Direct peers are not assumed to be BlitzShare-compatible. No hotspot or internet relay fallback is implemented.
 
 See [Native App Architecture](../../docs/NATIVE-APP-ARCHITECTURE.md).

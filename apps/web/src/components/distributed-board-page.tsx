@@ -455,11 +455,10 @@ export default function DistributedBoardPage() {
     setUploading(true);
     setError("");
     let activityTimer: number | null = null;
+    let lockAcquired = false;
     const preparedFileIds: string[] = [];
     const storedFileIds = new Set<string>();
     try {
-      // Check the actual server-side session. Keep a healthy socket; reconnect only
-      // if its heartbeat is not acknowledged (common after mobile picker suspension).
       const previousClient = clientRef.current;
       const alive = previousClient ? await previousClient.verifyConnection() : false;
       if (!alive) await connect(Boolean(previousClient));
@@ -469,36 +468,48 @@ export default function DistributedBoardPage() {
         throw new Error("Could not reconnect to the local drop. Please try uploading again.");
       }
 
+      setUploadProgress("Waiting for your turn in the shared upload queue…");
+      await client.acquireUploadLock();
+      lockAcquired = true;
       client.activity();
       activityTimer = window.setInterval(() => {
         try { client.activity(); } catch { /* The socket may close while the file is being stored. */ }
       }, 60_000);
 
       const batch = Array.from(selected);
-      const preparedFiles = [];
+      const hasReceivers = peersRef.current.some((peer) => peer.id !== peerId);
       for (let index = 0; index < batch.length; index += 1) {
         const file = batch[index];
         setUploadProgress(`Preparing ${index + 1}/${batch.length}: ${file.name}`);
         const prepared = await prepareBoardFile(boardId, file);
-        preparedFiles.push(prepared);
         preparedFileIds.push(prepared.id);
         managerRef.current?.registerSourceFile(prepared.id, file);
-        // Publish as soon as the verified manifest exists. Peers can request
-        // the original File immediately while this device persists its replica.
-        client.publishFiles([prepared]);
-      }
 
-      // Persist this device's own replica concurrently with peer-to-peer sends.
-      for (let index = 0; index < batch.length; index += 1) {
-        const file = batch[index];
-        const prepared = preparedFiles[index];
         try {
-          setUploadProgress(`Saving locally ${index + 1}/${batch.length}: ${file.name}`);
+          if (hasReceivers) {
+            // Publish a hidden, temporary catalogue entry so connected peers can
+            // request the original File and stream it while the sender persists
+            // its own durable copy.
+            client.publishFiles([prepared], true);
+          }
+          setUploadProgress(`Saving ${index + 1}/${batch.length}: ${file.name}`);
           await storeBoardFile(boardId, file, prepared.id, prepared);
           storedFileIds.add(prepared.id);
+          if (hasReceivers) {
+            // Mark visible only after the sender has a verified durable replica.
+            client.publishFiles([prepared], false);
+          } else {
+            // No receiver is connected: store first, then add the completed file.
+            client.publishFiles([prepared], false);
+          }
         } catch (cause) {
+          if (hasReceivers) {
+            try { client.removeFile(prepared.id); } catch { /* The connection may already be gone. */ }
+          }
           client.withdrawReplica(prepared.id);
           throw cause;
+        } finally {
+          managerRef.current?.forgetSourceFile(prepared.id);
         }
       }
       setUploadProgress(`Added ${storedFileIds.size} file(s) to the drop.`);
@@ -509,14 +520,16 @@ export default function DistributedBoardPage() {
       for (const fileId of preparedFileIds) {
         managerRef.current?.forgetSourceFile(fileId);
         if (!storedFileIds.has(fileId)) {
-          try { clientRef.current?.withdrawReplica(fileId); } catch { /* Best-effort cleanup after a failed publish or save. */ }
+          try { clientRef.current?.withdrawReplica(fileId); } catch { /* Best-effort cleanup after a failed upload. */ }
         }
+      }
+      if (lockAcquired) {
+        try { clientRef.current?.releaseUploadLock(); } catch { /* Connection may have closed. */ }
       }
       if (activityTimer !== null) window.clearInterval(activityTimer);
       setUploading(false);
     }
   };
-
   const copyNote = async () => {
     try {
       await navigator.clipboard.writeText(noteText);

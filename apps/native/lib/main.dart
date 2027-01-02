@@ -234,11 +234,11 @@ class _NearbyPageState extends State<NearbyPage> {
 
   Future<void> _pickAndSendFiles() async {
     if (!_sessionReady || _sending || _receiving) return;
-    final selection = await FilePicker.platform.pickFiles(allowMultiple: true);
-    if (selection == null || selection.files.isEmpty) return;
+    final files = await FilePicker.pickFiles();
+    if (files.isEmpty) return;
     setState(() { _sending = true; _transferProgress = 0; _status = 'Preparing selected files…'; });
     try {
-      for (final file in selection.files) {
+      for (final file in files) {
         final path = file.path;
         if (path == null) throw Exception('Could not access ${file.name}');
         setState(() { _transferProgress = 0; _status = 'Sending ${file.name}…'; });

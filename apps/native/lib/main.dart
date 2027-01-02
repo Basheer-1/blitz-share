@@ -250,6 +250,9 @@ class _NearbyPageState extends State<NearbyPage> {
     } else if (type == 'expired') {
       final id = event['id'] as String?;
       if (id != null) setState(() => _peers.remove(id));
+    } else if (type == 'wifiPeerExpired') {
+      final id = event['id'] as String?;
+      if (id != null) setState(() => _wifiPeers.remove(id));
     } else if (type == 'status') {
       setState(() => _status = event['message'] as String? ?? _status);
     }

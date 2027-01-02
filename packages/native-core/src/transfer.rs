@@ -205,6 +205,25 @@ mod tests {
     }
 
     #[test]
+    fn scheduler_can_clear_unstarted_batch_items_without_aborting_active_transfer() {
+        let mut scheduler = TransferScheduler::new(1);
+        let job = |id: &str| ScheduledTransfer {
+            request_id: id.into(),
+            peer: DeviceId("peer-1".into()),
+            file_name: format!("{id}.bin"),
+            file_size: 42,
+            status: TransferStatus::Queued,
+        };
+        assert!(scheduler.enqueue(job("active")));
+        assert!(scheduler.enqueue(job("pending")));
+        assert_eq!(scheduler.start_next().unwrap().request_id, "active");
+        assert_eq!(scheduler.clear_pending(), 1);
+        assert_eq!(scheduler.active_count(), 1);
+        assert!(scheduler.finish("active", false));
+        assert!(scheduler.start_next().is_none());
+    }
+
+    #[test]
     fn scheduler_rejects_duplicate_request_ids() {
         let mut scheduler = TransferScheduler::default();
         let job = ScheduledTransfer {

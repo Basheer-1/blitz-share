@@ -49,6 +49,7 @@ export class BoardPeerManager {
     onProgress: (peerId: string, progress: TransferProgress | null) => void;
     onResumeOffers?: (peerId: string, offers: ResumeOffer[]) => void;
     onReceived: (peerId: string, file: ReceivedFile) => void | Promise<void>;
+    onFileUnavailable?: (peerId: string, fileId: string, reason: string) => void;
     onIncomingOffer: (peerId: string, offer: IncomingFileOffer) => Promise<boolean>;
     onError: (message: string) => void;
   }) {}
@@ -78,6 +79,14 @@ export class BoardPeerManager {
       onReceived: (file) => this.options.onReceived(peerId, file),
       onIncomingOffer: (offer) => this.options.onIncomingOffer(peerId, offer),
       onControlMessage: async (message) => {
+        if (message.type === "file-unavailable" && typeof message.fileId === "string" && UUID_PATTERN.test(message.fileId)) {
+          this.options.onFileUnavailable?.(
+            peerId,
+            message.fileId,
+            typeof message.reason === "string" ? message.reason : "The peer no longer has a verified copy."
+          );
+          return;
+        }
         if (message.type !== "file-request" || typeof message.fileId !== "string" || !UUID_PATTERN.test(message.fileId)) {
           this.options.onError("Received an invalid shared-file request.");
           return;

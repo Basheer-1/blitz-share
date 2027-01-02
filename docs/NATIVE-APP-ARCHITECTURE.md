@@ -61,11 +61,11 @@ This is policy logic only; it does not create an OS-level Wi-Fi Direct or Wi-Fi 
 
 ## Current Android discovery and Wi-Fi Direct slice
 
-The Android adapter advertises and scans for the versioned BlitzShare BLE service UUID using balanced BLE modes. It also uses Android WifiP2pManager to discover Wi-Fi Direct peers, reports peer names/status to Flutter, and lets the user initiate a Wi-Fi Direct connection to a selected P2P peer. Connection-state broadcasts are surfaced to Flutter with group-owner information. BLE peers expire after ten seconds without an update.
+The Android adapter advertises and scans for the versioned BlitzShare BLE service UUID using balanced BLE modes. It also uses Android WifiP2pManager to discover Wi-Fi Direct peers, reports peer names/status to Flutter, and lets the user initiate a Wi-Fi Direct connection to a selected P2P peer. Connection-state broadcasts are surfaced to Flutter with group-owner information. After group formation, the group owner opens a temporary TCP listener and the other peer connects to it; both exchange a versioned BlitzShare hello message. This identifies whether the remote endpoint speaks the current BlitzShare app protocol, but is not an authenticated or encrypted session. BLE peers expire after ten seconds without an update.
 
 The Android manifest declares BLE and Wi-Fi Direct capabilities and API-appropriate nearby-device permissions. Runtime permission requests distinguish Android 12+ Bluetooth permissions, Android 13+ NEARBY_WIFI_DEVICES, and location permission required for pre-Android-13 Wi-Fi Direct discovery.
 
-This is still a foreground Activity-scoped prototype. It does not yet implement a foreground service, screen-lock/background guarantees, authenticated peer identity, secure session establishment, TCP listener/client, receiver approval, or file transfer. A generic Wi-Fi Direct peer is not assumed to run BlitzShare; the UI labels its app compatibility as unverified. Successful Wi-Fi Direct group formation is only a link-layer connection, not proof that an application data session is ready.
+This is still a foreground Activity-scoped prototype. It does not yet implement a foreground service, screen-lock/background guarantees, authenticated peer identity, cryptographic key exchange, encrypted session, receiver approval, or file transfer. The TCP hello is plaintext capability negotiation only; no file payload is sent over it. A generic Wi-Fi Direct peer is not assumed to run BlitzShare; the UI labels its app compatibility as unverified. Successful Wi-Fi Direct group formation is only a link-layer connection, not proof that an application data session is ready.
 
 ## Quick Share interoperability
 

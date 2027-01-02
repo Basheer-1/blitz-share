@@ -58,6 +58,20 @@ class NearbyPeer {
       );
 }
 
+class ConnectedPeer {
+  const ConnectedPeer({
+    required this.id,
+    required this.name,
+    required this.fingerprint,
+    required this.firstContact,
+  });
+
+  final String id;
+  final String name;
+  final String fingerprint;
+  final bool firstContact;
+}
+
 class NearbyPage extends StatefulWidget {
   const NearbyPage({super.key});
 
@@ -72,6 +86,8 @@ class _NearbyPageState extends State<NearbyPage> {
   StreamSubscription<Object?>? _subscription;
   final Map<String, NearbyPeer> _peers = {};
   final Map<String, NearbyPeer> _wifiPeers = {};
+  final Map<String, ConnectedPeer> _connectedPeers = {};
+  String? _selectedPeerId;
   String _status = 'Starting nearby discovery…';
   bool _starting = false;
   bool _sessionReady = false;
@@ -189,15 +205,23 @@ class _NearbyPageState extends State<NearbyPage> {
     } else if (type == 'appSessionWaiting') {
       setState(() => _status = 'Wi-Fi Direct ready · waiting for BlitzShare peer');
     } else if (type == 'appSessionReady') {
+      final peerId = event['peerDeviceId'] as String?;
       final peerName = event['peerName'] as String? ?? 'Nearby device';
       final firstContact = event['firstContact'] == true;
       final fingerprint = event['peerFingerprint'] as String? ?? '';
-      setState(() {
-        _sessionReady = true;
-        _status = firstContact
-            ? 'Encrypted link with $peerName · new identity saved on first contact. First-contact MITM is not detectable.'
-            : 'Encrypted link with trusted device $peerName';
-      });
+      if (peerId != null) {
+        setState(() {
+          _connectedPeers[peerId] = ConnectedPeer(
+            id: peerId,
+            name: peerName,
+            fingerprint: fingerprint,
+            firstContact: firstContact,
+          );
+          _selectedPeerId ??= peerId;
+          _sessionReady = _connectedPeers.isNotEmpty;
+          _status = 'Secure link with ${_connectedPeers.length} device(s)';
+        });
+      }
       if (firstContact && mounted) {
         unawaited(showDialog<void>(
           context: context,
@@ -219,11 +243,25 @@ class _NearbyPageState extends State<NearbyPage> {
       }
     } else if (type == 'appSessionFailed') {
       setState(() {
-        _sessionReady = false;
-        _status = 'Wi-Fi Direct connected, but no compatible BlitzShare session: ${event['message'] ?? 'handshake failed'}';
+        _sessionReady = _connectedPeers.isNotEmpty;
+        _status = 'Nearby session failed: ${event['message'] ?? 'handshake failed'}';
       });
+    } else if (type == 'peerSessionClosed') {
+      final peerId = event['peerDeviceId'] as String?;
+      if (peerId != null) {
+        setState(() {
+          _connectedPeers.remove(peerId);
+          if (_selectedPeerId == peerId) {
+            _selectedPeerId = _connectedPeers.keys.firstOrNull;
+          }
+          _sessionReady = _connectedPeers.isNotEmpty;
+          _status = '${event['peerName'] ?? 'Nearby device'} disconnected';
+        });
+      }
     } else if (type == 'wifiDisconnected') {
       setState(() {
+        _connectedPeers.clear();
+        _selectedPeerId = null;
         _sessionReady = false;
         _receiving = false;
         _status = 'Wi-Fi Direct connection ended';
@@ -259,7 +297,8 @@ class _NearbyPageState extends State<NearbyPage> {
   }
 
   Future<void> _pickAndSendFiles() async {
-    if (!_sessionReady || _sending || _receiving) return;
+    final peerId = _selectedPeerId;
+    if (!_sessionReady || peerId == null || _sending || _receiving) return;
     final files = await FilePicker.pickFiles();
     if (files.isEmpty) return;
     setState(() { _sending = true; _transferProgress = 0; _status = 'Preparing selected files…'; });
@@ -268,7 +307,7 @@ class _NearbyPageState extends State<NearbyPage> {
       if (paths.length != files.length) {
         throw Exception('One or more selected files could not be accessed');
       }
-      await _methods.invokeMethod<String>('sendFiles', {'paths': paths});
+      await _methods.invokeMethod<String>('sendFiles', {'paths': paths, 'peerId': peerId});
     } on PlatformException catch (error) {
       if (mounted) setState(() => _status = error.message ?? error.code);
     } catch (error) {
@@ -279,9 +318,10 @@ class _NearbyPageState extends State<NearbyPage> {
   }
 
   Future<void> _startReceiving() async {
-    if (!_sessionReady || _sending || _receiving) return;
+    final peerId = _selectedPeerId;
+    if (!_sessionReady || peerId == null || _sending || _receiving) return;
     try {
-      final message = await _methods.invokeMethod<String>('startReceiving');
+      final message = await _methods.invokeMethod<String>('startReceiving', {'peerId': peerId});
       if (mounted) setState(() { _receiving = true; _transferProgress = null; _status = message ?? 'Waiting for incoming files…'; });
     } on PlatformException catch (error) {
       if (mounted) setState(() => _status = error.message ?? error.code);
@@ -328,6 +368,8 @@ class _NearbyPageState extends State<NearbyPage> {
       if (mounted) {
         setState(() {
           _sessionReady = false;
+          _connectedPeers.clear();
+          _selectedPeerId = null;
           _receiving = false;
           _sending = false;
           _transferProgress = null;
@@ -437,6 +479,8 @@ class _NearbyPageState extends State<NearbyPage> {
                                       ? 'Wi-Fi Direct peer · BlitzShare support not verified'
                                       : 'BlitzShare · Signal ${peer.rssi} dBm'),
                                   trailing: const Icon(Icons.near_me_outlined),
+                                  selected: _connectedPeers.containsKey(peer.id) &&
+                                      _selectedPeerId == peer.id,
                                   onTap: _wifiPeers.containsKey(peer.id)
                                       ? () => _connectWifiDirectPeer(peer.id)
                                       : null,

@@ -1,4 +1,5 @@
 use crate::discovery::DeviceId;
+use std::collections::{HashSet, VecDeque};
 
 /// Direction of a transfer relative to this device.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -51,6 +52,94 @@ impl IncomingRequest {
     }
 }
 
+
+/// A queued outgoing transfer. The platform adapter owns the file handle;
+/// Rust owns ordering and the bounded active-transfer lifecycle.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ScheduledTransfer {
+    pub request_id: String,
+    pub peer: DeviceId,
+    pub file_name: String,
+    pub file_size: u64,
+    pub status: TransferStatus,
+}
+
+/// FIFO scheduler shared by platform adapters. The Android v1 policy uses a
+/// single active slot; the limit is explicit so later multi-peer work can
+/// increase it without changing transfer state semantics.
+#[derive(Debug)]
+pub struct TransferScheduler {
+    pending: VecDeque<ScheduledTransfer>,
+    active: Vec<ScheduledTransfer>,
+    known_ids: HashSet<String>,
+    max_active: usize,
+}
+
+impl TransferScheduler {
+    pub fn new(max_active: usize) -> Self {
+        Self {
+            pending: VecDeque::new(),
+            active: Vec::new(),
+            known_ids: HashSet::new(),
+            max_active: max_active.max(1),
+        }
+    }
+
+    pub fn enqueue(&mut self, mut transfer: ScheduledTransfer) -> bool {
+        if transfer.request_id.is_empty() || !self.known_ids.insert(transfer.request_id.clone()) {
+            return false;
+        }
+        transfer.status = TransferStatus::Queued;
+        self.pending.push_back(transfer);
+        true
+    }
+
+    pub fn start_next(&mut self) -> Option<ScheduledTransfer> {
+        if self.active.len() >= self.max_active {
+            return None;
+        }
+        let mut transfer = self.pending.pop_front()?;
+        transfer.status = TransferStatus::Connecting;
+        self.active.push(transfer.clone());
+        Some(transfer)
+    }
+
+    pub fn mark_transferring(&mut self, request_id: &str) -> bool {
+        if let Some(transfer) = self.active.iter_mut().find(|item| item.request_id == request_id) {
+            transfer.status = TransferStatus::Transferring;
+            return true;
+        }
+        false
+    }
+
+    pub fn finish(&mut self, request_id: &str, success: bool) -> bool {
+        let Some(index) = self.active.iter().position(|item| item.request_id == request_id) else {
+            return false;
+        };
+        let mut transfer = self.active.remove(index);
+        transfer.status = if success {
+            TransferStatus::Completed
+        } else {
+            TransferStatus::Failed
+        };
+        true
+    }
+
+    pub fn pending_count(&self) -> usize {
+        self.pending.len()
+    }
+
+    pub fn active_count(&self) -> usize {
+        self.active.len()
+    }
+}
+
+impl Default for TransferScheduler {
+    fn default() -> Self {
+        Self::new(1)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -66,4 +155,38 @@ mod tests {
         );
         assert_eq!(request.status, TransferStatus::AwaitingApproval);
     }
+
+    #[test]
+    fn scheduler_is_fifo_and_enforces_active_limit() {
+        let mut scheduler = TransferScheduler::new(1);
+        let job = |id: &str| ScheduledTransfer {
+            request_id: id.into(),
+            peer: DeviceId("peer-1".into()),
+            file_name: format!("{id}.bin"),
+            file_size: 42,
+            status: TransferStatus::Queued,
+        };
+        assert!(scheduler.enqueue(job("first")));
+        assert!(scheduler.enqueue(job("second")));
+        assert_eq!(scheduler.start_next().unwrap().request_id, "first");
+        assert_eq!(scheduler.active_count(), 1);
+        assert!(scheduler.start_next().is_none());
+        assert!(scheduler.finish("first", true));
+        assert_eq!(scheduler.start_next().unwrap().request_id, "second");
+    }
+
+    #[test]
+    fn scheduler_rejects_duplicate_request_ids() {
+        let mut scheduler = TransferScheduler::default();
+        let job = ScheduledTransfer {
+            request_id: "same-id".into(),
+            peer: DeviceId("peer-1".into()),
+            file_name: "file.bin".into(),
+            file_size: 1,
+            status: TransferStatus::Queued,
+        };
+        assert!(scheduler.enqueue(job.clone()));
+        assert!(!scheduler.enqueue(job));
+    }
+
 }

@@ -123,6 +123,8 @@ class MainActivity : FlutterActivity() {
             .build()
         val advertiseData = AdvertiseData.Builder()
             .addServiceUuid(ParcelUuid(SERVICE_UUID))
+            .build()
+        val scanResponse = AdvertiseData.Builder()
             .setIncludeDeviceName(true)
             .build()
 
@@ -138,7 +140,12 @@ class MainActivity : FlutterActivity() {
 
         advertiseCallback = callback
         try {
-            bleAdvertiser.startAdvertising(advertiseSettings, advertiseData, callback)
+            bleAdvertiser.startAdvertising(
+                advertiseSettings,
+                advertiseData,
+                scanResponse,
+                callback
+            )
         } catch (security: SecurityException) {
             bleScanner.stopScan(scanCallback)
             result.error("BLUETOOTH_PERMISSION", "Bluetooth advertise permission is missing", null)

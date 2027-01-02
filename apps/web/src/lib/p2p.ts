@@ -715,7 +715,7 @@ export class P2PSession {
           const file = this.incoming;
           if (message.transferId !== file.transferId || file.received !== file.size || typeof message.sha256Chain !== "string" || toHex(file.hashChain) !== message.sha256Chain) {
             await this.discardIncoming();
-            this.reportProgress(null);
+            this.reportProgress(null, false, "receiving");
             this.options.onError("File integrity verification failed. The incomplete file was discarded.");
           } else {
             await this.flushIncoming(file);

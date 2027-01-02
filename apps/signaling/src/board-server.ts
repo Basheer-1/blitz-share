@@ -456,8 +456,10 @@ export function attachBoardSignaling(server: WebSocketServer) {
               fail(socket, "File ID collision or unauthorized update");
               return;
             }
+            // A sender-side durable copy is not a receiver acknowledgement.
+            // Keep a streamed upload hidden until a different peer confirms
+            // that it has stored and verified its own replica.
             existing.replicas.add(peer.id);
-            if (existing.createdBy === peer.id && value.uploading === false) existing.uploading = false;
             existing.version = ++board.version;
             broadcast(board, { type: "file-updated", file: publicFile(existing) });
             continue;

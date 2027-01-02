@@ -539,6 +539,25 @@ test("streamed file becomes visible only after a receiver confirms its durable r
   assert.equal(pending.type, "file-added");
   assert.equal((pending.file as Record<string, unknown>).uploading, true);
 
+  // Saving a durable copy on the sender must not expose the file to the drop.
+  const senderSaved = waitForType(sender.socket, "file-updated");
+  const receiverStillPending = waitForType(receiver.socket, "file-updated");
+  sender.socket.send(JSON.stringify({
+    type: "publish-files",
+    files: [{
+      fileId,
+      name: "verified-stream.bin",
+      size: 4096,
+      mimeType: "application/octet-stream",
+      sha256: "d".repeat(64),
+      uploading: false
+    }]
+  }));
+  const senderSavedEvent = await senderSaved;
+  assert.equal(senderSavedEvent.type, "file-updated");
+  assert.equal((senderSavedEvent.file as Record<string, unknown>).uploading, true);
+  assert.equal((await receiverStillPending).type, "file-updated");
+
   const completed = waitForType(sender.socket, "file-updated");
   const receiverUpdate = waitForType(receiver.socket, "file-updated");
   receiver.socket.send(JSON.stringify({ type: "replica-ready", fileId }));
@@ -552,6 +571,16 @@ test("streamed file becomes visible only after a receiver confirms its durable r
   const receiverEvent = await receiverUpdate;
   assert.equal(receiverEvent.type, "file-updated");
 
+  // A third device joining later must receive the completed catalogue entry
+  // together with the currently online peers that hold verified replicas.
+  const third = await joinDrop("192.0.2.88");
+  assert.equal(third.response.type, "board-joined");
+  assert.equal((third.response.files as Array<Record<string, unknown>>).length, 1);
+  const thirdFile = (third.response.files as Array<Record<string, unknown>>)[0];
+  assert.equal(thirdFile.uploading, false);
+  assert.equal((thirdFile.replicaPeerIds as string[]).length, 2);
+  assert.equal((third.response.peers as unknown[]).length, 2);
+
   const peerLeft = waitForType(receiver.socket, "peer-left");
   const snapshot = waitForType(receiver.socket, "catalogue-snapshot");
   sender.socket.close();
@@ -560,5 +589,6 @@ test("streamed file becomes visible only after a receiver confirms its durable r
   assert.equal(remaining.type, "catalogue-snapshot");
   assert.equal((remaining.files as Array<Record<string, unknown>>).length, 1);
   assert.deepEqual((remaining.files as Array<Record<string, unknown>>)[0].replicaPeerIds, [receiver.response.peerId]);
+  third.socket.close();
   receiver.socket.close();
 });

@@ -621,13 +621,16 @@ export default function DistributedBoardPage() {
     return promise;
   };
 
-  // One shared promise owns the complete receive operation for each file.
-  // Background replication, Download, and Download all all reuse it.
+  // Only one incoming transfer may write to a P2PSession at a time. Queue
+  // every file request until its verified receive and durable board save finish.
+  const receiveQueueRef = useRef<Promise<void>>(Promise.resolve());
+
   const ensureLocalFile = (file: BoardFileRecord): Promise<File> => {
     const existing = bulkPromisesRef.current.get(file.id);
     if (existing) return existing;
     const received = waitForBulkFile(file);
-    void (async () => {
+    const previous = receiveQueueRef.current;
+    const task = previous.catch(() => undefined).then(async () => {
       try {
         const boardId = boardIdRef.current;
         if (!boardId || !managerRef.current) throw new Error("The local drop is not connected.");
@@ -655,6 +658,9 @@ export default function DistributedBoardPage() {
           expectedRequestsRef.current.add(file.id);
           await managerRef.current.requestFile(source.id, source.name, file.id);
         }
+        // Keep the queue occupied until the incoming transfer has been verified
+        // and moved into durable shared-board storage by handleReceived().
+        await received;
       } catch (cause) {
         const failure = cause instanceof Error ? cause : new Error(`Could not receive ${file.name}.`);
         bulkRejectorsRef.current.get(file.id)?.(failure);
@@ -664,10 +670,11 @@ export default function DistributedBoardPage() {
         expectedRequestsRef.current.delete(file.id);
         throw failure;
       }
-    })().catch(() => undefined);
+    });
+    receiveQueueRef.current = task.then(() => undefined, () => undefined);
+    void task.catch(() => undefined);
     return received;
   };
-
   const replicateFileIfNeeded = async (file: BoardFileRecord) => {
     try {
       await ensureLocalFile(file);

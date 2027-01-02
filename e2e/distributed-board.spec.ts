@@ -46,6 +46,24 @@ test("devices on the same network automatically share an anonymous drop", async 
     expect(lateDownload.suggestedFilename()).toBe("shared-test.txt");
     const lateDownloaded = await readFile(await lateDownload.path() as string, "utf8");
     expect(lateDownloaded).toBe(content);
+
+    // The late-joining peer must also be able to publish a file and stream it
+    // back to an already-connected participant (not just view/download).
+    const thirdUpload = "Uploaded by the late-joining third device.";
+    await third.locator('input[type="file"]').setInputFiles({
+      name: "third-device-upload.txt",
+      mimeType: "text/plain",
+      buffer: Buffer.from(thirdUpload)
+    });
+    await expect(third.getByText("third-device-upload.txt")).toBeVisible({ timeout: 30_000 });
+    await expect(first.getByText("third-device-upload.txt")).toBeVisible({ timeout: 30_000 });
+    const reverseDownloadPromise = first.waitForEvent("download");
+    await first.getByRole("button", { name: "Download third-device-upload.txt" }).click();
+    const reverseDownload = await reverseDownloadPromise;
+    expect(reverseDownload.suggestedFilename()).toBe("third-device-upload.txt");
+    const reverseDownloaded = await readFile(await reverseDownload.path() as string, "utf8");
+    expect(reverseDownloaded).toBe(thirdUpload);
+
     await expect(first.getByText("The peer-to-peer data channel reported an error.")).toHaveCount(0);
 
     // A downloaded copy is kept locally and may serve later downloads. is kept locally and may serve later downloads.

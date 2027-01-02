@@ -294,17 +294,21 @@ class DiscoveryForegroundService : Service() {
         val channel = p2pChannel ?: return
         try {
             manager.requestPeers(channel) { peers: WifiP2pDeviceList ->
-                peers.deviceList.forEach { device ->
-                    val peer = mapOf<String, Any?>(
+                val current = peers.deviceList.associate { device ->
+                    device.deviceAddress to mapOf<String, Any?>(
                         "id" to device.deviceAddress,
                         "name" to device.deviceName.ifBlank { "Wi-Fi Direct device" },
                         "status" to device.status,
                         "statusLabel" to wifiDeviceStatus(device.status),
                         "protocol" to "wifi_direct"
                     )
-                    wifiPeerCache[device.deviceAddress] = peer
-                    emit("wifiPeer", peer)
                 }
+                (wifiPeerCache.keys - current.keys).forEach { id ->
+                    emit("wifiPeerExpired", mapOf("id" to id))
+                }
+                wifiPeerCache.clear()
+                wifiPeerCache.putAll(current)
+                current.values.forEach { emit("wifiPeer", it) }
             }
         } catch (_: SecurityException) {
             emit("status", "Nearby Wi-Fi permission is missing")

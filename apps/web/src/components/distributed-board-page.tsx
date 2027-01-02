@@ -107,6 +107,10 @@ export default function DistributedBoardPage() {
       const expected = filesRef.current.find((file) => file.id === fileId);
       if (!expected) throw new Error("This file was removed from the shared board before the transfer completed.");
       const saved = await storeReceivedBoardFile(boardId, received, expected.sha256);
+      // Repair the signaling catalogue before advertising this durable replica.
+      // This is idempotent for an existing entry and recreates metadata if the
+      // coordinator restarted or lost the in-memory record during the transfer.
+      clientRef.current?.publishFiles([expected], false);
       clientRef.current?.advertiseReplica(fileId);
       const bulkReceiver = bulkReceiversRef.current.get(fileId);
       if (bulkReceiver) {
@@ -235,6 +239,7 @@ export default function DistributedBoardPage() {
           localStorage.setItem(`blitz-share:drop-generation:${boardId}`, generation);
           void clearBoardData(boardId).catch((cause) => setError(cause instanceof Error ? cause.message : "Could not clear expired local files."));
         }
+        for (const file of filesRef.current) managerRef.current?.forgetSourceFile(file.id);
         updateFiles(() => []);
         setStatus("Drop automatically cleared after 10 minutes of inactivity.");
         break;
@@ -327,6 +332,7 @@ export default function DistributedBoardPage() {
         if (tombstone?.fileId && typeof tombstone.version === "number" &&
             typeof tombstone.deletedAt === "number" && typeof tombstone.deletedBy === "string") {
           updateFiles((current) => current.filter((item) => item.id !== tombstone.fileId));
+          managerRef.current?.forgetSourceFile(tombstone.fileId);
           const boardId = boardIdRef.current;
           if (boardId) {
             void storeBoardTombstones(boardId, [tombstone as {
@@ -572,7 +578,8 @@ export default function DistributedBoardPage() {
           client.withdrawReplica(prepared.id);
           throw cause;
         } finally {
-          managerRef.current?.forgetSourceFile(prepared.id);
+          // Keep the original File handle as an in-memory source for this page
+          // session. OPFS remains the durable fallback after a refresh.
         }
       }
       setUploadProgress(`Added ${storedFileIds.size} file(s) to the drop.`);
@@ -581,8 +588,8 @@ export default function DistributedBoardPage() {
       setError(cause instanceof Error ? cause.message : "Could not upload these files to the board.");
     } finally {
       for (const fileId of preparedFileIds) {
-        managerRef.current?.forgetSourceFile(fileId);
         if (!storedFileIds.has(fileId)) {
+          managerRef.current?.forgetSourceFile(fileId);
           try { clientRef.current?.withdrawReplica(fileId); } catch { /* Best-effort cleanup after a failed upload. */ }
         }
       }

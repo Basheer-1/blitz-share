@@ -1,7 +1,6 @@
 package com.blitzshare
 
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
@@ -41,9 +40,10 @@ internal object TransferStream {
         onProgress: (TransferProgress) -> Unit = {}
     ) {
         require(source.isFile && source.canRead()) { "Selected file cannot be read" }
-        val transferId = UUID.randomUUID().toString()
         val total = source.length()
         val digest = sha256(source)
+        // Stable ID lets a retry of the same file reuse its partial receive checkpoint.
+        val transferId = UUID.nameUUIDFromBytes("${source.name}:$total:$digest".toByteArray(StandardCharsets.UTF_8)).toString()
         val offer = JSONObject().apply {
             put("type", "file_offer")
             put("transferId", transferId)
@@ -55,8 +55,9 @@ internal object TransferStream {
         channel.sendRecord(offer.toString().toByteArray(StandardCharsets.UTF_8))
 
         val decision = JSONObject(String(channel.receiveRecord(), StandardCharsets.UTF_8))
+        if (decision.optString("type") == "file_reject") throw IllegalStateException("Receiver declined the file")
         require(decision.optString("type") == "file_accept" &&
-            decision.optString("transferId") == transferId) { "Receiver rejected or returned an invalid response" }
+            decision.optString("transferId") == transferId) { "Receiver returned an invalid response" }
         val offset = decision.optLong("resumeOffset", -1)
         require(offset in 0..total) { "Receiver requested an invalid resume offset" }
         require(decision.optString("prefixSha256") == sha256Prefix(source, offset)) {
@@ -201,12 +202,6 @@ internal object TransferStream {
     private fun sha256Prefix(file: File, length: Long): String = FileInputStream(file).use { input ->
         sha256Prefix(input, length)
     }
-
-    private fun sha256Prefix(file: File, length: Long, unused: Unit = Unit): String =
-        sha256Prefix(file, length)
-
-    private fun sha256Prefix(inputFile: File, length: Long, marker: String = ""): String =
-        FileInputStream(inputFile).use { sha256Prefix(it, length) }
 
     private fun sha256Prefix(input: java.io.InputStream, length: Long): String {
         val digest = MessageDigest.getInstance("SHA-256")

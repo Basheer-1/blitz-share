@@ -72,6 +72,8 @@ class DiscoveryForegroundService : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        bleActive = preferences.getBoolean(BLE_ACTIVE, false)
+        p2pActive = preferences.getBoolean(P2P_ACTIVE, false)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,

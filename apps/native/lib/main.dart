@@ -163,6 +163,13 @@ class _NearbyPageState extends State<NearbyPage> {
       setState(() => _status = 'Negotiating Wi-Fi Direct connection…');
     } else if (type == 'wifiConnected') {
       setState(() => _status = 'Wi-Fi Direct link established · secure file session not yet available');
+    } else if (type == 'appSessionWaiting') {
+      setState(() => _status = 'Wi-Fi Direct ready · waiting for BlitzShare peer');
+    } else if (type == 'appSessionReady') {
+      final peerName = event['peerName'] as String? ?? 'Nearby device';
+      setState(() => _status = 'BlitzShare peer detected: $peerName · secure transfer setup pending');
+    } else if (type == 'appSessionFailed') {
+      setState(() => _status = 'Wi-Fi Direct connected, but no compatible BlitzShare session: ${event['message'] ?? 'handshake failed'}');
     } else if (type == 'wifiDisconnected') {
       setState(() => _status = 'Wi-Fi Direct connection ended');
     } else if (type == 'expired') {

@@ -35,6 +35,7 @@ internal class SecureRecordChannel private constructor(
     private val receiveKey: ByteArray,
     private val sendPrefix: ByteArray,
     private val receivePrefix: ByteArray,
+    val localDeviceId: String,
     val peerDeviceId: String,
     val peerDeviceName: String,
     val peerFingerprint: String,
@@ -215,12 +216,12 @@ internal class SecureRecordChannel private constructor(
             val channel = if (isServer) {
                 SecureRecordChannel(
                     input, output, serverToClientKey, clientToServerKey,
-                    serverPrefix, clientPrefix, remoteId, remoteName, fingerprint, firstContact
+                    serverPrefix, clientPrefix, identity.deviceId, remoteId, remoteName, fingerprint, firstContact
                 )
             } else {
                 SecureRecordChannel(
                     input, output, clientToServerKey, serverToClientKey,
-                    clientPrefix, serverPrefix, remoteId, remoteName, fingerprint, firstContact
+                    clientPrefix, serverPrefix, identity.deviceId, remoteId, remoteName, fingerprint, firstContact
                 )
             }
             return Established(channel, remoteId, remoteName, fingerprint, firstContact, selectedTransport)

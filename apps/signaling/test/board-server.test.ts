@@ -446,3 +446,54 @@ test("Local Wi-Fi notepad is shared, restored to new peers, and cleared for ever
   second.socket.close();
   third.socket.close();
 });
+
+
+test("anonymous drop serializes uploads and removes unfinished files when their sender leaves", async () => {
+  const first = await joinDrop("192.0.2.77");
+  const second = await joinDrop("192.0.2.77");
+
+  const firstGranted = waitForMessage(first.socket);
+  first.socket.send(JSON.stringify({ type: "upload-lock-request" }));
+  assert.equal((await firstGranted).type, "upload-lock-granted");
+
+  const queued = waitForMessage(second.socket);
+  second.socket.send(JSON.stringify({ type: "upload-lock-request" }));
+  const queueState = await queued;
+  assert.equal(queueState.type, "upload-lock-state");
+  assert.equal(queueState.activePeerId, first.response.peerId);
+  assert.deepEqual(queueState.queue, [second.response.peerId]);
+
+  const fileId = randomUUID();
+  const pendingFile = waitForMessage(second.socket);
+  first.socket.send(JSON.stringify({
+    type: "publish-files",
+    files: [{
+      fileId,
+      name: "streaming.bin",
+      size: 1024,
+      mimeType: "application/octet-stream",
+      sha256: "c".repeat(64),
+      uploading: true
+    }]
+  }));
+  const published = await pendingFile;
+  assert.equal(published.type, "file-added");
+  assert.equal((published.file as Record<string, unknown>).uploading, true);
+
+  const secondGranted = waitForMessage(second.socket);
+  const lockState = waitForMessage(second.socket);
+  first.socket.send(JSON.stringify({ type: "upload-lock-release" }));
+  assert.equal((await secondGranted).type, "upload-lock-granted");
+  assert.equal((await lockState).type, "upload-lock-state");
+
+  const peerLeft = waitForMessage(second.socket);
+  const snapshot = waitForMessage(second.socket);
+  first.socket.close();
+  assert.equal((await peerLeft).type, "peer-left");
+  const remaining = await snapshot;
+  assert.equal(remaining.type, "catalogue-snapshot");
+  assert.deepEqual(remaining.files, []);
+
+  second.socket.send(JSON.stringify({ type: "upload-lock-release" }));
+  second.socket.close();
+});

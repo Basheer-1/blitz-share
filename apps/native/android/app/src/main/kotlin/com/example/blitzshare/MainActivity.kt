@@ -241,6 +241,7 @@ class MainActivity : FlutterActivity() {
             wifiReceiverRegistered = true
         }
         startDiscoveryService(DiscoveryForegroundService.ACTION_START_P2P)
+        requestWifiConnectionInfo()
         result.success("Balanced Wi-Fi Direct discovery requested")
     }
 

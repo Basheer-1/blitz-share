@@ -16,6 +16,7 @@ export type BoardFileRecord = {
   createdBy: string;
   version: number;
   replicaPeerIds: string[];
+  uploading?: boolean;
 };
 export type BoardTombstone = {
   fileId: string;
@@ -137,6 +138,8 @@ export class DistributedBoardClient {
   private joined = false;
   private pendingProbe: ((alive: boolean) => void) | null = null;
   private probePromise: Promise<boolean> | null = null;
+  private uploadLockWaiter: { resolve: () => void; reject: (error: Error) => void; timeout: number; refs: number; promise: Promise<void> } | null = null;
+  private uploadLockDepth = 0;
 
   constructor(
     private readonly options: {
@@ -223,6 +226,12 @@ export class DistributedBoardClient {
           this.options.onError("The board service sent an invalid event.");
           return;
         }
+        if (event.type === "upload-lock-granted" && this.uploadLockWaiter) {
+          window.clearTimeout(this.uploadLockWaiter.timeout);
+          this.uploadLockDepth = 1;
+          this.uploadLockWaiter.resolve();
+          this.uploadLockWaiter = null;
+        }
         if (event.type === "heartbeat-ack" && this.pendingProbe) {
           this.pendingProbe(true);
         }
@@ -255,6 +264,12 @@ export class DistributedBoardClient {
         this.joined = false;
         this.pendingProbe?.(false);
         this.pendingProbe = null;
+        this.uploadLockDepth = 0;
+        if (this.uploadLockWaiter) {
+          window.clearTimeout(this.uploadLockWaiter.timeout);
+          this.uploadLockWaiter.reject(new Error("Connection closed while waiting for the upload queue."));
+          this.uploadLockWaiter = null;
+        }
         if (!this.closed) {
           const detail = event.reason ? `: ${event.reason}` : "";
           this.options.onStatus(`${this.options.dropMode ? "Local drop" : "Board"} connection closed (${event.code})${detail}`);
@@ -321,6 +336,47 @@ export class DistributedBoardClient {
   }
 
   activity() { this.send({ type: "activity" }); }
+  acquireUploadLock(): Promise<void> {
+    if (this.uploadLockDepth > 0) { this.uploadLockDepth += 1; return Promise.resolve(); }
+    if (this.uploadLockWaiter) {
+      this.uploadLockWaiter.refs += 1;
+      return this.uploadLockWaiter.promise;
+    }
+    let resolvePromise!: () => void;
+    let rejectPromise!: (error: Error) => void;
+    const promise = new Promise<void>((resolve, reject) => { resolvePromise = resolve; rejectPromise = reject; });
+    const timeout = window.setTimeout(() => {
+      this.uploadLockWaiter = null;
+      if (this.isConnected()) {
+        try { this.send({ type: "upload-lock-release" }); } catch { /* The queue entry may already have expired. */ }
+      }
+      rejectPromise(new Error("Timed out while waiting for the shared upload queue."));
+    }, 10 * 60_000);
+    this.uploadLockWaiter = {
+      resolve: () => { this.uploadLockDepth = this.uploadLockWaiter?.refs ?? 1; resolvePromise(); },
+      reject: rejectPromise,
+      timeout,
+      refs: 1,
+      promise
+    };
+    try { this.send({ type: "upload-lock-request" }); }
+    catch (error) {
+      window.clearTimeout(timeout);
+      this.uploadLockWaiter = null;
+      rejectPromise(error instanceof Error ? error : new Error("Could not join the upload queue."));
+    }
+    return promise;
+  }
+  releaseUploadLock() {
+    if (this.uploadLockDepth > 1) { this.uploadLockDepth -= 1; return; }
+    if (this.uploadLockDepth === 1) this.uploadLockDepth = 0;
+    if (this.uploadLockWaiter) {
+      window.clearTimeout(this.uploadLockWaiter.timeout);
+      this.uploadLockWaiter.reject(new Error("Upload queue was released."));
+      this.uploadLockWaiter = null;
+    }
+    if (this.isConnected()) this.send({ type: "upload-lock-release" });
+  }
   restoreTombstones(tombstones: Array<{ fileId: string; version: number; deletedAt: number; deletedBy: string }>) {
     for (const batch of batchPayloads("restore-tombstones", "tombstones", tombstones, 200)) {
       this.send({ type: "restore-tombstones", tombstones: batch });
@@ -333,9 +389,9 @@ export class DistributedBoardClient {
       this.send({ type: "restore-catalogue", files: batch });
     }
   }
-  publishFiles(files: Array<{ id: string; name: string; size: number; mimeType: string; sha256: string }>) {
+  publishFiles(files: Array<{ id: string; name: string; size: number; mimeType: string; sha256: string }>, uploading = false) {
     const entries = files.map((file) => ({
-      fileId: file.id, name: file.name, size: file.size, mimeType: file.mimeType, sha256: file.sha256
+      fileId: file.id, name: file.name, size: file.size, mimeType: file.mimeType, sha256: file.sha256, uploading
     }));
     for (const batch of batchPayloads("publish-files", "files", entries)) {
       this.send({ type: "publish-files", files: batch });
@@ -351,6 +407,10 @@ export class DistributedBoardClient {
   }
   advertiseReplica(fileId: string) { this.send({ type: "replica-ready", fileId }); }
   withdrawReplica(fileId: string) { this.send({ type: "replica-lost", fileId }); }
+  cancelPendingUpload(fileId: string) { this.send({ type: "cancel-upload", fileId }); }
+  reportReplicaFailure(fileId: string) { this.send({ type: "replica-failed", fileId }); }
+  saveNotepad(text: string) { this.send({ type: "save-notepad", text }); }
+  clearNotepad() { this.send({ type: "clear-notepad" }); }
   removeFile(fileId: string) { this.send({ type: "remove-file", fileId }); }
   requestConnection(targetPeerId: string) { this.send({ type: "connect-request", targetPeerId }); }
   signal(type: "offer" | "answer" | "ice", targetPeerId: string, payload: unknown) {
@@ -359,6 +419,12 @@ export class DistributedBoardClient {
   close() {
     this.closed = true;
     this.joined = false;
+    this.uploadLockDepth = 0;
+    if (this.uploadLockWaiter) {
+      window.clearTimeout(this.uploadLockWaiter.timeout);
+      this.uploadLockWaiter.reject(new Error("Connection closed while waiting for the upload queue."));
+      this.uploadLockWaiter = null;
+    }
     if (this.heartbeatTimer !== null) window.clearInterval(this.heartbeatTimer);
     this.heartbeatTimer = null;
     this.socket?.close(1000, "Board left");

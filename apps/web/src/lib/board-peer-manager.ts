@@ -1,6 +1,6 @@
 "use client";
 
-import { P2PSession, type IncomingFileOffer, type ReceivedFile, type TransferProgress } from "@/lib/p2p";
+import { P2PSession, type IncomingFileOffer, type ReceivedFile, type TransferProgress, type ResumeOffer } from "@/lib/p2p";
 import { getStoredBoardFile } from "@/lib/board-storage";
 import { getPersistentPeerId, type DistributedBoardClient } from "@/lib/distributed-board";
 
@@ -31,6 +31,15 @@ export class BoardPeerManager {
   private readonly sessions = new Map<string, P2PSession>();
   private readonly names = new Map<string, string>();
   private readonly initiated = new Set<string>();
+  private readonly sourceFiles = new Map<string, File>();
+  private readonly activeFileSends = new Set<string>();
+  private sendQueue: Promise<void> = Promise.resolve();
+
+  private enqueueSend<T>(operation: () => Promise<T>): Promise<T> {
+    const task = this.sendQueue.catch(() => undefined).then(operation);
+    this.sendQueue = task.then(() => undefined, () => undefined);
+    return task;
+  }
 
   constructor(private readonly options: {
     boardId: string;
@@ -38,7 +47,9 @@ export class BoardPeerManager {
     client: DistributedBoardClient;
     onStatus: (peerId: string, status: string) => void;
     onProgress: (peerId: string, progress: TransferProgress | null) => void;
-    onReceived: (peerId: string, file: ReceivedFile) => void;
+    onResumeOffers?: (peerId: string, offers: ResumeOffer[]) => void;
+    onReceived: (peerId: string, file: ReceivedFile) => void | Promise<void>;
+    onFileUnavailable?: (peerId: string, fileId: string, reason: string) => void;
     onIncomingOffer: (peerId: string, offer: IncomingFileOffer) => Promise<boolean>;
     onError: (message: string) => void;
   }) {}
@@ -68,31 +79,103 @@ export class BoardPeerManager {
       onReceived: (file) => this.options.onReceived(peerId, file),
       onIncomingOffer: (offer) => this.options.onIncomingOffer(peerId, offer),
       onControlMessage: async (message) => {
+        if (message.type === "file-unavailable" && typeof message.fileId === "string" && UUID_PATTERN.test(message.fileId)) {
+          this.options.onFileUnavailable?.(
+            peerId,
+            message.fileId,
+            typeof message.reason === "string" ? message.reason : "The peer no longer has a verified copy."
+          );
+          return;
+        }
         if (message.type !== "file-request" || typeof message.fileId !== "string" || !UUID_PATTERN.test(message.fileId)) {
           this.options.onError("Received an invalid shared-file request.");
           return;
         }
-        let stored: Awaited<ReturnType<typeof getStoredBoardFile>>;
+        const fileId = message.fileId;
+        // A peer can emit duplicate requests when a user clicks Download while
+        // background replication is already running. One ordered RTCDataChannel
+        // must serve only one copy of a given board file at a time.
+        const sendKey = `${peerId}:${fileId}`;
+        if (this.activeFileSends.has(sendKey)) return;
+        this.activeFileSends.add(sendKey);
+        const task = this.enqueueSend(async () => {
+          let sourceFile = this.sourceFiles.get(fileId);
+          let sourceName = sourceFile?.name ?? "";
+          if (!sourceFile) {
+            try {
+              const stored = await getStoredBoardFile(this.options.boardId, fileId);
+              sourceFile = stored.file;
+              sourceName = stored.record.name;
+            } catch (error) {
+              // Withdraw stale catalogue claims and tell the requester to try another replica.
+              this.options.client.withdrawReplica(fileId);
+              try {
+                session.sendControl({
+                  type: "file-unavailable",
+                  fileId,
+                  reason: "This device no longer has a verified local copy."
+                });
+              } catch { /* The peer may already be disconnected. */ }
+              throw error;
+            }
+          }
+          if (!sourceFile) {
+            try {
+              session.sendControl({
+                type: "file-unavailable",
+                fileId,
+                reason: "This device no longer has a verified local copy."
+              });
+            } catch { /* The peer may already be disconnected. */ }
+            throw new Error("This browser no longer has a verified local copy.");
+          }
+          await this.options.client.acquireUploadLock();
+          try {
+            await session.sendFiles([sourceFile], fileId);
+            this.options.onStatus(peerId, `Sent ${sourceName}`);
+          } finally {
+            this.options.client.releaseUploadLock();
+          }
+        });
         try {
-          stored = await getStoredBoardFile(this.options.boardId, message.fileId);
+          await task;
         } catch (error) {
-          // The catalogue claim must be withdrawn if this browser no longer has a verified copy.
-          this.options.client.withdrawReplica(message.fileId);
-          this.options.onError(error instanceof Error ? error.message : "This browser no longer has a verified local copy.");
-          return;
-        }
-        try {
-          await session.sendFiles([stored.file], stored.record.id);
-          this.options.onStatus(peerId, `Sent ${stored.record.name}`);
-        } catch (error) {
+          try {
+            session.sendControl({
+              type: "file-unavailable",
+              fileId,
+              reason: error instanceof Error ? error.message : "Could not serve this shared file."
+            });
+          } catch { /* The requester may already be disconnected. */ }
           this.options.onError(error instanceof Error ? error.message : "Could not serve this shared file.");
+        } finally {
+          this.activeFileSends.delete(sendKey);
         }
       },
-      onResumeOffers: () => undefined
+      onResumeOffers: (offers) => this.options.onResumeOffers?.(peerId, offers)
     });
     this.sessions.set(peerId, session);
     this.options.onStatus(peerId, "Preparing direct connection");
     return session;
+  }
+
+  registerSourceFile(fileId: string, file: File) {
+    if (!UUID_PATTERN.test(fileId)) throw new Error("Invalid shared file identifier.");
+    this.sourceFiles.set(fileId, file);
+  }
+
+  forgetSourceFile(fileId: string) {
+    this.sourceFiles.delete(fileId);
+  }
+
+  getSourceFile(fileId: string) {
+    return this.sourceFiles.get(fileId);
+  }
+
+  notifyFileUnavailable(peerId: string, fileId: string, reason: string) {
+    try {
+      this.sessions.get(peerId)?.sendControl({ type: "file-unavailable", fileId, reason });
+    } catch { /* The peer may already be disconnected. */ }
   }
 
   private async startOfferIfInitiator(peerId: string, session: P2PSession) {
@@ -143,11 +226,26 @@ export class BoardPeerManager {
     await session.requestBoardFile(fileId);
   }
 
-  async sendFile(peerId: string, peerName: string, file: File, fileId: string) {
-    const session = await this.ensureSession(peerId, peerName);
-    this.options.client.requestConnection(peerId);
-    await this.startOfferIfInitiator(peerId, session);
-    await session.sendFiles([file], fileId);
+  resumeFile(peerId: string, peerName: string, file: File, offer: ResumeOffer) {
+    return this.enqueueSend(async () => {
+      const session = await this.ensureSession(peerId, peerName);
+      this.options.client.requestConnection(peerId);
+      await this.startOfferIfInitiator(peerId, session);
+      await this.options.client.acquireUploadLock();
+      try { await session.resumeFile(file, offer); }
+      finally { this.options.client.releaseUploadLock(); }
+    });
+  }
+
+  sendFile(peerId: string, peerName: string, file: File, fileId: string) {
+    return this.enqueueSend(async () => {
+      const session = await this.ensureSession(peerId, peerName);
+      this.options.client.requestConnection(peerId);
+      await this.startOfferIfInitiator(peerId, session);
+      await this.options.client.acquireUploadLock();
+      try { await session.sendFiles([file], fileId); }
+      finally { this.options.client.releaseUploadLock(); }
+    });
   }
 
   closePeer(peerId: string) {

@@ -68,7 +68,31 @@ async function readMetadata(directory: DirectoryHandle, fileId: string, expected
   return record as StoredBoardFile;
 }
 
-export async function storeBoardFile(boardId: string, file: File, fileId = crypto.randomUUID()): Promise<StoredBoardFile> {
+export async function prepareBoardFile(boardId: string, file: File, fileId = crypto.randomUUID()): Promise<StoredBoardFile> {
+  if (!(file instanceof File)) throw new Error("Choose a valid file.");
+  if (!BOARD_ID_PATTERN.test(boardId) || !UUID_PATTERN.test(fileId)) throw new Error("Invalid shared file identity.");
+  if (!file.name || file.name.length > 255) throw new Error("File name must be between 1 and 255 characters.");
+  const estimate = await navigator.storage.estimate();
+  if (typeof estimate.quota === "number" && typeof estimate.usage === "number" &&
+      file.size > Math.max(0, estimate.quota - estimate.usage)) {
+    throw new Error("Not enough browser storage is available to keep this file on your device.");
+  }
+  const chunkHashes: string[] = [];
+  for (let offset = 0; offset < file.size; offset += CHUNK_SIZE) {
+    const chunk = await file.slice(offset, Math.min(offset + CHUNK_SIZE, file.size)).arrayBuffer();
+    chunkHashes.push(await sha256(chunk));
+  }
+  const manifest = JSON.stringify({ size: file.size, chunkSize: CHUNK_SIZE, chunkHashes });
+  return {
+    id: fileId, boardId, name: file.name, size: file.size,
+    mimeType: file.type || "application/octet-stream",
+    sha256: await sha256(new TextEncoder().encode(manifest)),
+    hashAlgorithm: "sha256-chunk-manifest-v1",
+    chunkSize: CHUNK_SIZE, chunkHashes, storedAt: Date.now()
+  };
+}
+
+export async function storeBoardFile(boardId: string, file: File, fileId = crypto.randomUUID(), prepared?: StoredBoardFile): Promise<StoredBoardFile> {
   if (!(file instanceof File)) throw new Error("Choose a valid file.");
   if (!UUID_PATTERN.test(fileId)) throw new Error("Invalid shared file identifier.");
   if (!file.name || file.name.length > 255) throw new Error("File name must be between 1 and 255 characters.");
@@ -89,13 +113,26 @@ export async function storeBoardFile(boardId: string, file: File, fileId = crypt
     }
   }
   const id = fileId;
+  if (prepared && (prepared.id !== id || prepared.boardId !== boardId || prepared.name !== file.name ||
+      prepared.size !== file.size || prepared.mimeType !== (file.type || "application/octet-stream") ||
+      prepared.hashAlgorithm !== "sha256-chunk-manifest-v1" || prepared.chunkSize !== CHUNK_SIZE ||
+      prepared.chunkHashes.length !== Math.ceil(file.size / CHUNK_SIZE) ||
+      prepared.chunkHashes.some((hash) => !HASH_PATTERN.test(hash)) || !HASH_PATTERN.test(prepared.sha256))) {
+    throw new Error("Prepared file metadata does not match the selected source file.");
+  }
+  if (prepared) {
+    const preparedManifest = JSON.stringify({ size: file.size, chunkSize: CHUNK_SIZE, chunkHashes: prepared.chunkHashes });
+    if (await sha256(new TextEncoder().encode(preparedManifest)) !== prepared.sha256) {
+      throw new Error("Prepared file manifest failed integrity verification.");
+    }
+  }
   const dataHandle = await directory.getFileHandle(`${id}.data`, { create: true });
   const writer = await dataHandle.createWritable();
-  const chunkHashes: string[] = [];
+  const chunkHashes: string[] = prepared ? [...prepared.chunkHashes] : [];
   try {
     for (let offset = 0; offset < file.size; offset += CHUNK_SIZE) {
       const chunk = await file.slice(offset, Math.min(offset + CHUNK_SIZE, file.size)).arrayBuffer();
-      chunkHashes.push(await sha256(chunk));
+      if (!prepared) chunkHashes.push(await sha256(chunk));
       await writer.write(chunk);
     }
     await writer.close();
@@ -105,13 +142,15 @@ export async function storeBoardFile(boardId: string, file: File, fileId = crypt
     throw error;
   }
   const manifest = JSON.stringify({ size: file.size, chunkSize: CHUNK_SIZE, chunkHashes });
-  const record: StoredBoardFile = {
-    id, boardId, name: file.name, size: file.size,
-    mimeType: file.type || "application/octet-stream",
-    sha256: await sha256(new TextEncoder().encode(manifest)),
-    hashAlgorithm: "sha256-chunk-manifest-v1",
-    chunkSize: CHUNK_SIZE, chunkHashes, storedAt: Date.now()
-  };
+  const record: StoredBoardFile = prepared
+    ? { ...prepared, storedAt: Date.now() }
+    : {
+        id, boardId, name: file.name, size: file.size,
+        mimeType: file.type || "application/octet-stream",
+        sha256: await sha256(new TextEncoder().encode(manifest)),
+        hashAlgorithm: "sha256-chunk-manifest-v1",
+        chunkSize: CHUNK_SIZE, chunkHashes, storedAt: Date.now()
+      };
   const metadataHandle = await directory.getFileHandle(`${id}.json`, { create: true });
   const metadataWriter = await metadataHandle.createWritable();
   await metadataWriter.write(new TextEncoder().encode(JSON.stringify(record)));
@@ -141,7 +180,7 @@ export async function storeReceivedBoardFile(
   boardId: string,
   received: { name: string; mimeType: string; storageName: string; checkpointName: string; boardFileId?: string; handle: { getFile(): Promise<File> } },
   expectedSha256: string
-): Promise<StoredBoardFile> {
+): Promise<{ record: StoredBoardFile; file: File }> {
   if (!received.boardFileId || !UUID_PATTERN.test(received.boardFileId) || !HASH_PATTERN.test(expectedSha256)) {
     throw new Error("The incoming board file is missing its verified identity.");
   }
@@ -186,7 +225,16 @@ export async function storeReceivedBoardFile(
     await root.removeEntry(received.checkpointName).catch(() => undefined);
   }
   if (!stored) throw new Error("The received board file could not be stored.");
-  return stored;
+  // Return a File backed by the final shared-board entry, not the temporary
+  // transfer entry that was removed above. File objects from a removed OPFS
+  // entry can become unreadable in Chromium before the browser download starts.
+  const boardDirectory = await getBoardDirectory(boardId);
+  const savedHandle = await boardDirectory.getFileHandle(`${fileId}.data`, { create: false });
+  const savedData = await savedHandle.getFile();
+  return {
+    record: stored,
+    file: new File([savedData], stored.name, { type: stored.mimeType, lastModified: stored.storedAt })
+  };
 }
 
 export async function getStoredBoardFile(boardId: string, fileId: string): Promise<{ record: StoredBoardFile; file: File }> {

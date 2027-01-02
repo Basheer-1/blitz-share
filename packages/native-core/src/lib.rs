@@ -6,6 +6,8 @@
 
 pub mod discovery;
 pub mod transfer;
+pub mod transport;
 
 pub use discovery::{DeviceId, NearbyDevice, PresenceState, TransportCapabilities};
 pub use transfer::{IncomingRequest, TransferDirection, TransferStatus};
+pub use transport::{negotiate_direct_transport, DirectTransport, NegotiationError};

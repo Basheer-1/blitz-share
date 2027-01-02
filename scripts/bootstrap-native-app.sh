@@ -28,6 +28,7 @@ flutter create --platforms=android,windows,linux --project-name blitzshare --org
 
 # Current AndroidX plugins require Android API 36 at compile time.
 sed -i -E 's/compileSdk = .*/compileSdk = 36/' android/app/build.gradle.kts
+grep -q 'compileSdk = 36' android/app/build.gradle.kts
 
 cp "$TMP/pubspec.yaml" pubspec.yaml
 cp "$TMP/analysis_options.yaml" analysis_options.yaml

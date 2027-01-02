@@ -196,7 +196,7 @@ internal object TransferStream {
             if (count < 0) break
             digest.update(buffer, 0, count)
         }
-        digest.digest().joinToString("") { "%02x".format(it) }
+        digest.digest().joinToString("") { "%02x".format(it.toInt() and 0xff) }
     }
 
     private fun sha256Prefix(file: File, length: Long): String = FileInputStream(file).use { input ->

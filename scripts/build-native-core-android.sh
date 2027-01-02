@@ -26,12 +26,13 @@ export ANDROID_NDK_HOME="$NDK_ROOT"
 export NDK_HOME="$NDK_ROOT"
 rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
 mkdir -p "$ROOT/apps/native/android/app/src/main/jniLibs"
+cd "$ROOT/packages/native-core"
 cargo ndk \
   -t arm64-v8a \
   -t armeabi-v7a \
   -t x86_64 \
   --platform 23 \
   -o "$ROOT/apps/native/android/app/src/main/jniLibs" \
-  build --release --manifest-path "$ROOT/packages/native-core/Cargo.toml"
+  build --release
 
 echo "Rust native core built for Android arm64-v8a, armeabi-v7a, and x86_64."

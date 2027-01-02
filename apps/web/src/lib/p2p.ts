@@ -140,7 +140,7 @@ export type SessionOptions = {
   transferKeyValue?: string;
   onStatus: (status: string) => void;
   onProgress: (progress: TransferProgress | null) => void;
-  onReceived: (file: ReceivedFile) => void;
+  onReceived: (file: ReceivedFile) => void | Promise<void>;
   onIncomingOffer?: (offer: IncomingFileOffer) => Promise<boolean>;
   onControlMessage?: (message: Record<string, unknown>) => void | Promise<void>;
   onResumeOffers: (offers: ResumeOffer[]) => void;
@@ -728,7 +728,7 @@ export class P2PSession {
             await this.receiveWriter?.close();
             this.receiveWriter = null;
             await this.receiveDirectory?.removeEntry(file.checkpointName).catch(() => undefined);
-            this.options.onReceived({ name: file.name, size: file.size, mimeType: file.mimeType, handle: file.handle, storageName: file.storageName, checkpointName: file.checkpointName, ...(file.boardFileId ? { boardFileId: file.boardFileId } : {}) });
+            await this.options.onReceived({ name: file.name, size: file.size, mimeType: file.mimeType, handle: file.handle, storageName: file.storageName, checkpointName: file.checkpointName, ...(file.boardFileId ? { boardFileId: file.boardFileId } : {}) });
             this.incoming = null;
             this.reportProgress(null, false, "receiving");
             this.options.onStatus("Received and verified " + file.name);

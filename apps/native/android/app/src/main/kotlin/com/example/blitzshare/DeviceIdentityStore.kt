@@ -25,17 +25,20 @@ internal class DeviceIdentityStore(context: Context) {
         private const val KEY_ALIAS = "blitzshare.identity.signing.v1"
         private const val PREFS = "blitzshare_device_trust_v1"
         private const val DEVICE_ID_KEY = "device_id"
+        private val identityLock = Any()
     }
 
     private val appContext = context.applicationContext
     private val preferences = appContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
     private val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-    private val keyPair by lazy { loadOrCreateKeyPair() }
+    private val keyPair by lazy { synchronized(identityLock) { loadOrCreateKeyPair() } }
 
     val deviceId: String
-        get() = preferences.getString(DEVICE_ID_KEY, null) ?: UUID.randomUUID().toString().also {
-            check(preferences.edit().putString(DEVICE_ID_KEY, it).commit()) {
-                "Could not persist this device identity"
+        get() = synchronized(identityLock) {
+            preferences.getString(DEVICE_ID_KEY, null) ?: UUID.randomUUID().toString().also {
+                check(preferences.edit().putString(DEVICE_ID_KEY, it).commit()) {
+                    "Could not persist this device identity"
+                }
             }
         }
 
@@ -61,7 +64,7 @@ internal class DeviceIdentityStore(context: Context) {
     }
 
     /** Returns true for a newly trusted key; rejects key changes for known IDs. */
-    fun trustRemote(deviceId: String, publicKeyBytes: ByteArray): Boolean {
+    fun trustRemote(deviceId: String, publicKeyBytes: ByteArray): Boolean = synchronized(identityLock) {
         UUID.fromString(deviceId)
         val key = "trusted_device_$deviceId"
         val encoded = Base64.encodeToString(publicKeyBytes, Base64.NO_WRAP)
@@ -71,12 +74,13 @@ internal class DeviceIdentityStore(context: Context) {
             require(MessageDigest.isEqual(oldBytes, publicKeyBytes)) {
                 "The identity key for this device has changed. Connection blocked."
             }
-            return false
+            false
+        } else {
+            check(preferences.edit().putString(key, encoded).commit()) {
+                "Could not save the nearby device's trusted identity"
+            }
+            true
         }
-        check(preferences.edit().putString(key, encoded).commit()) {
-            "Could not save the nearby device's trusted identity"
-        }
-        return true
     }
 
     fun fingerprint(publicKeyBytes: ByteArray): String =

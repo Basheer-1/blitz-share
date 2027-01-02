@@ -224,12 +224,27 @@ class MainActivity : FlutterActivity() {
     }
 
 
+    private fun ensureDiscoveryForegroundService() {
+        val intent = Intent(this, DiscoveryForegroundService::class.java)
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) startForegroundService(intent)
+            else startService(intent)
+        } catch (error: Exception) {
+            publishStatus("Background discovery service could not start: ${error.message ?: "unknown error"}")
+        }
+    }
+
+    private fun stopDiscoveryForegroundService() {
+        runCatching { stopService(Intent(this, DiscoveryForegroundService::class.java)) }
+    }
+
     private fun startWifiDirectDiscovery(result: MethodChannel.Result) {
         val manager = getSystemService(Context.WIFI_P2P_SERVICE) as? WifiP2pManager
         if (manager == null) {
             result.error("WIFI_P2P_UNAVAILABLE", "Wi-Fi Direct is not available on this device", null)
             return
         }
+        ensureDiscoveryForegroundService()
         val channel = manager.initialize(this, mainLooper) {
             publishStatus("Wi-Fi Direct channel disconnected; restart discovery")
         }
@@ -611,6 +626,7 @@ class MainActivity : FlutterActivity() {
         wifiP2pReceiver = null
         wifiP2pManager = null
         wifiP2pChannel = null
+        stopDiscoveryForegroundService()
     }
 
     private fun publishPeer(result: ScanResult) {

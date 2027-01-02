@@ -8,6 +8,7 @@ void main() {
     expect(find.text('BlitzShare'), findsOneWidget);
     expect(find.text('Nearby devices'), findsOneWidget);
     expect(find.text('Everyone'), findsOneWidget);
-    expect(find.text('Send files'), findsOneWidget);\n    expect(find.text('Receive files'), findsOneWidget);
+    expect(find.text('Send files'), findsOneWidget);
+    expect(find.text('Receive files'), findsOneWidget);
   });
 }

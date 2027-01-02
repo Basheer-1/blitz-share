@@ -542,9 +542,14 @@ export function attachBoardSignaling(server: WebSocketServer) {
           const file = board.files.get(value.fileId);
           if (!file) continue;
           const hadReplica = file.replicas.has(peer.id);
-          if (value.available) file.replicas.add(peer.id);
-          else file.replicas.delete(peer.id);
-          if (hadReplica !== value.available) {
+          const wasUploading = file.uploading;
+          if (value.available) {
+            file.replicas.add(peer.id);
+            if (file.createdBy !== peer.id) file.uploading = false;
+          } else {
+            file.replicas.delete(peer.id);
+          }
+          if (hadReplica !== value.available || wasUploading !== file.uploading) {
             file.version = ++board.version;
             broadcast(board, { type: "file-updated", file: publicFile(file) });
           }

@@ -568,6 +568,22 @@ export function attachBoardSignaling(server: WebSocketServer) {
         return;
       }
 
+      if (data.type === "cancel-upload") {
+        if (!board.dropMode || !hasOnlyKeys(data, ["type", "fileId"]) ||
+            typeof data.fileId !== "string" || !FILE_ID_PATTERN.test(data.fileId)) {
+          fail(socket, "Invalid upload cancellation");
+          return;
+        }
+        const pending = board.files.get(data.fileId);
+        // Only the original uploader may cancel a still-pending upload. If a
+        // receiver has already committed a replica, preserve that completed file.
+        if (pending?.createdBy === peer.id && pending.uploading) {
+          board.files.delete(data.fileId);
+          broadcast(board, { type: "catalogue-snapshot", files: [...board.files.values()].map(publicFile) });
+        }
+        return;
+      }
+
       if (data.type === "replica-ready" || data.type === "replica-lost") {
         if (!hasOnlyKeys(data, ["type", "fileId"])) { fail(socket, "Invalid replica payload"); return; }
         const fileId = data.fileId;
@@ -577,7 +593,10 @@ export function attachBoardSignaling(server: WebSocketServer) {
         if (!file) { send(socket, { type: "replica-rejected", fileId, reason: "unknown-file" }); return; }
         if (data.type === "replica-ready") {
           file.replicas.add(peer.id);
-          if (file.createdBy === peer.id) file.uploading = false;
+          // A remote replica is proof that the streamed transfer finished and
+          // the receiver committed a durable copy. The source's own local save
+          // is not enough to expose a live-stream upload in the shared drop.
+          if (file.createdBy !== peer.id) file.uploading = false;
         } else file.replicas.delete(peer.id);
         file.version = ++board.version;
         broadcast(board, { type: "file-updated", file: publicFile(file) });

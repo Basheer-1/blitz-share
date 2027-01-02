@@ -334,10 +334,14 @@ class MainActivity : FlutterActivity() {
             var candidate: Socket? = null
             try {
                 if (isGroupOwner) {
+                    val localGroupAddress = groupOwnerAddress
+                        ?: throw IllegalStateException("Wi-Fi Direct group owner address is unavailable")
                     server = ServerSocket()
                     appServerSocket = server
                     server.reuseAddress = true
-                    server.bind(InetSocketAddress(APP_SESSION_PORT))
+                    // Bind only to the Wi-Fi Direct group interface, not every
+                    // network interface on the Android device.
+                    server.bind(InetSocketAddress(localGroupAddress, APP_SESSION_PORT))
                     publishWifiEvent(mapOf("type" to "appSessionWaiting"))
                     while (!server.isClosed) {
                         val accepted = server.accept()

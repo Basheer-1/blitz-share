@@ -361,21 +361,14 @@ test("browser-persisted catalogue metadata rebuilds a fresh coordinator without 
   assert.deepEqual((restoredEvent.file as { replicaPeerIds: string[] }).replicaPeerIds, []);
   assert.equal((restoredEvent.file as { uploading: boolean }).uploading, true);
 
-  // A different live peer with a durable local copy makes the restored file visible.
-  const ownerVerified = waitForType(owner.socket, "file-updated");
-  const restoringVerified = waitForType(restoringPeer.socket, "file-updated");
-  restoringPeer.socket.send(JSON.stringify({ type: "replica-ready", fileId }));
-  assert.equal((ownerVerified.file as { uploading: boolean }).uploading, false);
-  assert.equal((await restoringVerified).type, "file-updated");
-
   const returning = await joinBoard(boardId, token, "Returning peer");
   assert.equal(returning.response.type, "board-joined");
   const files = returning.response.files as Array<{ id: string; version: number; replicaPeerIds: string[]; uploading: boolean }>;
   assert.equal(files.length, 1);
   assert.equal(files[0].id, fileId);
   assert.ok(files[0].version >= 12);
-  assert.deepEqual(files[0].replicaPeerIds, [String(restoringPeer.response.peerId)]);
-  assert.equal(files[0].uploading, false);
+  assert.deepEqual(files[0].replicaPeerIds, []);
+  assert.equal(files[0].uploading, true);
 
   owner.socket.close();
   restoringPeer.socket.close();

@@ -514,7 +514,7 @@ class MainActivity : FlutterActivity() {
                     } catch (error: Exception) {
                         NativeCore.finishTransfer(requestId, false)
                         if (error is java.io.IOException) {
-                            removePeerSession(peerDeviceId, "Transfer connection interrupted")
+                            removePeerSession(peerDeviceId, "Transfer connection interrupted", session)
                         }
                         failures.add(source.name)
                         publishWifiEvent(mapOf(
@@ -612,7 +612,7 @@ class MainActivity : FlutterActivity() {
                         "peerDeviceId" to peerDeviceId,
                         "message" to (error.message ?: "Receive session ended")
                     ))
-                    removePeerSession(peerDeviceId, "Connection ended")
+                    removePeerSession(peerDeviceId, "Connection ended", session)
                 }
             } finally {
                 pendingApprovals.entries
@@ -631,8 +631,15 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun removePeerSession(peerDeviceId: String, reason: String) {
-        val removed = peerSessions.remove(peerDeviceId) ?: return
+    private fun removePeerSession(
+        peerDeviceId: String,
+        reason: String,
+        expectedSession: PeerSession? = null
+    ) {
+        val current = peerSessions[peerDeviceId] ?: return
+        if (expectedSession != null && current !== expectedSession) return
+        if (!peerSessions.remove(peerDeviceId, current)) return
+        val removed = current
         runCatching { removed.channel.close() }
         runCatching { removed.socket.close() }
         receivingPeers.remove(peerDeviceId)

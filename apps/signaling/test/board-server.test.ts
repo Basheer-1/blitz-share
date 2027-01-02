@@ -571,6 +571,17 @@ test("streamed file becomes visible only after a receiver confirms its durable r
   const receiverEvent = await receiverUpdate;
   assert.equal(receiverEvent.type, "file-updated");
 
+  // A third device joining later must receive the completed catalogue entry
+  // together with the currently online peers that hold verified replicas.
+  const third = await joinDrop("192.0.2.88");
+  assert.equal(third.response.type, "board-joined");
+  assert.equal((third.response.files as Array<Record<string, unknown>>).length, 1);
+  const thirdFile = (third.response.files as Array<Record<string, unknown>>)[0];
+  assert.equal(thirdFile.uploading, false);
+  assert.equal((thirdFile.replicaPeerIds as string[]).length, 2);
+  assert.equal((third.response.peers as unknown[]).length, 2);
+  third.socket.close();
+
   const peerLeft = waitForType(receiver.socket, "peer-left");
   const snapshot = waitForType(receiver.socket, "catalogue-snapshot");
   sender.socket.close();

@@ -539,6 +539,26 @@ test("streamed file becomes visible only after a receiver confirms its durable r
   assert.equal(pending.type, "file-added");
   assert.equal((pending.file as Record<string, unknown>).uploading, true);
 
+  // Saving a durable copy on the sender must not expose the file to the drop.
+  const senderSaved = waitForType(sender.socket, "file-updated");
+  const receiverStillPending = waitForType(receiver.socket, "file-updated");
+  sender.socket.send(JSON.stringify({
+    type: "publish-files",
+    files: [{
+      fileId,
+      name: "verified-stream.bin",
+      size: 4096,
+      mimeType: "application/octet-stream",
+      sha256: "d".repeat(64),
+      uploading: false
+    }]
+  }));
+  const senderSavedEvent = await senderSaved;
+  assert.equal(senderSavedEvent.type, "file-updated");
+  assert.equal((senderSavedEvent.file as Record<string, unknown>).uploading, true);
+  assert.equal((await receiverStillPending).type, "file-updated");
+  assert.equal((await waitForType(receiver.socket, "heartbeat-ack").catch(() => ({type:"none"}))).type, "none");
+
   const completed = waitForType(sender.socket, "file-updated");
   const receiverUpdate = waitForType(receiver.socket, "file-updated");
   receiver.socket.send(JSON.stringify({ type: "replica-ready", fileId }));

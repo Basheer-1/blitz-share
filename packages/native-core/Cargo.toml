@@ -1,0 +1,13 @@
+[package]
+name = "blitzshare-native-core"
+version = "0.1.0"
+edition = "2024"
+license = "UNLICENSED"
+publish = false
+
+[lib]
+name = "blitzshare_native_core"
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[dependencies]
+jni = "0.21"

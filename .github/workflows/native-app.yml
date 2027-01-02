@@ -1,0 +1,76 @@
+name: Native app foundation
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "apps/native/**"
+      - "packages/native-core/**"
+      - "docs/NATIVE-APP-ARCHITECTURE.md"
+      - "scripts/bootstrap-native-app.sh"
+      - "scripts/build-native-core-android.sh"
+      - ".github/workflows/native-app.yml"
+  push:
+    branches: [main]
+    paths:
+      - "apps/native/**"
+      - "packages/native-core/**"
+      - "docs/NATIVE-APP-ARCHITECTURE.md"
+      - "scripts/bootstrap-native-app.sh"
+      - "scripts/build-native-core-android.sh"
+      - ".github/workflows/native-app.yml"
+
+jobs:
+  rust-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Test native core
+        run: cargo test --manifest-path packages/native-core/Cargo.toml
+
+  flutter:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+      - name: Generate Android, Windows, and Linux Flutter projects
+        working-directory: apps/native
+        run: bash ../../scripts/bootstrap-native-app.sh
+      - name: Resolve Flutter dependencies
+        working-directory: apps/native
+        run: flutter pub get
+      - name: Analyze Flutter app
+        working-directory: apps/native
+        run: flutter analyze
+      - name: Run Flutter tests
+        working-directory: apps/native
+        run: flutter test
+      - name: Install Android API 36 and NDK
+        shell: bash
+        run: |
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT}}"
+          SDKMANAGER="$(find "$SDK_ROOT/cmdline-tools" -type f -name sdkmanager | sort | tail -n 1)"
+          test -x "$SDKMANAGER"
+          set +o pipefail
+          yes | "$SDKMANAGER" "platforms;android-36" "ndk;27.2.12479018"
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,x86_64-linux-android
+      - name: Install cargo-ndk
+        run: cargo install cargo-ndk --locked
+      - name: Build Rust Android JNI libraries
+        run: bash scripts/build-native-core-android.sh
+      - name: Build Android debug APK
+        working-directory: apps/native
+        run: flutter build apk --debug
+      - name: Upload Android debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: blitzshare-android-debug
+          path: apps/native/build/app/outputs/flutter-apk/app-debug.apk
+          if-no-files-found: error
+          retention-days: 7

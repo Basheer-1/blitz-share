@@ -9,3 +9,12 @@ coverage/
 *.log
 .DS_Store
 .vercel
+
+# Native BlitzShare build outputs
+apps/native/.dart_tool/
+apps/native/build/
+apps/native/android/.gradle/
+apps/native/android/local.properties
+apps/native/android/app/build/
+apps/native/android/app/src/main/jniLibs/
+packages/native-core/target/

@@ -102,6 +102,11 @@ class MainActivity : FlutterActivity() {
                         if (filePath.isNullOrBlank()) result.error("INVALID_FILE", "A file path is required", null)
                         else sendFile(filePath, result)
                     }
+                    "sendFiles" -> {
+                        val paths = call.argument<List<String>>("paths")
+                        if (paths.isNullOrEmpty()) result.error("INVALID_FILES", "At least one file is required", null)
+                        else sendFiles(paths, result)
+                    }
                     "startReceiving" -> startReceiving(result)
                     "disconnectPeer" -> disconnectPeer(result)
                     "respondIncomingTransfer" -> {
@@ -387,7 +392,10 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun sendFile(filePath: String, result: MethodChannel.Result) {
+    private fun sendFile(filePath: String, result: MethodChannel.Result) =
+        sendFiles(listOf(filePath), result)
+
+    private fun sendFiles(filePaths: List<String>, result: MethodChannel.Result) {
         val channel = secureChannel
         if (channel == null || appSocket?.isClosed != false) {
             result.error("SESSION_NOT_READY", "Connect to a BlitzShare device first", null)
@@ -397,28 +405,90 @@ class MainActivity : FlutterActivity() {
             result.error("TRANSFER_BUSY", "Finish the current transfer mode first", null)
             return
         }
-        val source = File(filePath)
-        if (!source.isFile || !source.canRead()) {
-            result.error("FILE_UNAVAILABLE", "The selected file cannot be read", null)
+        val sources = filePaths.distinct().map(::File)
+        val invalid = sources.firstOrNull { !it.isFile || !it.canRead() }
+        if (invalid != null) {
+            result.error("FILE_UNAVAILABLE", "The selected file cannot be read: ${invalid.name}", null)
             return
         }
+
+        val jobs = linkedMapOf<String, File>()
+        sources.forEach { source ->
+            val requestId = UUID.randomUUID().toString()
+            if (!NativeCore.queueTransfer(
+                    requestId,
+                    channel.peerDeviceId,
+                    source.name,
+                    source.length()
+                )) {
+                result.error("TRANSFER_QUEUE_FAILED", "Rust transfer scheduler rejected ${source.name}", null)
+                return
+            }
+            jobs[requestId] = source
+        }
+
         sendActive = true
         socketExecutor.execute {
             val socket = appSocket
             val previousTimeout = socket?.soTimeout ?: 0
+            var activeRequestId: String? = null
+            var sentCount = 0
+            val failures = mutableListOf<String>()
             try {
-                // Give the receiver time to enter receive mode and approve the offer.
+                // Give the receiver time to enter receive mode and approve each queued file.
                 socket?.soTimeout = TimeUnit.MINUTES.toMillis(6).toInt()
-                TransferStream.sendFile(channel, source) { progress ->
-                    publishWifiEvent(mapOf("type" to "fileSendProgress",
-                        "transferId" to progress.transferId,
-                        "transferredBytes" to progress.transferredBytes,
-                        "totalBytes" to progress.totalBytes))
+                while (true) {
+                    val requestId = NativeCore.startNextTransfer()
+                    if (requestId.isBlank()) break
+                    activeRequestId = requestId
+                    val source = jobs[requestId]
+                        ?: throw IllegalStateException("Rust scheduler returned an unknown transfer ID")
+                    check(NativeCore.markTransferTransferring(requestId)) {
+                        "Rust scheduler could not activate the queued transfer"
+                    }
+                    try {
+                        TransferStream.sendFile(channel, source) { progress ->
+                            publishWifiEvent(mapOf(
+                                "type" to "fileSendProgress",
+                                "schedulerTransferId" to requestId,
+                                "transferId" to progress.transferId,
+                                "transferredBytes" to progress.transferredBytes,
+                                "totalBytes" to progress.totalBytes
+                            ))
+                        }
+                        check(NativeCore.finishTransfer(requestId, true)) {
+                            "Rust scheduler could not complete the transfer"
+                        }
+                        sentCount++
+                        publishWifiEvent(mapOf(
+                            "type" to "fileSendComplete",
+                            "schedulerTransferId" to requestId,
+                            "fileName" to source.name
+                        ))
+                    } catch (error: Exception) {
+                        NativeCore.finishTransfer(requestId, false)
+                        failures.add(source.name)
+                        publishWifiEvent(mapOf(
+                            "type" to "fileTransferError",
+                            "fileName" to source.name,
+                            "message" to (error.message ?: "File send failed")
+                        ))
+                    } finally {
+                        activeRequestId = null
+                    }
                 }
-                publishWifiEvent(mapOf("type" to "fileSendComplete", "fileName" to source.name))
-                handler.post { result.success("File sent and verified by the receiver") }
+                val summary = if (failures.isEmpty()) {
+                    "Sent and verified $sentCount file(s)"
+                } else {
+                    "Sent $sentCount file(s); failed: ${failures.joinToString()}"
+                }
+                handler.post { result.success(summary) }
             } catch (error: Exception) {
-                publishWifiEvent(mapOf("type" to "fileTransferError", "message" to (error.message ?: "File send failed")))
+                activeRequestId?.let { NativeCore.finishTransfer(it, false) }
+                publishWifiEvent(mapOf(
+                    "type" to "fileTransferError",
+                    "message" to (error.message ?: "Queued transfer failed")
+                ))
                 handler.post { result.error("FILE_SEND_FAILED", error.message, null) }
             } finally {
                 runCatching { socket?.soTimeout = previousTimeout }

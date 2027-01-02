@@ -56,6 +56,8 @@ class DiscoveryForegroundService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private val preferences by lazy { getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
     private val lastSeen = mutableMapOf<String, Long>()
+    private val blePeerCache = mutableMapOf<String, Map<String, Any?>>()
+    private val wifiPeerCache = mutableMapOf<String, Map<String, Any?>>()
     private var expiryTask: Runnable? = null
     private var scanCallback: ScanCallback? = null
     private var advertiseCallback: AdvertiseCallback? = null
@@ -205,7 +207,9 @@ class DiscoveryForegroundService : Service() {
             ?: runCatching { device.name }.getOrNull()
             ?: "Android device"
         lastSeen[id] = System.currentTimeMillis()
-        emit("peer", mapOf("id" to id, "name" to name, "rssi" to result.rssi))
+        val peer = mapOf<String, Any?>("id" to id, "name" to name, "rssi" to result.rssi)
+        blePeerCache[id] = peer
+        emit("peer", peer)
     }
 
     private fun scheduleExpiry() {
@@ -236,6 +240,7 @@ class DiscoveryForegroundService : Service() {
         advertiser = null
         lastSeen.keys.toList().forEach { emit("expired", mapOf("id" to it)) }
         lastSeen.clear()
+        blePeerCache.clear()
     }
 
     private fun startWifiDirectDiscovery() {
@@ -290,13 +295,15 @@ class DiscoveryForegroundService : Service() {
         try {
             manager.requestPeers(channel) { peers: WifiP2pDeviceList ->
                 peers.deviceList.forEach { device ->
-                    emit("wifiPeer", mapOf(
+                    val peer = mapOf<String, Any?>(
                         "id" to device.deviceAddress,
                         "name" to device.deviceName.ifBlank { "Wi-Fi Direct device" },
                         "status" to device.status,
                         "statusLabel" to wifiDeviceStatus(device.status),
                         "protocol" to "wifi_direct"
-                    ))
+                    )
+                    wifiPeerCache[device.deviceAddress] = peer
+                    emit("wifiPeer", peer)
                 }
             }
         } catch (_: SecurityException) {
@@ -348,10 +355,11 @@ class DiscoveryForegroundService : Service() {
     }
 
     private fun sendSnapshot() {
-        lastSeen.keys.toList().forEach { id ->
-            emit("peer", mapOf("id" to id, "name" to "Nearby Android device", "rssi" to -100))
+        blePeerCache.values.forEach { emit("peer", it) }
+        if (p2pActive) {
+            wifiPeerCache.values.forEach { emit("wifiPeer", it) }
+            requestWifiPeers()
         }
-        if (p2pActive) requestWifiPeers()
     }
 
     private fun persistState() {

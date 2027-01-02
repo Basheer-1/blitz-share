@@ -45,6 +45,8 @@ jobs:
       - name: Run Flutter tests
         working-directory: apps/native
         run: flutter test
+      - name: Install Android API 36 platform
+        run: yes | sdkmanager "platforms;android-36"
       - name: Build Android debug APK
         working-directory: apps/native
         run: flutter build apk --debug

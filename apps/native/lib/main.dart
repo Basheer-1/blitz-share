@@ -293,6 +293,23 @@ class _NearbyPageState extends State<NearbyPage> {
     return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
   }
 
+  Future<void> _disconnectPeer() async {
+    try {
+      await _methods.invokeMethod<String>('disconnectPeer');
+      if (mounted) {
+        setState(() {
+          _sessionReady = false;
+          _receiving = false;
+          _sending = false;
+          _transferProgress = null;
+          _status = 'Disconnected';
+        });
+      }
+    } on PlatformException catch (error) {
+      if (mounted) setState(() => _status = error.message ?? error.code);
+    }
+  }
+
   Future<void> _connectWifiDirectPeer(String deviceAddress) async {
     try {
       final message = await _methods.invokeMethod<String>(
@@ -324,11 +341,12 @@ class _NearbyPageState extends State<NearbyPage> {
         title: const Text('BlitzShare',
             style: TextStyle(fontWeight: FontWeight.w700)),
         actions: [
-          IconButton(
-            tooltip: 'Settings',
-            onPressed: () {},
-            icon: const Icon(Icons.settings_outlined),
-          ),
+          if (_sessionReady)
+            IconButton(
+              tooltip: 'Disconnect',
+              onPressed: _disconnectPeer,
+              icon: const Icon(Icons.link_off_rounded),
+            ),
           const SizedBox(width: 8),
         ],
       ),

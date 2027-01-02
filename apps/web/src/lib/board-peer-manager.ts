@@ -33,7 +33,13 @@ export class BoardPeerManager {
   private readonly initiated = new Set<string>();
   private readonly sourceFiles = new Map<string, File>();
   private readonly activeFileSends = new Set<string>();
-  private readonly peerSendQueues = new Map<string, Promise<void>>();
+  private sendQueue: Promise<void> = Promise.resolve();
+
+  private enqueueSend<T>(operation: () => Promise<T>): Promise<T> {
+    const task = this.sendQueue.catch(() => undefined).then(operation);
+    this.sendQueue = task.then(() => undefined, () => undefined);
+    return task;
+  }
 
   constructor(private readonly options: {
     boardId: string;
@@ -83,8 +89,7 @@ export class BoardPeerManager {
         const sendKey = `${peerId}:${fileId}`;
         if (this.activeFileSends.has(sendKey)) return;
         this.activeFileSends.add(sendKey);
-        const previous = this.peerSendQueues.get(peerId) ?? Promise.resolve();
-        const task = previous.catch(() => undefined).then(async () => {
+        const task = this.enqueueSend(async () => {
           let sourceFile = this.sourceFiles.get(fileId);
           let sourceName = sourceFile?.name ?? "";
           if (!sourceFile) {
@@ -107,14 +112,12 @@ export class BoardPeerManager {
             this.options.client.releaseUploadLock();
           }
         });
-        this.peerSendQueues.set(peerId, task);
         try {
           await task;
         } catch (error) {
           this.options.onError(error instanceof Error ? error.message : "Could not serve this shared file.");
         } finally {
           this.activeFileSends.delete(sendKey);
-          if (this.peerSendQueues.get(peerId) === task) this.peerSendQueues.delete(peerId);
         }
       },
       onResumeOffers: (offers) => this.options.onResumeOffers?.(peerId, offers)
@@ -185,22 +188,26 @@ export class BoardPeerManager {
     await session.requestBoardFile(fileId);
   }
 
-  async resumeFile(peerId: string, peerName: string, file: File, offer: ResumeOffer) {
-    const session = await this.ensureSession(peerId, peerName);
-    this.options.client.requestConnection(peerId);
-    await this.startOfferIfInitiator(peerId, session);
-    await this.options.client.acquireUploadLock();
-    try { await session.resumeFile(file, offer); }
-    finally { this.options.client.releaseUploadLock(); }
+  resumeFile(peerId: string, peerName: string, file: File, offer: ResumeOffer) {
+    return this.enqueueSend(async () => {
+      const session = await this.ensureSession(peerId, peerName);
+      this.options.client.requestConnection(peerId);
+      await this.startOfferIfInitiator(peerId, session);
+      await this.options.client.acquireUploadLock();
+      try { await session.resumeFile(file, offer); }
+      finally { this.options.client.releaseUploadLock(); }
+    });
   }
 
-  async sendFile(peerId: string, peerName: string, file: File, fileId: string) {
-    const session = await this.ensureSession(peerId, peerName);
-    this.options.client.requestConnection(peerId);
-    await this.startOfferIfInitiator(peerId, session);
-    await this.options.client.acquireUploadLock();
-    try { await session.sendFiles([file], fileId); }
-    finally { this.options.client.releaseUploadLock(); }
+  sendFile(peerId: string, peerName: string, file: File, fileId: string) {
+    return this.enqueueSend(async () => {
+      const session = await this.ensureSession(peerId, peerName);
+      this.options.client.requestConnection(peerId);
+      await this.startOfferIfInitiator(peerId, session);
+      await this.options.client.acquireUploadLock();
+      try { await session.sendFiles([file], fileId); }
+      finally { this.options.client.releaseUploadLock(); }
+    });
   }
 
   closePeer(peerId: string) {

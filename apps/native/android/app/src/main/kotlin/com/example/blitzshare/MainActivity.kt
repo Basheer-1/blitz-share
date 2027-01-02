@@ -350,10 +350,7 @@ class MainActivity : FlutterActivity() {
                 } else {
                     val host = groupOwnerAddress
                         ?: throw IllegalStateException("Wi-Fi Direct group owner address is unavailable")
-                    candidate = Socket().also {
-                        it.connect(InetSocketAddress(host, APP_SESSION_PORT), 20_000)
-                        it.soTimeout = 30_000
-                    }
+                    candidate = connectToGroupOwner(host)
                     establishPeerSession(candidate, false)
                     candidate = null
                 }
@@ -371,6 +368,26 @@ class MainActivity : FlutterActivity() {
                 synchronized(this) { appSessionStarting = false }
             }
         }
+    }
+
+    private fun connectToGroupOwner(host: String): Socket {
+        var lastError: Exception? = null
+        repeat(8) { attempt ->
+            val socket = Socket()
+            try {
+                socket.connect(InetSocketAddress(host, APP_SESSION_PORT), 3_000)
+                socket.soTimeout = 30_000
+                return socket
+            } catch (error: Exception) {
+                lastError = error
+                runCatching { socket.close() }
+                if (attempt < 7) Thread.sleep(400L * (attempt + 1))
+            }
+        }
+        throw IllegalStateException(
+            "Could not reach the BlitzShare listener on the Wi-Fi Direct group owner",
+            lastError
+        )
     }
 
     private fun establishPeerSession(socket: Socket, isServer: Boolean) {

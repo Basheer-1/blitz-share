@@ -26,7 +26,6 @@ import android.net.wifi.p2p.WifiP2pInfo
 import android.net.wifi.p2p.WifiP2pManager
 import android.net.wifi.WpsInfo
 import android.provider.Settings
-import org.json.JSONObject
 import java.io.BufferedReader
 import java.io.BufferedWriter
 import java.io.InputStreamReader
@@ -34,7 +33,6 @@ import java.io.OutputStreamWriter
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
-import java.nio.charset.StandardCharsets
 import java.util.concurrent.Executors
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -407,25 +405,24 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 candidate.soTimeout = 30_000
-                val channel = SecureRecordChannel.establish(candidate, isGroupOwner)
+                val established = SecureRecordChannel.establish(
+                    candidate,
+                    isGroupOwner,
+                    DeviceIdentityStore(applicationContext),
+                    localDeviceName()
+                )
                 candidate.soTimeout = 0
-                val localHello = JSONObject().apply {
-                    put("type", "secure_session")
-                    put("protocol", APP_PROTOCOL)
-                    put("deviceName", localDeviceName())
-                    put("nonce", UUID.randomUUID().toString())
-                }
-                channel.sendRecord(localHello.toString().toByteArray(StandardCharsets.UTF_8))
-                val remoteHello = JSONObject(String(channel.receiveRecord(), StandardCharsets.UTF_8))
-                validateSecureHello(remoteHello)
-                secureChannel = channel
+                secureChannel = established.channel
                 appSocket = candidate
                 publishWifiEvent(mapOf(
                     "type" to "appSessionReady",
-                    "peerName" to remoteHello.optString("deviceName", "BlitzShare device"),
+                    "peerName" to established.peerDeviceName,
+                    "peerDeviceId" to established.peerDeviceId,
+                    "peerFingerprint" to established.peerFingerprint,
                     "protocol" to APP_PROTOCOL,
                     "encrypted" to true,
-                    "identityVerified" to false
+                    "identityVerified" to true,
+                    "firstContact" to established.firstContact
                 ))
                 candidate = null
             } catch (error: Exception) {
@@ -562,15 +559,6 @@ class MainActivity : FlutterActivity() {
                 receiveActive = false
                 publishWifiEvent(mapOf("type" to "receiveLoopStopped"))
             }
-        }
-    }
-
-    private fun validateSecureHello(message: JSONObject) {
-        if (message.optString("type") != "secure_session" ||
-            message.optString("protocol") != APP_PROTOCOL ||
-            message.optString("nonce").isBlank() ||
-            message.optString("deviceName").isBlank()) {
-            throw IllegalStateException("The nearby device sent an invalid BlitzShare session hello")
         }
     }
 

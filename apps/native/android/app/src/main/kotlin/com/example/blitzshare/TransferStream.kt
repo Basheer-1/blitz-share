@@ -92,10 +92,11 @@ internal object TransferStream {
      */
     fun receiveFile(
         channel: SecureRecordChannel,
-        downloadsDirectory: File,
+        partialDirectory: File,
         onOffer: (TransferOffer) -> Boolean,
+        publishFile: (File, String) -> String,
         onProgress: (TransferProgress) -> Unit = {}
-    ): File? {
+    ): String? {
         val offerJson = JSONObject(String(channel.receiveRecord(), StandardCharsets.UTF_8))
         require(offerJson.optString("type") == "file_offer") { "Expected a file offer" }
         val id = offerJson.optString("transferId")
@@ -115,14 +116,14 @@ internal object TransferStream {
             return null
         }
 
-        if (!downloadsDirectory.exists() && !downloadsDirectory.mkdirs()) {
+        if (!partialDirectory.exists() && !partialDirectory.mkdirs()) {
             throw IllegalStateException("Could not create Downloads directory")
         }
-        require(downloadsDirectory.isDirectory && downloadsDirectory.canWrite()) {
+        require(partialDirectory.isDirectory && partialDirectory.canWrite()) {
             "Downloads directory is not writable"
         }
-        val partial = File(downloadsDirectory, ".blitzshare-$id.part")
-        require(partial.canonicalFile.parentFile == downloadsDirectory.canonicalFile) {
+        val partial = File(partialDirectory, ".blitzshare-$id.part")
+        require(partial.canonicalFile.parentFile == partialDirectory.canonicalFile) {
             "Invalid partial file path"
         }
         var offset = if (partial.isFile) partial.length() else 0L
@@ -160,32 +161,16 @@ internal object TransferStream {
         require(received == size) { "Received file size does not match the offer" }
         require(sha256(partial) == offer.sha256) { "SHA-256 verification failed" }
 
-        val finalFile = uniqueDestination(downloadsDirectory, rawName)
-        if (!partial.renameTo(finalFile)) {
-            FileInputStream(partial).use { input ->
-                FileOutputStream(finalFile).use { output -> input.copyTo(output); output.fd.sync() }
-            }
-            if (!partial.delete()) finalFile.delete()
-        }
+        val publishedLocation = publishFile(partial, rawName)
+        require(publishedLocation.isNotBlank()) { "Downloads publishing returned no location" }
+        if (!partial.delete()) partial.deleteOnExit()
         channel.sendRecord(JSONObject().apply {
             put("type", "file_complete")
             put("transferId", id)
             put("verified", true)
-            put("fileName", finalFile.name)
+            put("location", publishedLocation)
         }.toString().toByteArray(StandardCharsets.UTF_8))
-        return finalFile
-    }
-
-    private fun uniqueDestination(directory: File, name: String): File {
-        val base = name.substringBeforeLast('.', name)
-        val extension = name.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }
-        var candidate = File(directory, name)
-        var index = 1
-        while (candidate.exists()) {
-            candidate = File(directory, "$base ($index)$extension")
-            index++
-        }
-        return candidate
+        return publishedLocation
     }
 
     private fun sha256(file: File): String = FileInputStream(file).use { input ->

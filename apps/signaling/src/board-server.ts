@@ -415,7 +415,9 @@ export function attachBoardSignaling(server: WebSocketServer) {
             createdAt: value.createdAt,
             createdBy: value.createdBy,
             version,
-            replicas: new Set(), uploading: false
+            // Restored catalogue metadata is not proof that any device still has a verified copy.
+            // Keep it hidden until a live peer advertises its durable local replica.
+            replicas: new Set(), uploading: true
           };
           board.files.set(file.id, file);
           broadcast(board, { type: "file-added", file: publicFile(file) });

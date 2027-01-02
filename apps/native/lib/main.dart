@@ -495,7 +495,7 @@ class _NearbyPageState extends State<NearbyPage> {
                       children: _connectedPeers.values.map((peer) => ChoiceChip(
                         label: Text(peer.name),
                         selected: _selectedPeerId == peer.id,
-                        onSelected: (_) => setState(() {
+                        onSelected: _sending || _receiving ? null : (_) => setState(() {
                           _selectedPeerId = peer.id;
                           _status = 'Selected ${peer.name}';
                         }),

@@ -15,6 +15,16 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.ParcelUuid
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.net.wifi.p2p.WifiP2pConfig
+import android.net.wifi.p2p.WifiP2pDevice
+import android.net.wifi.p2p.WifiP2pDeviceList
+import android.net.wifi.p2p.WifiP2pInfo
+import android.net.wifi.p2p.WifiP2pManager
+import android.net.wifi.WpsInfo
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.EventChannel
@@ -37,6 +47,10 @@ class MainActivity : FlutterActivity() {
     private var advertiseCallback: AdvertiseCallback? = null
     private val lastSeen = mutableMapOf<String, Long>()
     private var expiryTask: Runnable? = null
+    private var wifiP2pManager: WifiP2pManager? = null
+    private var wifiP2pChannel: WifiP2pManager.Channel? = null
+    private var wifiP2pReceiver: BroadcastReceiver? = null
+    private var wifiReceiverRegistered = false
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -57,6 +71,16 @@ class MainActivity : FlutterActivity() {
                 when (call.method) {
                     "getAndroidSdk" -> result.success(Build.VERSION.SDK_INT)
                     "startDiscovery" -> startDiscovery(result)
+                    "startWifiDirectDiscovery" -> startWifiDirectDiscovery(result)
+                    "connectWifiDirectPeer" -> {
+                        val address = call.argument<String>("deviceAddress")
+                        if (address.isNullOrBlank()) result.error("INVALID_DEVICE", "A Wi-Fi Direct device address is required", null)
+                        else connectWifiDirectPeer(address, result)
+                    }
+                    "stopWifiDirectDiscovery" -> {
+                        stopWifiDirectDiscovery()
+                        result.success("Wi-Fi Direct discovery stopped")
+                    }
                     "stopDiscovery" -> {
                         stopDiscovery()
                         result.success("Discovery stopped")
@@ -160,6 +184,171 @@ class MainActivity : FlutterActivity() {
         result.success("Discovering nearby BlitzShare devices")
     }
 
+
+    private fun startWifiDirectDiscovery(result: MethodChannel.Result) {
+        val manager = getSystemService(Context.WIFI_P2P_SERVICE) as? WifiP2pManager
+        if (manager == null) {
+            result.error("WIFI_P2P_UNAVAILABLE", "Wi-Fi Direct is not available on this device", null)
+            return
+        }
+        val channel = manager.initialize(this, mainLooper) {
+            publishStatus("Wi-Fi Direct channel disconnected; restart discovery")
+        }
+        wifiP2pManager = manager
+        wifiP2pChannel = channel
+        if (!wifiReceiverRegistered) {
+            val filter = IntentFilter().apply {
+                addAction(WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION)
+                addAction(WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION)
+                addAction(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION)
+                addAction(WifiP2pManager.WIFI_P2P_THIS_DEVICE_CHANGED_ACTION)
+            }
+            val receiver = object : BroadcastReceiver() {
+                override fun onReceive(context: Context, intent: Intent) {
+                    when (intent.action) {
+                        WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION -> {
+                            val state = intent.getIntExtra(WifiP2pManager.EXTRA_WIFI_STATE, -1)
+                            publishStatus(if (state == WifiP2pManager.WIFI_P2P_STATE_ENABLED) "Wi-Fi Direct is enabled" else "Wi-Fi Direct is disabled")
+                        }
+                        WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION -> requestWifiPeers()
+                        WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION -> requestWifiConnectionInfo()
+                        WifiP2pManager.WIFI_P2P_THIS_DEVICE_CHANGED_ACTION -> {
+                            val device = if (Build.VERSION.SDK_INT >= 33) {
+                                intent.getParcelableExtra(WifiP2pManager.EXTRA_WIFI_P2P_DEVICE, WifiP2pDevice::class.java)
+                            } else {
+                                @Suppress("DEPRECATION")
+                                intent.getParcelableExtra(WifiP2pManager.EXTRA_WIFI_P2P_DEVICE)
+                            }
+                            device?.let { publishWifiEvent(mapOf("type" to "wifiThisDevice", "name" to it.deviceName, "status" to it.status)) }
+                        }
+                    }
+                }
+            }
+            wifiP2pReceiver = receiver
+            @Suppress("DEPRECATION")
+            registerReceiver(receiver, filter)
+            wifiReceiverRegistered = true
+        }
+        try {
+            manager.discoverPeers(channel, object : WifiP2pManager.ActionListener {
+                override fun onSuccess() {
+                    publishStatus("Scanning for nearby Wi-Fi Direct devices")
+                    result.success("Wi-Fi Direct peer discovery started")
+                }
+                override fun onFailure(reason: Int) {
+                    result.error("WIFI_P2P_DISCOVERY_FAILED", wifiP2pFailure(reason), null)
+                }
+            })
+        } catch (security: SecurityException) {
+            result.error("WIFI_P2P_PERMISSION", "Nearby Wi-Fi permission is missing", null)
+        } catch (error: Exception) {
+            result.error("WIFI_P2P_START_FAILED", error.message, null)
+        }
+    }
+
+    private fun requestWifiPeers() {
+        val manager = wifiP2pManager ?: return
+        val channel = wifiP2pChannel ?: return
+        try {
+            manager.requestPeers(channel) { peers: WifiP2pDeviceList ->
+                peers.deviceList.forEach { device ->
+                    publishWifiEvent(mapOf("type" to "wifiPeer", "peer" to mapOf(
+                        "id" to device.deviceAddress,
+                        "name" to device.deviceName.ifBlank { "Wi-Fi Direct device" },
+                        "status" to device.status,
+                        "statusLabel" to wifiDeviceStatus(device.status),
+                        "protocol" to "wifi_direct"
+                    )))
+                }
+            }
+        } catch (security: SecurityException) {
+            publishStatus("Wi-Fi Direct permission is missing")
+        }
+    }
+
+    private fun connectWifiDirectPeer(address: String, result: MethodChannel.Result) {
+        val manager = wifiP2pManager
+        val channel = wifiP2pChannel
+        if (manager == null || channel == null) {
+            result.error("WIFI_P2P_NOT_STARTED", "Start Wi-Fi Direct discovery first", null)
+            return
+        }
+        val config = WifiP2pConfig().apply {
+            deviceAddress = address
+            wps.setup = WpsInfo.PBC
+        }
+        try {
+            manager.connect(channel, config, object : WifiP2pManager.ActionListener {
+                override fun onSuccess() {
+                    publishWifiEvent(mapOf("type" to "wifiConnecting", "deviceAddress" to address))
+                    result.success("Wi-Fi Direct connection negotiation started")
+                }
+                override fun onFailure(reason: Int) {
+                    result.error("WIFI_P2P_CONNECT_FAILED", wifiP2pFailure(reason), null)
+                }
+            })
+        } catch (security: SecurityException) {
+            result.error("WIFI_P2P_PERMISSION", "Nearby Wi-Fi permission is missing", null)
+        }
+    }
+
+    private fun requestWifiConnectionInfo() {
+        val manager = wifiP2pManager ?: return
+        val channel = wifiP2pChannel ?: return
+        try {
+            manager.requestConnectionInfo(channel) { info: WifiP2pInfo ->
+                if (info.groupFormed) {
+                    publishWifiEvent(mapOf("type" to "wifiConnected", "isGroupOwner" to info.isGroupOwner,
+                        "groupOwnerAddress" to info.groupOwnerAddress?.hostAddress))
+                } else {
+                    publishWifiEvent(mapOf("type" to "wifiDisconnected"))
+                }
+            }
+        } catch (security: SecurityException) {
+            publishStatus("Unable to read Wi-Fi Direct connection state: permission missing")
+        }
+    }
+
+    private fun publishWifiEvent(event: Map<String, Any?>) {
+        handler.post { eventSink?.success(event) }
+    }
+
+    private fun wifiP2pFailure(reason: Int): String = when (reason) {
+        WifiP2pManager.BUSY -> "Wi-Fi Direct is busy; try again shortly"
+        WifiP2pManager.ERROR -> "Wi-Fi Direct encountered an internal error"
+        WifiP2pManager.P2P_UNSUPPORTED -> "Wi-Fi Direct is not supported by this device"
+        else -> "Wi-Fi Direct operation failed (code $reason)"
+    }
+
+    private fun wifiDeviceStatus(status: Int): String = when (status) {
+        WifiP2pDevice.AVAILABLE -> "Available"
+        WifiP2pDevice.INVITED -> "Invited"
+        WifiP2pDevice.CONNECTED -> "Connected"
+        WifiP2pDevice.FAILED -> "Failed"
+        WifiP2pDevice.UNAVAILABLE -> "Unavailable"
+        else -> "Unknown"
+    }
+
+    private fun stopWifiDirectDiscovery() {
+        val manager = wifiP2pManager
+        val channel = wifiP2pChannel
+        if (manager != null && channel != null) {
+            runCatching {
+                manager.stopPeerDiscovery(channel, object : WifiP2pManager.ActionListener {
+                    override fun onSuccess() {}
+                    override fun onFailure(reason: Int) {}
+                })
+            }
+        }
+        if (wifiReceiverRegistered) {
+            wifiP2pReceiver?.let { receiver -> runCatching { unregisterReceiver(receiver) } }
+            wifiReceiverRegistered = false
+        }
+        wifiP2pReceiver = null
+        wifiP2pManager = null
+        wifiP2pChannel = null
+    }
+
     private fun publishPeer(result: ScanResult) {
         val device = result.device
         val id = device.address
@@ -222,6 +411,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onDestroy() {
         stopDiscovery()
+        stopWifiDirectDiscovery()
         super.onDestroy()
     }
 }

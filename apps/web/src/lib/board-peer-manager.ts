@@ -6,6 +6,11 @@ import { getPersistentPeerId, type DistributedBoardClient } from "@/lib/distribu
 
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+// UUID ordering must be identical on every device regardless of UI locale.
+function isInitiator(localPeerId: string, remotePeerId: string) {
+  return localPeerId < remotePeerId;
+}
+
 async function derivePeerKey(boardToken: string, localPeerId: string, remotePeerId: string) {
   const base64 = boardToken.replace(/-/g, "+").replace(/_/g, "/") + "=";
   const raw = Uint8Array.from(atob(base64), (character) => character.charCodeAt(0));
@@ -81,7 +86,7 @@ export class BoardPeerManager {
   }
 
   private async createSession(peerId: string, peerName: string): Promise<P2PSession> {
-    const role = this.localPeerId.localeCompare(peerId) < 0 ? "sender" : "receiver";
+    const role = isInitiator(this.localPeerId, peerId) ? "sender" : "receiver";
     const encryptionKey = await derivePeerKey(this.options.boardToken, this.localPeerId, peerId);
     let session: P2PSession;
     session = new P2PSession({
@@ -201,7 +206,7 @@ export class BoardPeerManager {
   }
 
   private async startOfferIfInitiator(peerId: string, session: P2PSession) {
-    if (this.localPeerId.localeCompare(peerId) >= 0 || this.initiated.has(peerId)) return;
+    if (!isInitiator(this.localPeerId, peerId) || this.initiated.has(peerId)) return;
     this.initiated.add(peerId);
     try {
       await session.startLocalOffer();

@@ -1,3 +1,6 @@
+// The Flutter Material library remains the stable cross-platform widget API.
+// ignore_for_file: deprecated_member_use
+
 import 'dart:async';
 import 'dart:io';
 

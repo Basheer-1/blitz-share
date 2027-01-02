@@ -132,7 +132,7 @@ These are product targets, not all implemented Android features. Concurrent tran
 3. Android BLE discovery and Wi-Fi Direct connection. (Implemented; physical-device validation pending)
 4. Android encrypted direct transfer, approval, Downloads, integrity, and resume. (Implemented prototype; physical-device validation pending)
 5. Android background discovery service and TOFU device identity. (Implemented; process-death transfer recovery and first-contact out-of-band verification remain)
-6. Multi-peer/concurrent scheduling and Rust-backed transfer lifecycle. (Outstanding)
+6. Concurrent transfer scheduling, Rust-backed checkpoint/resume lifecycle, and process-death transfer recovery. (Outstanding)
 7. Windows adapter and cross-platform Android/Windows testing. (Outstanding)
 8. Linux adapter and Android/Windows/Linux testing. (Outstanding)
 9. Quick Share interoperability research and isolated adapter spike. (Future investigation)

@@ -10,7 +10,7 @@ fn to_java_string(env: &mut JNIEnv<'_>, value: &str) -> jstring {
         .unwrap_or(std::ptr::null_mut())
 }
 
-#[no_mangle]
+#[unsafe(no_mangle)]
 pub extern "system" fn Java_com_example_blitzshare_NativeCore_nativeVersion(
     mut env: JNIEnv<'_>,
     _this: JObject<'_>,

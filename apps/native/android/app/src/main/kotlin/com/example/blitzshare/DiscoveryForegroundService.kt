@@ -355,6 +355,8 @@ class DiscoveryForegroundService : Service() {
         else -> "Unknown"
     }
 
+    private fun emit(type: String, message: String) = emit(type, mapOf("message" to message))
+
     private fun emit(type: String, fields: Map<String, Any?> = emptyMap()) {
         val event = Intent(ACTION_EVENT).setPackage(packageName).putExtra(EXTRA_EVENT_TYPE, type)
         fields.forEach { (key, value) ->

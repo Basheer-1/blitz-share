@@ -59,11 +59,13 @@ The portable core now implements and tests a strict capability intersection:
 
 This is policy logic only; it does not create an OS-level Wi-Fi Direct or Wi-Fi Aware connection. Platform adapters must report real device capabilities before this function is called.
 
-## Current Android discovery slice
+## Current Android discovery and Wi-Fi Direct slice
 
-The first Android adapter prototype advertises and scans for the versioned BlitzShare BLE service UUID. It uses balanced scan/advertising modes, exposes peer name and RSSI to Flutter through method/event channels, and expires peers after ten seconds without an update. Android runtime permissions are requested according to the Android SDK level.
+The Android adapter advertises and scans for the versioned BlitzShare BLE service UUID using balanced BLE modes. It also uses Android WifiP2pManager to discover Wi-Fi Direct peers, reports peer names/status to Flutter, and lets the user initiate a Wi-Fi Direct connection to a selected P2P peer. Connection-state broadcasts are surfaced to Flutter with group-owner information. BLE peers expire after ten seconds without an update.
 
-This slice currently runs discovery while the app process/activity is active. It does not yet implement a foreground service, screen-lock/background guarantees, Wi-Fi Direct negotiation, secure session establishment, or file transfer. BLE discovery only identifies BlitzShare peers; it does not prove that a peer supports a bulk-transfer transport. Those capabilities must be negotiated separately before sending any files.
+The Android manifest declares BLE and Wi-Fi Direct capabilities and API-appropriate nearby-device permissions. Runtime permission requests distinguish Android 12+ Bluetooth permissions, Android 13+ NEARBY_WIFI_DEVICES, and location permission required for pre-Android-13 Wi-Fi Direct discovery.
+
+This is still a foreground Activity-scoped prototype. It does not yet implement a foreground service, screen-lock/background guarantees, authenticated peer identity, secure session establishment, TCP listener/client, receiver approval, or file transfer. A generic Wi-Fi Direct peer is not assumed to run BlitzShare; the UI labels its app compatibility as unverified. Successful Wi-Fi Direct group formation is only a link-layer connection, not proof that an application data session is ready.
 
 ## Quick Share interoperability
 

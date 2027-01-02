@@ -89,15 +89,10 @@ export default function DistributedBoardPage() {
         bulkRejectorsRef.current.delete(fileId);
         bulkReceiver(saved.file);
       } else {
-        const downloadUrl = URL.createObjectURL(saved.file);
-        const anchor = document.createElement("a");
-        anchor.href = downloadUrl;
-        anchor.download = saved.record.name;
-        document.body.appendChild(anchor);
-        anchor.click();
-        anchor.remove();
-        window.setTimeout(() => URL.revokeObjectURL(downloadUrl), 60_000);
-        setStatus(`Downloaded ${received.name}`);
+        // Background replication and resumed transfers must not trigger a
+        // browser download outside a user gesture. The file is already saved;
+        // the Download button can now read this durable copy synchronously.
+        setStatus(`Saved ${received.name} to this device`);
       }
     } catch (cause) {
       const failure = cause instanceof Error ? cause : new Error("Could not store the received board file.");

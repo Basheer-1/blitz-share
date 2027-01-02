@@ -31,10 +31,10 @@ internal object AndroidDownloads {
         val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension.lowercase())
             ?: "application/octet-stream"
         val values = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, name)
-            put(MediaStore.Downloads.MIME_TYPE, mime)
-            put(MediaStore.Downloads.RELATIVE_PATH, SUBDIRECTORY)
-            put(MediaStore.Downloads.IS_PENDING, 1)
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH, SUBDIRECTORY)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
         }
         val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             ?: throw IllegalStateException("Android could not create a Downloads entry")
@@ -42,7 +42,7 @@ internal object AndroidDownloads {
             val output = resolver.openOutputStream(uri, "w")
                 ?: throw IllegalStateException("Android could not open the Downloads entry")
             FileInputStream(source).use { input -> output.use { input.copyTo(it) } }
-            val ready = ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }
+            val ready = ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING, 0) }
             resolver.update(uri, ready, null, null)
             return uri.toString()
         } catch (error: Exception) {
@@ -54,8 +54,8 @@ internal object AndroidDownloads {
     private fun uniqueMediaStoreName(context: Context, requested: String): String {
         val base = requested.substringBeforeLast('.', requested)
         val extension = requested.substringAfterLast('.', "").let { if (it.isEmpty()) "" else ".$it" }
-        val projection = arrayOf(MediaStore.Downloads.DISPLAY_NAME)
-        val selection = "${MediaStore.Downloads.RELATIVE_PATH}=? AND ${MediaStore.Downloads.DISPLAY_NAME}=?"
+        val projection = arrayOf(MediaStore.MediaColumns.DISPLAY_NAME)
+        val selection = "${MediaStore.MediaColumns.RELATIVE_PATH}=? AND ${MediaStore.MediaColumns.DISPLAY_NAME}=?"
         fun exists(name: String): Boolean = context.contentResolver.query(
             MediaStore.Downloads.EXTERNAL_CONTENT_URI, projection, selection,
             arrayOf("$SUBDIRECTORY/", name), null

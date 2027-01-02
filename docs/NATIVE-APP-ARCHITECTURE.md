@@ -49,6 +49,12 @@ The Rust core must not pretend that an operating-system transport exists. Platfo
 
 BLE is a discovery/control channel, not the bulk data path. Large files use a negotiated direct Wi-Fi peer-to-peer transport. Bluetooth-only file transfer is not a substitute for Wi-Fi Direct for large files.
 
+## Current Android discovery slice
+
+The first Android adapter prototype advertises and scans for the versioned BlitzShare BLE service UUID. It uses balanced scan/advertising modes, exposes peer name and RSSI to Flutter through method/event channels, and expires peers after ten seconds without an update. Android runtime permissions are requested according to the Android SDK level.
+
+This slice currently runs discovery while the app process/activity is active. It does not yet implement a foreground service, screen-lock/background guarantees, Wi-Fi Direct negotiation, secure session establishment, or file transfer. BLE discovery only identifies BlitzShare peers; it does not prove that a peer supports a bulk-transfer transport. Those capabilities must be negotiated separately before sending any files.
+
 ## Quick Share interoperability
 
 Quick Share compatibility is an investigation track, not a prerequisite for Blitz-to-Blitz functionality. Google does not provide a general official cross-platform SDK for this product. Any interoperability adapter must be isolated, versioned, legally reviewed, and tested against real devices. Do not claim compatibility based only on BLE advertisement detection. If no interoperable transport can be negotiated, show the peer as unsupported rather than silently falling back to a hotspot or internet relay.

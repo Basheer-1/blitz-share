@@ -33,7 +33,7 @@ cp "$TMP/lib/main.dart" lib/main.dart
 cp "$TMP/test/widget_test.dart" test/widget_test.dart
 cp "$TMP/android/AndroidManifest.xml" android/app/src/main/AndroidManifest.xml
 mkdir -p android/app/src/main/kotlin/com/example/blitzshare
-cp "$TMP/android/MainActivity.kt" android/app/src/main/kotlin/com/example/blitzshare/MainActivity.kt
+cp -a "$TMP/android/app/src/main/kotlin/com/example/blitzshare/." android/app/src/main/kotlin/com/example/blitzshare/
 
 flutter pub get
 echo "Android, Windows, and Linux Flutter platform projects are ready."

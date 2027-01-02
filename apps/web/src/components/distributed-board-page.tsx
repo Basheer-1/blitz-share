@@ -38,6 +38,7 @@ export default function DistributedBoardPage() {
   const bulkReceiversRef = useRef(new Map<string, (file: File) => void>());
   const bulkRejectorsRef = useRef(new Map<string, (error: Error) => void>());
   const bulkPromisesRef = useRef(new Map<string, Promise<File>>());
+  const bulkTimeoutsRef = useRef(new Map<string, number>());
   const [peerId, setPeerId] = useState("");
   const [peers, setPeers] = useState<BoardPeer[]>([]);
   const [files, setFiles] = useState<BoardFileRecord[]>([]);
@@ -589,22 +590,19 @@ export default function DistributedBoardPage() {
     const existing = bulkPromisesRef.current.get(file.id);
     if (existing) return existing;
     const promise = new Promise<File>((resolve, reject) => {
-      const timeout = window.setTimeout(() => {
-        bulkReceiversRef.current.delete(file.id);
-        bulkRejectorsRef.current.delete(file.id);
-        bulkPromisesRef.current.delete(file.id);
-        expectedRequestsRef.current.delete(file.id);
-        reject(new Error(`Timed out while downloading ${file.name}.`));
-      }, 180_000);
       bulkRejectorsRef.current.set(file.id, (error) => {
-        window.clearTimeout(timeout);
+        const timeout = bulkTimeoutsRef.current.get(file.id);
+        if (timeout !== undefined) window.clearTimeout(timeout);
+        bulkTimeoutsRef.current.delete(file.id);
         bulkReceiversRef.current.delete(file.id);
         bulkRejectorsRef.current.delete(file.id);
         bulkPromisesRef.current.delete(file.id);
         reject(error);
       });
       bulkReceiversRef.current.set(file.id, (received) => {
-        window.clearTimeout(timeout);
+        const timeout = bulkTimeoutsRef.current.get(file.id);
+        if (timeout !== undefined) window.clearTimeout(timeout);
+        bulkTimeoutsRef.current.delete(file.id);
         bulkReceiversRef.current.delete(file.id);
         bulkRejectorsRef.current.delete(file.id);
         bulkPromisesRef.current.delete(file.id);
@@ -642,6 +640,14 @@ export default function DistributedBoardPage() {
           peer.id !== peerId && file.replicaPeerIds.includes(peer.id)
         );
         if (!source) throw new Error("No online peer currently has a verified copy of this file.");
+        // Arm the timeout only when this file reaches the head of the receive
+        // queue, not while it is waiting behind other large transfers.
+        const timeout = window.setTimeout(() => {
+          bulkTimeoutsRef.current.delete(file.id);
+          bulkRejectorsRef.current.get(file.id)?.(new Error(`Timed out while downloading ${file.name}.`));
+          expectedRequestsRef.current.delete(file.id);
+        }, 60 * 60_000);
+        bulkTimeoutsRef.current.set(file.id, timeout);
         const checkpoints = await listReceiveCheckpoints().catch(() => []);
         const checkpointExists = checkpoints.some((item) =>
           item.name === file.name && item.size === file.size && item.mimeType === file.mimeType

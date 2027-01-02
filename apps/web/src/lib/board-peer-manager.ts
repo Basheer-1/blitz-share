@@ -48,7 +48,8 @@ export class BoardPeerManager {
     onStatus: (peerId: string, status: string) => void;
     onProgress: (peerId: string, progress: TransferProgress | null) => void;
     onResumeOffers?: (peerId: string, offers: ResumeOffer[]) => void;
-    onReceived: (peerId: string, file: ReceivedFile) => void;
+    onReceived: (peerId: string, file: ReceivedFile) => void | Promise<void>;
+    onFileUnavailable?: (peerId: string, fileId: string, reason: string) => void;
     onIncomingOffer: (peerId: string, offer: IncomingFileOffer) => Promise<boolean>;
     onError: (message: string) => void;
   }) {}
@@ -78,6 +79,14 @@ export class BoardPeerManager {
       onReceived: (file) => this.options.onReceived(peerId, file),
       onIncomingOffer: (offer) => this.options.onIncomingOffer(peerId, offer),
       onControlMessage: async (message) => {
+        if (message.type === "file-unavailable" && typeof message.fileId === "string" && UUID_PATTERN.test(message.fileId)) {
+          this.options.onFileUnavailable?.(
+            peerId,
+            message.fileId,
+            typeof message.reason === "string" ? message.reason : "The peer no longer has a verified copy."
+          );
+          return;
+        }
         if (message.type !== "file-request" || typeof message.fileId !== "string" || !UUID_PATTERN.test(message.fileId)) {
           this.options.onError("Received an invalid shared-file request.");
           return;
@@ -98,12 +107,28 @@ export class BoardPeerManager {
               sourceFile = stored.file;
               sourceName = stored.record.name;
             } catch (error) {
-              // The catalogue claim must be withdrawn if this browser no longer has a verified copy.
+              // Withdraw stale catalogue claims and tell the requester to try another replica.
               this.options.client.withdrawReplica(fileId);
+              try {
+                session.sendControl({
+                  type: "file-unavailable",
+                  fileId,
+                  reason: "This device no longer has a verified local copy."
+                });
+              } catch { /* The peer may already be disconnected. */ }
               throw error;
             }
           }
-          if (!sourceFile) throw new Error("This browser no longer has a verified local copy.");
+          if (!sourceFile) {
+            try {
+              session.sendControl({
+                type: "file-unavailable",
+                fileId,
+                reason: "This device no longer has a verified local copy."
+              });
+            } catch { /* The peer may already be disconnected. */ }
+            throw new Error("This browser no longer has a verified local copy.");
+          }
           await this.options.client.acquireUploadLock();
           try {
             await session.sendFiles([sourceFile], fileId);
@@ -115,6 +140,13 @@ export class BoardPeerManager {
         try {
           await task;
         } catch (error) {
+          try {
+            session.sendControl({
+              type: "file-unavailable",
+              fileId,
+              reason: error instanceof Error ? error.message : "Could not serve this shared file."
+            });
+          } catch { /* The requester may already be disconnected. */ }
           this.options.onError(error instanceof Error ? error.message : "Could not serve this shared file.");
         } finally {
           this.activeFileSends.delete(sendKey);

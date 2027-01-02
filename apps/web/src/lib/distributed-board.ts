@@ -138,7 +138,7 @@ export class DistributedBoardClient {
   private joined = false;
   private pendingProbe: ((alive: boolean) => void) | null = null;
   private probePromise: Promise<boolean> | null = null;
-  private uploadLockWaiter: { resolve: () => void; reject: (error: Error) => void; timeout: number } | null = null;
+  private uploadLockWaiter: { resolve: () => void; reject: (error: Error) => void; timeout: number; refs: number; promise: Promise<void> } | null = null;
   private uploadLockDepth = 0;
 
   constructor(
@@ -332,16 +332,31 @@ export class DistributedBoardClient {
   activity() { this.send({ type: "activity" }); }
   acquireUploadLock(): Promise<void> {
     if (this.uploadLockDepth > 0) { this.uploadLockDepth += 1; return Promise.resolve(); }
-    if (this.uploadLockWaiter) return Promise.reject(new Error("An upload is already waiting for its turn."));
-    return new Promise<void>((resolve, reject) => {
-      const timeout = window.setTimeout(() => {
-        this.uploadLockWaiter = null;
-        reject(new Error("Timed out while waiting for the shared upload queue."));
-      }, 10 * 60_000);
-      this.uploadLockWaiter = { resolve, reject, timeout };
-      try { this.send({ type: "upload-lock-request" }); }
-      catch (error) { window.clearTimeout(timeout); this.uploadLockWaiter = null; reject(error instanceof Error ? error : new Error("Could not join the upload queue.")); }
-    });
+    if (this.uploadLockWaiter) {
+      this.uploadLockWaiter.refs += 1;
+      return this.uploadLockWaiter.promise;
+    }
+    let resolvePromise!: () => void;
+    let rejectPromise!: (error: Error) => void;
+    const promise = new Promise<void>((resolve, reject) => { resolvePromise = resolve; rejectPromise = reject; });
+    const timeout = window.setTimeout(() => {
+      this.uploadLockWaiter = null;
+      rejectPromise(new Error("Timed out while waiting for the shared upload queue."));
+    }, 10 * 60_000);
+    this.uploadLockWaiter = {
+      resolve: () => { this.uploadLockDepth = this.uploadLockWaiter?.refs ?? 1; resolvePromise(); },
+      reject: rejectPromise,
+      timeout,
+      refs: 1,
+      promise
+    };
+    try { this.send({ type: "upload-lock-request" }); }
+    catch (error) {
+      window.clearTimeout(timeout);
+      this.uploadLockWaiter = null;
+      rejectPromise(error instanceof Error ? error : new Error("Could not join the upload queue."));
+    }
+    return promise;
   }
   releaseUploadLock() {
     if (this.uploadLockDepth > 1) { this.uploadLockDepth -= 1; return; }

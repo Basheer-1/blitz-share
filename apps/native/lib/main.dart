@@ -388,6 +388,7 @@ class _NearbyPageState extends State<NearbyPage> {
           _sessionReady = false;
           _connectedPeers.clear();
           _selectedPeerId = null;
+          _isGroupOwner = false;
           _receiving = false;
           _receivingPeerId = null;
           _sending = false;

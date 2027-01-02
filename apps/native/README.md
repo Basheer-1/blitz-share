@@ -26,11 +26,11 @@ The bootstrap script generates Android, Windows, and Linux Flutter platform proj
 - First-contact MITM cannot be detected automatically without a trusted out-of-band check. The app discloses this limitation and displays the SHA-256 fingerprint; no PIN is used.
 - Signed peer transport capabilities are passed to the Rust JNI bridge. Rust selects Wi-Fi Direct only when both peers advertise it.
 - Sender/receiver modes, incoming Accept/Reject, 256 KiB encrypted streaming chunks, progress events, SHA-256 verification, resumable app-private checkpoints, and collision-safe publishing to public `Downloads/BlitzShare`.
-- Multiple selected files are sent sequentially. One active peer session and one transfer at a time are currently supported.
+- Multiple selected files are sent sequentially through the Rust FIFO scheduler. A group owner may have multiple authenticated peer sessions, but only one transfer is active at a time.
 
 ## Remaining work and limitations
 
-- Android Wi-Fi Direct group/session topology is currently handled as one active peer session; multi-peer session management and concurrent transfer scheduling are not implemented.
+- Multi-peer group-owner sessions and recipient selection are implemented. Concurrent transfer scheduling is not: the Rust FIFO queue currently runs one transfer at a time across the group.
 - Transfer socket ownership is still in the Activity. Discovery can survive Activity recreation, but active transfers are not recovered after process death.
 - Rust is integrated for direct-transport negotiation; shared Rust transfer lifecycle, checkpoint, and scheduler logic are not yet wired into the Android transfer implementation.
 - Windows and Linux discovery, direct transport, and file-transfer adapters are not implemented.

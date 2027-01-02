@@ -41,16 +41,19 @@ class NearbyPeer {
     required this.id,
     required this.name,
     required this.rssi,
+    this.protocol = 'blitzshare_ble',
   });
 
   final String id;
   final String name;
   final int rssi;
+  final String protocol;
 
   factory NearbyPeer.fromMap(Map<Object?, Object?> map) => NearbyPeer(
         id: map['id'] as String? ?? 'unknown',
         name: map['name'] as String? ?? 'Nearby device',
         rssi: map['rssi'] as int? ?? -100,
+        protocol: map['protocol'] as String? ?? 'blitzshare_ble',
       );
 }
 
@@ -261,8 +264,9 @@ class _NearbyPageState extends State<NearbyPage> {
                                     child: Icon(Icons.devices_rounded),
                                   ),
                                   title: Text(peer.name),
-                                  subtitle: Text(
-                                      'BlitzShare · Signal ${peer.rssi} dBm'),
+                                  subtitle: Text(peer.protocol == 'wifi_direct'
+                                      ? 'Wi-Fi Direct peer · BlitzShare support not verified'
+                                      : 'BlitzShare · Signal ${peer.rssi} dBm'),
                                   trailing: const Icon(Icons.near_me_outlined),
                                   onTap: _wifiPeers.containsKey(peer.id)
                                       ? () => _connectWifiDirectPeer(peer.id)

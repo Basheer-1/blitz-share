@@ -89,6 +89,7 @@ internal class DeviceIdentityStore(context: Context) {
             .chunked(4).joinToString(":")
 
     private fun loadOrCreateKeyPair(): java.security.KeyPair {
+        keyStore.load(null)
         if (!keyStore.containsAlias(KEY_ALIAS)) {
             val generator = KeyPairGenerator.getInstance(
                 KeyProperties.KEY_ALGORITHM_EC,

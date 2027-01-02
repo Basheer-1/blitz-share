@@ -83,6 +83,7 @@ class MainActivity : FlutterActivity() {
             .setStreamHandler(object : EventChannel.StreamHandler {
                 override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
                     eventSink = events
+                    startDiscoveryService(DiscoveryForegroundService.ACTION_SNAPSHOT)
                 }
 
                 override fun onCancel(arguments: Any?) {

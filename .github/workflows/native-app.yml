@@ -17,6 +17,7 @@ on:
       - "packages/native-core/**"
       - "docs/NATIVE-APP-ARCHITECTURE.md"
       - "scripts/bootstrap-native-app.sh"
+      - "scripts/build-native-core-android.sh"
       - ".github/workflows/native-app.yml"
 
 jobs:
